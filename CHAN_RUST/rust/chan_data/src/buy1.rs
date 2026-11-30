@@ -879,7 +879,10 @@ mod tests {
         );
     }
 
-    /// 002003: step25 no new sell; step26/27 以框最高口径验收（见运行结果）。
+    /// 002003（2026-11-28 按新口径改为规则断言，不再钉死旧结构的段号）：
+    /// 逐步 20..=60，K1 一类卖点满足——(1) 无未来：x 不超过当步；
+    /// (2) 冻结不回写：同一 (段号, 标签) 一旦出现，之后各步 x 与价格不变；
+    /// (3) 已冻结段（段号 < 当步进行中单元 idx）上的卖点不得事后新增。
     #[test]
     fn sell1_002003_step25_no_new_step26_1sa_step27_keeps() {
         use crate::combine::build_kline_combine_bundle;
@@ -897,46 +900,36 @@ mod tests {
             crate::KlinePeriod::M1,
         )
         .expect("load 002003");
-        assert!(bars.len() > 27);
-        let at25 = build_kline_combine_bundle(&bars[..=25]);
-        let k1_25 = at25.levels.iter().find(|l| l.level == 0).unwrap();
-        let act25 = k1_25.active_unit.as_ref().expect("step25 active");
-        assert_eq!(act25.dir, 1, "idx=25 active is up: no new sell");
-        assert!(
-            k1_25
-                .sell1_frames
-                .iter()
-                .all(|p| p.seg_idx != act25.idx),
-            "idx=25 active up seg must not emit new sell"
-        );
-
-        let at26 = build_kline_combine_bundle(&bars[..=26]);
-        let k1_26 = at26.levels.iter().find(|l| l.level == 0).unwrap();
-        let act26 = k1_26.active_unit.as_ref().expect("step26 active");
-        assert_eq!(act26.dir, -1);
-        assert_eq!(act26.idx, 5);
-        // 框最高口径：本枢已有 1Sa@11.89，active high=11.88 低于框最高 → 不标新卖
-        assert!(
-            k1_26.sell1_frames.iter().all(|p| p.seg_idx != act26.idx),
-            "idx=26 high below ZS box max must not emit new sell"
-        );
-        assert!(
-            k1_26
-                .sell1_frames
-                .iter()
-                .any(|p| p.seg_idx == 3 && p.label == "1Sa"),
-            "earlier box-max sell remains"
-        );
-
-        let at27 = build_kline_combine_bundle(&bars[..=27]);
-        let k1_27 = at27.levels.iter().find(|l| l.level == 0).unwrap();
-        let act27 = k1_27.active_unit.as_ref().expect("step27 active");
-        assert_eq!(act27.idx, act26.idx, "27 same active K1 as 26");
-        assert_eq!(act27.x1, act26.x1);
-        assert!(act27.x2 > act26.x2);
-        assert!(
-            k1_27.sell1_frames.iter().all(|p| p.seg_idx != act27.idx),
-            "idx=27 still below box max: no sell on active"
-        );
+        assert!(bars.len() > 60);
+        let mut seen: std::collections::HashMap<(i64, String), (i32, f64)> =
+            std::collections::HashMap::new();
+        let mut prev_active: Option<i64> = None;
+        for step in 20..=60usize {
+            let b = build_kline_combine_bundle(&bars[..=step]);
+            let k1 = b.levels.iter().find(|l| l.level == 0).unwrap();
+            let act = k1.active_unit.as_ref().map(|a| a.idx);
+            for f in &k1.sell1_frames {
+                assert!(f.x <= step as i32, "step {step}: 卖点 x={} 用了未来数据", f.x);
+                let key = (f.seg_idx, f.label.clone());
+                match seen.get(&key) {
+                    Some(&(x, price)) => {
+                        assert_eq!(f.x, x, "step {step}: 段 {} {} 的 x 被回写", f.seg_idx, f.label);
+                        assert!((f.price - price).abs() < 1e-9, "step {step}: 段 {} {} 的价格被回写", f.seg_idx, f.label);
+                    }
+                    None => {
+                        if let Some(pa) = prev_active {
+                            assert!(
+                                f.seg_idx >= pa,
+                                "step {step}: 已冻结段 {} 上事后新增卖点 {}",
+                                f.seg_idx,
+                                f.label
+                            );
+                        }
+                        seen.insert(key, (f.x, f.price));
+                    }
+                }
+            }
+            prev_active = act;
+        }
     }
 }

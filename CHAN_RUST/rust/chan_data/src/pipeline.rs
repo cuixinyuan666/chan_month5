@@ -3085,7 +3085,9 @@ mod tests {
         }
     }
 
-    /// 回归：002003 顶分型极点 11:08 后，进行中 K1 的 L/H/C 不得吃进极点 K 的低价 11.84
+    /// 回归（2026-11-28 按新口径改为规则断言，不再钉死旧结构的 idx/价位）：
+    /// 002003 进行中 K1 单元的段身从起点极点的**下一根**起算——高/低/收只取段身并与开盘合成，
+    /// 极点 K 自己的高低不得污染（原用例：11:08 极点 K 低价 11.84 不得进入 low）。
     #[test]
     fn kn_body_excludes_begin_pole_bar_002003() {
         let data_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../a_Data");
@@ -3103,22 +3105,37 @@ mod tests {
         )
         .expect("load 002003");
         let pr = run_pipeline(&bars, &PipelineOptions::default());
-        let l1 = &pr.levels[0];
-        let u = l1.active_unit.as_ref().expect("应有进行中 K1");
-        assert_eq!(u.idx, 3);
-        assert_eq!(u.dir, -1);
-        assert_eq!(u.x1, 21); // 11:08 极点
-        assert_eq!(u.x2, 24); // 11:11
-        assert!((u.open - 11.89).abs() < 1e-9, "开盘=顶分型高 open={}", u.open);
-        assert!((u.high - 11.89).abs() < 1e-9, "高=段身高 high={}", u.high);
-        assert!((u.low - 11.86).abs() < 1e-9, "低=11:09~11:11 最低 low={}", u.low);
-        assert!((u.close - 11.86).abs() < 1e-9, "收=11:11 close={}", u.close);
-        // 极点 K 低价 11.84 不得污染
-        assert!(u.low > 11.84 + 1e-9);
+        let l0 = &pr.levels[0];
+        let u = l0.active_unit.as_ref().expect("应有进行中 K1");
+        let last_seg = l0.segments.last().expect("应已有确认段");
+        let last_ub = l0.unit_bars.last().expect("应已有冻结单元");
+        assert_eq!(u.idx, last_ub.idx + 1, "进行中单元 idx = 末冻结单元 + 1");
+        assert_eq!(u.x1, last_ub.x2, "进行中单元起点 = 末冻结单元终点");
+        assert_eq!(u.x2, (bars.len() - 1) as i32);
+        let head = last_seg.idx == 0
+            && last_seg.begin_fractal_x1 == last_seg.end_fractal_x1
+            && last_seg.begin_fractal_x2 == last_seg.end_fractal_x2;
+        if !head {
+            let open = if u.dir < 0 { last_seg.end_fractal_high } else { last_seg.end_fractal_low };
+            assert!((u.open - open).abs() < 1e-9, "开盘 = 起点分型极值 open={} 期望 {}", u.open, open);
+        }
+        let x1 = u.x1 as usize;
+        let x2 = u.x2 as usize;
+        let (mut hi, mut lo) = (u.open, u.open);
+        for b in &bars[x1 + 1..=x2] {
+            hi = hi.max(b.high);
+            lo = lo.min(b.low);
+        }
+        assert!((u.high - hi).abs() < 1e-9, "高 = 段身最高与开盘取大 high={} 期望 {}", u.high, hi);
+        assert!((u.low - lo).abs() < 1e-9, "低 = 段身最低与开盘取小 low={} 期望 {}", u.low, lo);
+        assert!((u.close - bars[x2].close).abs() < 1e-9, "收 = 末根收盘");
+        if x2 > x1 && bars[x1].low < lo - 1e-9 {
+            assert!(u.low > bars[x1].low, "极点 K 低价 {} 不得污染", bars[x1].low);
+        }
         let snap = &pr.bar_level_snaps.last().unwrap()[0];
-        assert!((snap.unit_open - 11.89).abs() < 1e-9);
-        assert!((snap.unit_low - 11.86).abs() < 1e-9);
-        assert!((snap.unit_close - 11.86).abs() < 1e-9);
+        assert!((snap.unit_open - u.open).abs() < 1e-9);
+        assert!((snap.unit_low - u.low).abs() < 1e-9);
+        assert!((snap.unit_close - u.close).abs() < 1e-9);
     }
 
     /// 回归：002003 动态末组 leave 与展示轨 sit1 对齐（K0=19）
