@@ -3798,6 +3798,52 @@ class _KlineChartState extends State<KlineChart> {
 ///   — crosshair：纯鼠标移动，只重绘十字线（极轻量）
 enum _ChartPaintLayer { base, chip, crosshair }
 
+/// 构建中连线的「顶点只增不减」跨步缓存。
+///
+/// painter 每次 build 都会重建（缓存放实例字段活不过一步），所以钉住的折线
+/// 必须放在这里。只钉「已经画到屏幕上」的几何，不钉原始判断事件——因此不会
+/// 把 2026-11-25 那个「引擎确认链把 K3 首框极值拖走」的旧 bug 带回来。
+///
+/// 触发时机：某层 `useDisplayPoles` 由开变关（首分型正式成立、展示轨极点数
+/// 归零）这一步。此前画出的折线原地保留，只允许在末端之后续画；候选链里出现
+/// 的结构位置更早的极点（典型 K1 idx=134 的 44/104/117）不再重画。
+class DisplayBuildingPinStore {
+  final Map<int, List<DisplayBuildingLine>> byKn = {};
+  final Map<int, bool> activeByKn = {};
+  final Map<int, bool> lastUseDispByKn = {};
+  String token = '';
+  int asOf = -1;
+
+  /// 数据/口径换套或步进回退 → 全部清空，避免带未来数据。
+  void sync(String nextToken, int nextAsOf) {
+    if (nextToken != token || nextAsOf < asOf) {
+      byKn.clear();
+      activeByKn.clear();
+      lastUseDispByKn.clear();
+    }
+    token = nextToken;
+    asOf = nextAsOf;
+  }
+}
+
+final DisplayBuildingPinStore displayBuildingPin = DisplayBuildingPinStore();
+
+DisplayBuildingLine _asSolidDisplayLine(DisplayBuildingLine line) {
+  if (line.asSolid) return line;
+  return DisplayBuildingLine(
+    begin: line.begin,
+    end: line.end,
+    dir: line.dir,
+    unitIdx: line.unitIdx,
+    anchorX: line.anchorX,
+    corrected: line.corrected,
+    asSolid: true,
+    isOpenTip: false,
+    beginSrc: line.beginSrc,
+    endSrc: line.endSrc,
+  );
+}
+
 class _KlineCompositePainter extends CustomPainter {
   _KlineCompositePainter({
     required this.bars,
@@ -7564,15 +7610,20 @@ class _KlineCompositePainter extends CustomPainter {
       poleJudgments =
           _poleJudgmentEvents(level, liveFallback: () => liveJudgments);
     }
-    final lines = computeDisplayBuildingLines(
-      bars: bars,
+    final lines = _mergeDisplayBuildingPin(
+      level: level,
       asOf: tailIdx,
-      virtualUnits: virtualUnits,
-      frozenIdx: frozenIdx,
-      levelConfirms: levelConfirms,
-      liveJudgments: poleJudgments,
-      // K1：第一段（顶分型前最低点 → 顶分型最高点）保持虚线。
-      seedBeforeFirstPoleSolid: level != 1,
+      useDisplayPoles: useDisplayPoles,
+      fresh: computeDisplayBuildingLines(
+        bars: bars,
+        asOf: tailIdx,
+        virtualUnits: virtualUnits,
+        frozenIdx: frozenIdx,
+        levelConfirms: levelConfirms,
+        liveJudgments: poleJudgments,
+        // K1：第一段（顶分型前最低点 → 顶分型最高点）保持虚线。
+        seedBeforeFirstPoleSolid: level != 1,
+      ),
     );
     MsgHistory.instance.appendDisplayBuildingLinesRuntime(
       kn: level,
@@ -7592,6 +7643,104 @@ class _KlineCompositePainter extends CustomPainter {
       style: style,
       displayKn: level,
     );
+  }
+
+  /// 构建中连线顶点只增不减（2026-12-01 用户确认）。
+  ///
+  /// 触发点：某层 `useDisplayPoles` 由开变关——首分型正式成立、展示轨极点数
+  /// 归零那一步（002003 1m K1 idx=134）。此前画到屏幕上的折线钉住不动，只在
+  /// 末端之后续画；候选链里结构位置更早的极点（idx=134 的 44/104/117）不再
+  /// 重画，避免「收口移位 + 起点跳变 + 凭空多一条虚线」。
+  ///
+  /// 缓存放在 [displayBuildingPin]：painter 每次 build 重建，实例字段活不过一步。
+  /// 数据换套 / 步进回退时按 token + asOf 自动清空，不携带未来数据。
+  List<DisplayBuildingLine> _mergeDisplayBuildingPin({
+    required int level,
+    required int asOf,
+    required bool useDisplayPoles,
+    required List<DisplayBuildingLine> fresh,
+  }) {
+    // 只认「数据集 + 口径」：bars 会随 asOf 增长，不能进 token（否则每步都被清）。
+    final token = '${bars.isEmpty ? '' : bars.first.timeText}|'
+        '${earlyDynamicUnit ? 1 : 0}|${preFirstFractalMode.name}|'
+        '${truncationCheck ? 1 : 0}';
+    displayBuildingPin.sync(token, asOf);
+    final wasUseDisp = displayBuildingPin.lastUseDispByKn[level];
+    displayBuildingPin.lastUseDispByKn[level] = useDisplayPoles;
+    final pinned = displayBuildingPin.byKn[level];
+    if (wasUseDisp != null &&
+        wasUseDisp != useDisplayPoles &&
+        pinned != null &&
+        pinned.isNotEmpty) {
+      displayBuildingPin.activeByKn[level] = true;
+    }
+    if (!(displayBuildingPin.activeByKn[level] ?? false)) {
+      displayBuildingPin.byKn[level] = List<DisplayBuildingLine>.of(fresh);
+      return fresh;
+    }
+    final base = pinned == null
+        ? <DisplayBuildingLine>[]
+        : List<DisplayBuildingLine>.of(pinned);
+    if (base.isEmpty) {
+      displayBuildingPin.byKn[level] = List<DisplayBuildingLine>.of(fresh);
+      return fresh;
+    }
+    // 收口：fresh 有一条实线段收束到钉住链末端点 → 末端那一段转实线。
+    var lastEnd = base.last.end.barIdx;
+    for (final f in fresh) {
+      if (f.asSolid && f.end.barIdx == lastEnd) {
+        base[base.length - 1] = _asSolidDisplayLine(base.last);
+        break;
+      }
+    }
+    // 开口尖端：从钉住链的最后一个端点续画到当步最新极值（顶点只增不减）。
+    DisplayBuildingLine? freshTip;
+    for (final f in fresh) {
+      if (f.isOpenTip &&
+          (freshTip == null || f.end.barIdx > freshTip.end.barIdx)) {
+        freshTip = f;
+      }
+    }
+    lastEnd = base.last.end.barIdx;
+    if (freshTip != null && freshTip.end.barIdx > lastEnd) {
+      if (base.last.isOpenTip) {
+        // 同一尖端继续延伸：起点不动，只把终点推到新极值。
+        base[base.length - 1] = DisplayBuildingLine(
+          begin: base.last.begin,
+          end: freshTip.end,
+          dir: freshTip.end.price >= base.last.begin.price ? 1 : -1,
+          unitIdx: base.last.unitIdx,
+          anchorX: base.last.anchorX,
+          corrected: false,
+          beginSrc: base.last.beginSrc,
+          endSrc: freshTip.endSrc,
+          asSolid: false,
+          isOpenTip: true,
+        );
+      } else {
+        base.add(DisplayBuildingLine(
+          begin: base.last.end,
+          end: freshTip.end,
+          dir: freshTip.dir,
+          unitIdx: freshTip.unitIdx,
+          anchorX: freshTip.anchorX,
+          corrected: false,
+          beginSrc: base.last.endSrc,
+          endSrc: freshTip.endSrc,
+          asSolid: false,
+          isOpenTip: true,
+        ));
+      }
+      lastEnd = base.last.end.barIdx;
+    }
+    // 其余段：只接受整体落在钉住链末端点之后的非开口段。
+    for (final f in fresh) {
+      if (!f.isOpenTip && f.begin.barIdx >= lastEnd && f.end.barIdx > lastEnd) {
+        base.add(f);
+      }
+    }
+    displayBuildingPin.byKn[level] = base;
+    return List<DisplayBuildingLine>.of(base);
   }
 
   /// 绘制展示轨构建中虚线列表（style=null 时用 K0 连线色）。
