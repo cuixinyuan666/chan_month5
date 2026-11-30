@@ -5119,7 +5119,9 @@ class _KlineCompositePainter extends CustomPainter {
                 virtualUnits =
                     (spanned != null && spanned.isNotEmpty) ? spanned : dyn;
               }
-            } else if (dyn.length == 2 && !fxIsUnknownCodeUnit(parentHead.fx)) {
+            } else if (virtualUnits.length == 1 &&
+                dyn.length == 2 &&
+                !fxIsUnknownCodeUnit(parentHead.fx)) {
               final end = parentHead.x2;
               virtualUnits = [
                 for (final u in virtualUnits)
