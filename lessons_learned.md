@@ -371,3 +371,11 @@ moc: "[[chan-month5/index-memory]]"
   3. 虚拟 K，以及构建中还在长的虚线：`CHAN_RUST/flutter/chan_kline/lib/compute/chart_view_compute.dart`。
   4. 连线画不画、两端会不会落在同一只框里：还是第 1 处那个主图文件里的连线绘制。
   5. 虚实：末组决定合并框虚实，末组虚线，前面已冻结的组实线；未确认的动态 K 用虚线外框，确认后转实线；K0 原始 K 的外框永远实线。
+
+### 35. 构建中连线「钉住链」的缓存口径：token 不认数据集，只认首根 K 的时间文本（已知限制）
+
+- **位置**：`CHAN_RUST/flutter/chan_kline/lib/widgets/kline_chart.dart` 的 `DisplayBuildingPinStore` / `_mergeDisplayBuildingPin`。
+- **为什么要有它**：painter 每次 build 都是新实例，缓存放实例字段活不过一步，所以钉住链放顶层对象，靠 `sync(token, asOf)` 判断换套（token 变或 asOf 回退就整体清空）。
+- **已知限制**：token 由「首根 K 的 timeText + 早生成档 + 首框档 + 截断开关」组成，**没有股票代码/数据集 ID**——painter 里本来就取不到 code。当前两套样本（TEST 首根 2026/07/10 09:30:00、002003 首根 2004/07/19 10:47:00）不会撞，所以暂时安全；将来若构造测试样本时照搬某只股票的时间戳，两份数据首根时间重合，旧股票钉住的坐标会漏到新股票的 K1/Kn 窗口。
+- **要改的时候怎么改**：给 painter 补一个 code/数据集标识入参（或由外层把 token 前缀算好传进来），不要在下游再去猜数据身份。
+- **顺带一条（2026-12-01 挨过）**：别把「旧测试全绿」说成「这个场景验证过了」。现场数值型回归（例：K3 asOf=47 首框极值 (4,10.47)）必须固定数据 fixture 才能钉死；`a_Data/` 下的样本会被换成别的内容，用默认样本写的断言一律复现不出来。
