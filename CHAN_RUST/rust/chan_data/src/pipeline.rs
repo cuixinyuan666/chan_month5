@@ -3618,6 +3618,64 @@ mod tests {
         }
     }
 
+    /// 002003：idx=189 那条 45→162 长笔的双路径对拍（2026-12-01 诊断，见
+    /// `docs/bug_k0_line_jump_idx189_2026-12-01.md` 第 3 节）。
+    ///
+    /// 只做诊断取证，不改任何内核逻辑：把关键步的「整段重放」与「逐根 append」
+    /// 整体对拍（levels JSON 全字段），并把 K0 结构层里端点落在 45..162 附近的
+    /// 那条段单独打出来，确认两条路径下它的端点/确认位完全一致。
+    #[test]
+    fn dual_path_002003_step189() {
+        let Some(bars) = load_002003_m1_window() else {
+            return;
+        };
+        assert!(bars.len() > 189, "002003 window too short: {}", bars.len());
+        let opt = PipelineOptions::default();
+
+        // ① 关键步整体对拍：报告区间两端、截断触发点、出现点
+        for step in [44usize, 45, 134, 161, 162, 188, 189] {
+            let prefix = &bars[..=step];
+            let a = run_pipeline(prefix, &opt);
+            let b = run_via_append(prefix, &opt);
+            assert_pipeline_dual_eq(&a, &b, &format!("002003_step{step}"));
+        }
+
+        // ② K0 结构层里落在 45..162 附近的那条：两条路径逐字段对照
+        let a = run_pipeline(&bars[..=189], &opt);
+        let b = run_via_append(&bars[..=189], &opt);
+        for r in [&a, &b] {
+            let k0 = r.levels.iter().find(|l| l.level == 0).expect("K0层");
+            let long: Vec<_> = k0
+                .segments
+                .iter()
+                .filter(|s| s.begin_pole_x >= 40 && s.begin_pole_x <= 50)
+                .collect();
+            for s in &long {
+                eprintln!(
+                    "seg idx={} dir={} pole={}..{} confirm={}..{}",
+                    s.idx, s.dir, s.begin_pole_x, s.end_pole_x,
+                    s.begin_confirm_x, s.end_confirm_x
+                );
+            }
+        }
+        let la = a.levels.iter().find(|l| l.level == 0).expect("K0层 A");
+        let lb = b.levels.iter().find(|l| l.level == 0).expect("K0层 B");
+        for (sa, sb) in la.segments.iter().zip(lb.segments.iter()) {
+            assert_eq!(sa.idx, sb.idx, "K0 seg idx");
+            assert_eq!(sa.begin_pole_x, sb.begin_pole_x, "seg{} begin_pole_x", sa.idx);
+            assert_eq!(sa.end_pole_x, sb.end_pole_x, "seg{} end_pole_x", sa.idx);
+            assert_eq!(
+                sa.begin_confirm_x, sb.begin_confirm_x,
+                "seg{} begin_confirm_x", sa.idx
+            );
+            assert_eq!(
+                sa.end_confirm_x, sb.end_confirm_x,
+                "seg{} end_confirm_x", sa.idx
+            );
+        }
+    }
+
+
     /// ⑨ 性能真实下降：逐K「每步全量 run_pipeline」 vs 一次 PipelineState.append 链
     #[test]
     fn dual_path_perf_append_faster_than_prefix_rerun() {
