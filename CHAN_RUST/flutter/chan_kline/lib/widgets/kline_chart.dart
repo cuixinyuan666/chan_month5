@@ -5479,9 +5479,9 @@ class _KlineCompositePainter extends CustomPainter {
       k0Confirms: k0ConfirmSignals,
       liveJudgments: poleJudgments,
     );
-    // 历史记录调试摘要（内容变才追加，便于复制排查）
+    // 历史记录调试摘要（内容变才追加，便于复制排查）。这是 K0 通道，kn 记 0。
     MsgHistory.instance.appendDisplayBuildingLinesRuntime(
-      kn: 1,
+      kn: 0,
       asOf: tailIdx,
       virtualUnits: virtualUnits,
       frozenIdx: frozenIdx,
