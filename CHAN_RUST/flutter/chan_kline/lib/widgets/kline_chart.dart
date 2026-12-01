@@ -3809,21 +3809,56 @@ enum _ChartPaintLayer { base, chip, crosshair }
 /// 的结构位置更早的极点（典型 K1 idx=134 的 44/104/117）不再重画。
 class DisplayBuildingPinStore {
   final Map<int, List<DisplayBuildingLine>> byKn = {};
-  final Map<int, bool> activeByKn = {};
-  final Map<int, bool> lastUseDispByKn = {};
+  /// 每层上一步的「首分型正式成立」标记（S4：true→false 整链 rebase）。
+  final Map<int, bool> lastBeforeFirstStdByKn = {};
+  /// 已因「截断章」整链 rebase 过的章键（S9：同一章只 rebase 一次）。
+  final Set<String> rebaseKeys = {};
+  /// 连续被判「塌顶点」的步数（诊断用）。
+  final Map<int, int> stuckStreakByKn = {};
+  /// 上一次记进历史的被吞顶点串（变了才再记，避免每步刷屏）。
+  final Map<int, String> lastEatenByKn = {};
   String token = '';
   int asOf = -1;
 
-  /// 数据/口径换套或步进回退 → 全部清空，避免带未来数据。
+  /// 数据/口径换套、步进回退或步进跳跃 → 全部清空，避免带未来数据。
+  ///
+  /// 跳跃阈值取 2：单帧内可能有多步状态只被 build 一次（回放快速连步），
+  /// 跨 1 步不算跳，跨 2 步以上中间帧根本没画过、无从「只增不减」（S2b）。
   void sync(String nextToken, int nextAsOf) {
-    if (nextToken != token || nextAsOf < asOf) {
+    final jumped =
+        asOf >= 0 && (nextAsOf < asOf || nextAsOf - asOf > 2);
+    if (nextToken != token || jumped) {
       byKn.clear();
-      activeByKn.clear();
-      lastUseDispByKn.clear();
+      lastBeforeFirstStdByKn.clear();
+      stuckStreakByKn.clear();
+      rebaseKeys.clear();
     }
     token = nextToken;
     asOf = nextAsOf;
   }
+}
+
+/// 钉住链上的一个顶点（用于「塌顶点」判定）。
+class _PinVert {
+  final int barIdx;
+  /// 该顶点作为「上一段终点」的来源：confirm / judgment / open / dynamic。
+  final String src;
+  const _PinVert(this.barIdx, this.src);
+}
+
+/// 段列表 → 顶点链（取最后一条连续子链；不连续处之前的段不参与判定）。
+List<_PinVert> _pinVerts(List<DisplayBuildingLine> lines) {
+  if (lines.isEmpty) return const [];
+  var out = <_PinVert>[];
+  for (final l in lines) {
+    if (out.isNotEmpty && out.last.barIdx != l.begin.barIdx) {
+      // 中间段被冻结接管 / 画框禁令跳过 → 断开重起，只比最后一段连续链
+      out = <_PinVert>[];
+    }
+    if (out.isEmpty) out.add(_PinVert(l.begin.barIdx, l.beginSrc));
+    out.add(_PinVert(l.end.barIdx, l.endSrc));
+  }
+  return out;
 }
 
 final DisplayBuildingPinStore displayBuildingPin = DisplayBuildingPinStore();
@@ -7610,10 +7645,17 @@ class _KlineCompositePainter extends CustomPainter {
       poleJudgments =
           _poleJudgmentEvents(level, liveFallback: () => liveJudgments);
     }
+    // S4 信号：展示轨首框是否仍处「首分型前」（beforeFirstStandardFx true→false 即正式成立）
+    final pinFrames = _displayCombineFrames(level);
+    final beforeFirstStdFx =
+        pinFrames.isNotEmpty && pinFrames.first.beforeFirstStandardFx;
     final lines = _mergeDisplayBuildingPin(
       level: level,
       asOf: tailIdx,
-      useDisplayPoles: useDisplayPoles,
+      virtualUnits: virtualUnits,
+      frozenIdx: frozenIdx,
+      beforeFirstStdFx: beforeFirstStdFx,
+      judgments: poleJudgments,
       fresh: computeDisplayBuildingLines(
         bars: bars,
         asOf: tailIdx,
@@ -7653,38 +7695,95 @@ class _KlineCompositePainter extends CustomPainter {
   /// 重画，避免「收口移位 + 起点跳变 + 凭空多一条虚线」。
   ///
   /// 缓存放在 [displayBuildingPin]：painter 每次 build 重建，实例字段活不过一步。
-  /// 数据换套 / 步进回退时按 token + asOf 自动清空，不携带未来数据。
+  /// 数据换套 / 步进回退 / 步进跳跃时按 token + asOf 自动清空，不携带未来数据。
+  ///
+  /// 判定链（2026-12-01 用户确认）：每步比对，不再依赖 `useDisplayPoles` 翻转。
+  /// 合法整链 rebase 只有两类——S4 首分型正式成立（beforeFirstStandardFx 由 true 变 false）、
+  /// S9 截断章首次出现；其余一步一比对，只拦「塌顶点」：
+  /// 中间顶点被一整条**含 confirm 端点**的段跨过（S7），
+  /// 跨过段两端都不是 confirm 的属于同向判断向右推进（S8），放行；
+  /// 该区间已被冻结单元接管（S10）也放行。
   List<DisplayBuildingLine> _mergeDisplayBuildingPin({
     required int level,
     required int asOf,
-    required bool useDisplayPoles,
+    required List<K1Bar> virtualUnits,
+    required Set<int> frozenIdx,
+    required bool beforeFirstStdFx,
+    required List<FractalJudgmentEvent> judgments,
     required List<DisplayBuildingLine> fresh,
   }) {
     // 只认「数据集 + 口径」：bars 会随 asOf 增长，不能进 token（否则每步都被清）。
     final token = '${bars.isEmpty ? '' : bars.first.timeText}|'
         '${earlyDynamicUnit ? 1 : 0}|${preFirstFractalMode.name}|'
         '${truncationCheck ? 1 : 0}';
-    displayBuildingPin.sync(token, asOf);
-    final wasUseDisp = displayBuildingPin.lastUseDispByKn[level];
-    displayBuildingPin.lastUseDispByKn[level] = useDisplayPoles;
-    final pinned = displayBuildingPin.byKn[level];
-    if (wasUseDisp != null &&
-        wasUseDisp != useDisplayPoles &&
-        pinned != null &&
-        pinned.isNotEmpty) {
-      displayBuildingPin.activeByKn[level] = true;
+    final store = displayBuildingPin;
+    store.sync(token, asOf);
+
+    // S4 不再整链 rebase：首分型正式成立与 S3（useDisplayPoles 由开变关）是同一事件，
+    // 语义是「钉住已画几何」，不是换链。实测按 rebase 处理会回归 2026-12-01 K1 idx=134
+    // 的修复（fresh 会把 44/104/117 那条更早的结构链重新画出来）。
+    // 这里只留信号记录，供调试日志对照。
+    final lastBf = store.lastBeforeFirstStdByKn[level];
+    store.lastBeforeFirstStdByKn[level] = beforeFirstStdFx;
+    if (lastBf == true && !beforeFirstStdFx) {
+      MsgHistory.instance.append(
+        '【调试·钉住链阶段】kn=$level asOf=$asOf 首分型正式成立（保留已画几何，不换链）',
+      );
     }
-    if (!(displayBuildingPin.activeByKn[level] ?? false)) {
-      displayBuildingPin.byKn[level] = List<DisplayBuildingLine>.of(fresh);
-      return fresh;
+
+    // S9：截断章首次出现 → 整链 rebase 一次（同一章只放一次，避免反复重置）
+    var rebaseS9 = false;
+    for (final j in judgments) {
+      if (!j.truncated) continue;
+      final key = '$level|${j.x}|${j.fx}|${j.fractalX1}|${j.fractalX2}';
+      if (store.rebaseKeys.add(key)) rebaseS9 = true;
     }
-    final base = pinned == null
-        ? <DisplayBuildingLine>[]
-        : List<DisplayBuildingLine>.of(pinned);
-    if (base.isEmpty) {
-      displayBuildingPin.byKn[level] = List<DisplayBuildingLine>.of(fresh);
-      return fresh;
+
+    if (rebaseS9) {
+      store.byKn[level] = List<DisplayBuildingLine>.of(fresh);
+      store.stuckStreakByKn[level] = 0;
+      store.lastEatenByKn[level] = '';
+      return List<DisplayBuildingLine>.of(fresh);
     }
+
+    final pinned = store.byKn[level];
+    if (pinned == null || pinned.isEmpty) {
+      store.byKn[level] = List<DisplayBuildingLine>.of(fresh);
+      store.stuckStreakByKn[level] = 0;
+      return List<DisplayBuildingLine>.of(fresh);
+    }
+
+    final eaten = _eatenPinVertices(
+      base: pinned,
+      fresh: fresh,
+      virtualUnits: virtualUnits,
+      frozenIdx: frozenIdx,
+    );
+    if (eaten.isEmpty) {
+      store.byKn[level] = List<DisplayBuildingLine>.of(fresh);
+      store.stuckStreakByKn[level] = 0;
+      store.lastEatenByKn[level] = '';
+      return List<DisplayBuildingLine>.of(fresh);
+    }
+
+    // 防卡死：钉住链末端落后当步超过 20 根 → 说明确实卡住了，改用候选链并记日志。
+    // 不按「连续几步不一致」判：中间顶点被吞（如 K1 idx=189 的 138）本来就该永久保留，
+    // 那种情形链尾仍在正常前进，不该被自愈抹掉。
+    final pinnedVerts = _pinVerts(pinned);
+    final pinnedEnd = pinnedVerts.isEmpty ? asOf : pinnedVerts.last.barIdx;
+    if (asOf - pinnedEnd > 20) {
+      store.byKn[level] = List<DisplayBuildingLine>.of(fresh);
+      store.stuckStreakByKn[level] = 0;
+      store.lastEatenByKn[level] = '';
+      MsgHistory.instance.append(
+        '【调试·钉住链自愈】kn=$level asOf=$asOf 钉住末端=$pinnedEnd 落后超过20根，'
+        '被吞顶点=${eaten.join(",")} → 改用候选链',
+      );
+      return List<DisplayBuildingLine>.of(fresh);
+    }
+    store.stuckStreakByKn[level] = (store.stuckStreakByKn[level] ?? 0) + 1;
+
+    final base = List<DisplayBuildingLine>.of(pinned);
     // 收口：fresh 有一条实线段收束到钉住链末端点 → 末端那一段转实线。
     var lastEnd = base.last.end.barIdx;
     for (final f in fresh) {
@@ -7739,8 +7838,83 @@ class _KlineCompositePainter extends CustomPainter {
         base.add(f);
       }
     }
-    displayBuildingPin.byKn[level] = base;
+    store.byKn[level] = base;
+    // 日志节流：被吞顶点集合变化才记，或每 10 步记一次（现场可看又不刷屏）。
+    final eatenKey = eaten.join(",");
+    if (store.lastEatenByKn[level] != eatenKey || asOf % 10 == 0) {
+      store.lastEatenByKn[level] = eatenKey;
+      MsgHistory.instance.append(
+        '【调试·钉住链拦截】kn=$level asOf=$asOf '
+        '被吞顶点=$eatenKey 钉住段数=${base.length}',
+      );
+    }
     return List<DisplayBuildingLine>.of(base);
+  }
+
+  /// 找出候选链里被「含 confirm 端点的一整段」跨过的钉住顶点（塌顶点）。
+  ///
+  /// 只判中间顶点（钉住链末点不算，它是开口尖端，本来每步都要延伸）。
+  /// - 跨过段两端都不是 confirm → 同向判断向右推进（S8），放行；
+  /// - 该区间已被冻结单元接管（S10，实线由 segments 画）→ 放行；
+  /// - 其余一律算塌顶点，由调用方保留钉住几何。
+  List<int> _eatenPinVertices({
+    required List<DisplayBuildingLine> base,
+    required List<DisplayBuildingLine> fresh,
+    required List<K1Bar> virtualUnits,
+    required Set<int> frozenIdx,
+  }) {
+    final bv = _pinVerts(base);
+    final fv = _pinVerts(fresh);
+    if (bv.length < 2 || fv.length < 2) return const [];
+    final pinnedEnd = bv.last.barIdx;
+    final freshIdx = <int>{for (final v in fv) v.barIdx};
+    final out = <int>[];
+    for (var i = 0; i < bv.length - 1; i++) {
+      final v = bv[i];
+      if (v.barIdx >= pinnedEnd) continue;
+      if (freshIdx.contains(v.barIdx)) continue;
+      DisplayBuildingLine? bridged;
+      for (final l in fresh) {
+        if (l.begin.barIdx < v.barIdx && l.end.barIdx > v.barIdx) {
+          bridged = l;
+          break;
+        }
+      }
+      if (bridged == null) continue; // 不在候选覆盖范围内，按移交/截断处理
+      // S8：跨过段两端都不是 confirm = 同向判断向右推进，不是塌顶点
+      if (bridged.beginSrc != 'confirm' && bridged.endSrc != 'confirm') {
+        continue;
+      }
+      // S10：该区间已被冻结单元接管（实线另由 K{n} 段/k0Lines 画）
+      if (_pinFrozenCovers(
+        bridged.begin.barIdx,
+        bridged.end.barIdx,
+        virtualUnits,
+        frozenIdx,
+      )) {
+        continue;
+      }
+      out.add(v.barIdx);
+    }
+    return out;
+  }
+
+  /// 该区间是否正好是一只已冻结单元（与 `_frozenCoversPoles` 同判据）。
+  bool _pinFrozenCovers(
+    int a,
+    int b,
+    List<K1Bar> virtualUnits,
+    Set<int> frozenIdx,
+  ) {
+    final lo = a < b ? a : b;
+    final hi = a > b ? a : b;
+    for (final u in virtualUnits) {
+      if (!frozenIdx.contains(u.idx)) continue;
+      if ((u.x1 == lo && u.x2 == hi) || (u.x1 == hi && u.x2 == lo)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /// 绘制展示轨构建中虚线列表（style=null 时用 K0 连线色）。
