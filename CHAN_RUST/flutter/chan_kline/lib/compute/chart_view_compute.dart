@@ -1511,6 +1511,14 @@ _DashPole? _firstJudgmentPole({
   );
 }
 
+/// 同向判断是否推进了极值：顶更高 / 底更低才算新顶点（2026-12-02 用户确认）。
+bool _poleAdvancesInSameDir(_DashPole prev, _DashPole p) {
+  if (prev.fx != p.fx) return true;
+  if (p.fx == 'TOP') return p.endpoint.price > prev.endpoint.price;
+  if (p.fx == 'BOTTOM') return p.endpoint.price < prev.endpoint.price;
+  return true;
+}
+
 /// 把判断列表并入极点链（同 fx 后者覆盖）；[seedFirst]=尚无确认时用中组首极点。
 void _appendJudgmentPoles({
   required List<KlineBar> bars,
@@ -1536,7 +1544,16 @@ void _appendJudgmentPoles({
       }
       final refreshedPrev = poles.last;
       final p = _judgmentPole(bars: bars, prev: refreshedPrev, j: j);
-      if (p != null) poles.add(p);
+      // 2026-12-02 用户确认：同向判断不创新极值时不单独成段。
+      // 例：高高档 002003 1m 的 K1 到 188 步，前顶 136/12.11 之后
+      // 一条 truncated 顶章只扫出 138/12.10，画出 136→138 的同向小段，
+      // 到 189 步又消失。顶不更高 / 底不更低的同向判断，直接不入链。
+      if (p == null || !_poleAdvancesInSameDir(refreshedPrev, p)) {
+        // 原来是判断极点，被同向新判断顶掉却没算出新极点：还原，别丢顶点
+        if (prev.src == 'judgment') poles.add(prev);
+        continue;
+      }
+      poles.add(p);
       continue;
     }
     final p = _judgmentPole(bars: bars, prev: prev, j: j);
