@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:collection/collection.dart';
@@ -4797,6 +4797,7 @@ class _KlineCompositePainter extends CustomPainter {
     double plotH,
     double slotW, {
     required int displayKn,
+    _LevelLineGate? gate,
   }) {
     if (!earlyDynamicUnit) return;
     if (!_preFirstTwoElementPending(displayKn)) return;
@@ -4811,6 +4812,7 @@ class _KlineCompositePainter extends CustomPainter {
     final beginIdx = _poleBarInSpan(first.x1, first.x2, useHigh: top);
     final endIdx = _poleBarInSpan(second.x1, second.x2, useHigh: !top);
     if (beginIdx < 0 || endIdx < 0) return;
+    if (gate != null && !gate.accept(beginIdx, endIdx)) return;
     final beginPrice = top ? first.high : first.low;
     final endPrice = top ? second.low : second.high;
 
@@ -5729,6 +5731,8 @@ class _KlineCompositePainter extends CustomPainter {
       level: kn,
       asOf: tailIdx,
     );
+    // 三层通道共用一道闸门：只连相邻两框、同极点最多两线、同一对端点只画一次。
+    final gate = trackOk ? _LevelLineGate(displayFrames) : null;
 
     if (bundle != null) {
       if (drawAllowed) {
@@ -5741,6 +5745,7 @@ class _KlineCompositePainter extends CustomPainter {
           bundle: bundle,
           tailIdx: tailIdx,
           skipSameFrame: !trackOk,
+          gate: gate,
         );
       }
       _drawSeedPhaseLines(
@@ -5753,7 +5758,15 @@ class _KlineCompositePainter extends CustomPainter {
         style: ChartLevelLineStyle.forDisplayKn(kn),
       );
       // 首分型前二元素章预告线（独立通道）
-      _drawPreFirstFractalTipLines(canvas, w, plotTop, plotH, slotW, displayKn: kn);
+      _drawPreFirstFractalTipLines(
+        canvas,
+        w,
+        plotTop,
+        plotH,
+        slotW,
+        displayKn: kn,
+        gate: gate,
+      );
       return;
     }
     // 回退：仅 K1 且无 levels 时用旧 k1Analysis
@@ -7499,6 +7512,7 @@ class _KlineCompositePainter extends CustomPainter {
     required LevelBundle bundle,
     required int tailIdx,
     bool skipSameFrame = false,
+    _LevelLineGate? gate,
   }) {
     final level = bundle.level;
     if (level < 1) return;
@@ -7529,9 +7543,13 @@ class _KlineCompositePainter extends CustomPainter {
       if (begin == null || end == null) continue;
       // 基础生成单元内只有单个合并框时，连线的两个端点不得同时落在同一个合并框内
       // （单个合并框内最多只允许一个端点，另一端点必须落在其他合并框里）
-      if (!skipSameFrame &&
-          _lineEndpointsInSameCombineFrame(begin.barIdx, end.barIdx, level)) {
-        continue; // 两端同框，禁止画这条线
+      if (!skipSameFrame) {
+        if (gate != null) {
+          if (!gate.accept(begin.barIdx, end.barIdx)) continue;
+        } else if (_lineEndpointsInSameCombineFrame(
+            begin.barIdx, end.barIdx, level)) {
+          continue; // 两端同框，禁止画这条线
+        }
       }
       final xMin = math.min(begin.barIdx, end.barIdx);
       final xMax = math.max(begin.barIdx, end.barIdx);
@@ -7562,6 +7580,7 @@ class _KlineCompositePainter extends CustomPainter {
         confirms: bundle.confirms,
         useLegacyK1Analysis: false,
         skipSameFrame: skipSameFrame,
+        gate: gate,
       );
     }
   }
@@ -7604,6 +7623,7 @@ class _KlineCompositePainter extends CustomPainter {
     required List<LevelConfirm> confirms,
     required bool useLegacyK1Analysis,
     bool skipSameFrame = false,
+    _LevelLineGate? gate,
   }) {
     if (bars.isEmpty || tailIdx < 0 || tailIdx >= bars.length) return;
     // 二元素未盖章阶段：构建中虚线让位给首连线逻辑（2026-11-24 口径，全层同构）。
@@ -7739,6 +7759,7 @@ class _KlineCompositePainter extends CustomPainter {
       style: style,
       displayKn: level,
       skipSameFrame: skipSameFrame,
+      gate: gate,
     );
   }
 
@@ -7986,6 +8007,7 @@ class _KlineCompositePainter extends CustomPainter {
     required ChartLevelLineStyle? style,
     required int displayKn,
     bool skipSameFrame = false,
+    _LevelLineGate? gate,
   }) {
     for (final line in lines) {
       final geomMin = math.min(line.begin.barIdx, line.end.barIdx);
@@ -8009,14 +8031,17 @@ class _KlineCompositePainter extends CustomPainter {
       // 基础生成单元内只有单个合并框时，连线两端不得同时落在同一个合并框内。
       // 开口尾巴段（isOpenTip：最后极点→当前方向极值）豁免同框检查——
       // 极点与极值同处末框时仍要画出开口虚线（2026-11-25 用户确认）。
-      if (!skipSameFrame &&
-          !line.isOpenTip &&
-          _lineEndpointsInSameCombineFrame(
-            line.begin.barIdx,
-            line.end.barIdx,
-            displayKn,
-          )) {
-        continue;
+      if (!skipSameFrame) {
+        if (gate != null) {
+          if (!gate.accept(line.begin.barIdx, line.end.barIdx)) continue;
+        } else if (!line.isOpenTip &&
+            _lineEndpointsInSameCombineFrame(
+              line.begin.barIdx,
+              line.end.barIdx,
+              displayKn,
+            )) {
+          continue;
+        }
       }
       final a = Offset(
         _barCenterX(line.begin.barIdx, w, slotW),
@@ -11037,5 +11062,55 @@ class _LegendLinePainter extends CustomPainter {
       if (a[i] != b[i]) return true;
     }
     return false;
+  }
+}
+/// Kn 连线的统一闸门（2026-12-02 用户口径：**只有相邻两个合并框可以相连框内的极值**）。
+///
+/// 一次绘制里三层通道（冻结段、构建中连线、首分型前预告线）都会往同一张图上加线，
+/// 各自只做「两端同框」判断，于是会出现重复线、跨框长线，以及一个极值被三根线
+/// 同时占用的扇出。这里统一收口：
+/// - 两端必须落在**相邻**两个合并框（框号差绝对值为 1），否则不画；
+/// - 同一对端点只画一次（先画的通道优先：冻结段 > 构建中 > 预告线）；
+/// - 同一根 K 上最多两条线（一进一出），第三条起不画。
+class _LevelLineGate {
+  _LevelLineGate(this.frames);
+
+  final List<KlineCombineFrame> frames;
+  final Map<int, int> _deg = {};
+  final Set<String> _pairs = {};
+
+  List<int> _framesOf(int barIdx) {
+    final hit = <int>[];
+    for (var i = 0; i < frames.length; i++) {
+      if (barIdx >= frames[i].x1 && barIdx <= frames[i].x2) hit.add(i);
+    }
+    return hit;
+  }
+
+  bool accept(int a, int b) {
+    if (a == b) return false;
+    final key = a < b ? '$a-$b' : '$b-$a';
+    if (!_pairs.add(key)) return false;
+    final fa = _framesOf(a);
+    final fb = _framesOf(b);
+    // 端点落在所有框之外（展示轨没覆盖到的位置）不判相邻，照画；
+    // 只有两端都在框内、又不相邻时才拦。
+    if (fa.isEmpty || fb.isEmpty) {
+      if ((_deg[a] ?? 0) >= 2 || (_deg[b] ?? 0) >= 2) return false;
+      _deg[a] = (_deg[a] ?? 0) + 1;
+      _deg[b] = (_deg[b] ?? 0) + 1;
+      return true;
+    }
+    var adjacent = false;
+    for (final i in fa) {
+      for (final j in fb) {
+        if ((i - j).abs() == 1) adjacent = true;
+      }
+    }
+    if (!adjacent) return false;
+    if ((_deg[a] ?? 0) >= 2 || (_deg[b] ?? 0) >= 2) return false;
+    _deg[a] = (_deg[a] ?? 0) + 1;
+    _deg[b] = (_deg[b] ?? 0) + 1;
+    return true;
   }
 }
