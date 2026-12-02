@@ -34,6 +34,7 @@ Future<List<RobotVerifyPhase>> runRobotVerifySuitePhases({
       );
     case kKnLines20261203SuiteId:
       return [
+        if (!skipFlutterTest) runKnLinesFlutterTestPhase(klineRoot: klineRoot),
         await runKnLines20261203InProcess(klineRoot: klineRoot),
       ];
     default:

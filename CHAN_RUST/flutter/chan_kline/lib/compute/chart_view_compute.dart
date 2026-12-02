@@ -1929,3 +1929,100 @@ List<DisplayBuildingLine> computeDisplayBuildingLines({
     js: js,
   );
 }
+/// 口径A（2026-12-03 用户确认 · 全层同构）：每只合并框只出一个顶点（框内极高/极低），
+/// 连线只在相邻两只框之间；同一只框内部的线不再单独成段。
+///
+/// 虚实按框定：两端框都已有分型章（顶/底）才算线定型 → 实线；
+/// 只要有一端还是 UNKNOWN，就仍是构建中的虚线。
+/// 例（002003 1m K1）：133 第二框未成章 → `93→127` 虚线；134 该框盖上底章 → 转实线，
+/// 并接 `127→134` 的开口尖端。
+List<DisplayBuildingLine> snapBuildingLinesToAdjacentFrames({
+  required List<DisplayBuildingLine> lines,
+  required List<KlineCombineFrame> frames,
+  required List<KlineBar> bars,
+}) {
+  if (lines.isEmpty || bars.isEmpty) return lines;
+  if (frames.length < 2) return const [];
+
+  int? frameOf(int barIdx) {
+    int? found;
+    for (var i = 0; i < frames.length; i++) {
+      final f = frames[i];
+      if (barIdx >= f.x1 && barIdx <= f.x2) found = i;
+    }
+    return found;
+  }
+
+  bool hasFx(KlineCombineFrame f) => f.fx == 'TOP' || f.fx == 'BOTTOM';
+
+  LevelLineEndpoint? extreme(KlineCombineFrame f, {required bool high}) {
+    final lo = f.x1 < 0 ? 0 : f.x1;
+    final hi = f.x2 >= bars.length ? bars.length - 1 : f.x2;
+    if (lo > hi) return null;
+    var bestIdx = lo;
+    var best = high ? bars[lo].high : bars[lo].low;
+    for (var i = lo; i <= hi; i++) {
+      final v = high ? bars[i].high : bars[i].low;
+      if (high ? v > best : v < best) {
+        best = v;
+        bestIdx = i;
+      }
+    }
+    return LevelLineEndpoint(barIdx: bestIdx, price: high ? f.high : f.low);
+  }
+
+  bool startsAtHigh(KlineCombineFrame f, DisplayBuildingLine l) {
+    if (f.fx == 'TOP') return true;
+    if (f.fx == 'BOTTOM') return false;
+    final dh = (l.begin.price - f.high).abs();
+    final dl = (l.begin.price - f.low).abs();
+    return dh <= dl;
+  }
+
+  final picked = <String, DisplayBuildingLine>{};
+  final order = <String>[];
+  int score(DisplayBuildingLine x) => x.asSolid ? 2 : (x.isOpenTip ? 1 : 0);
+
+  for (final l in lines) {
+    final fi = frameOf(l.begin.barIdx);
+    final fj = frameOf(l.end.barIdx);
+    if (fi == null || fj == null) continue;
+    if (fi == fj) continue;
+    if (fj != fi + 1 && fi != fj + 1) continue;
+    final fwd = fj > fi;
+    final fa = fwd ? frames[fi] : frames[fj];
+    final fb = fwd ? frames[fj] : frames[fi];
+    final beginAtHigh = startsAtHigh(fa, l);
+    final endHigh = fb.fx == 'TOP'
+        ? true
+        : fb.fx == 'BOTTOM'
+            ? false
+            : !beginAtHigh;
+    final aEp = extreme(fa, high: beginAtHigh);
+    final bEp = extreme(fb, high: endHigh);
+    if (aEp == null || bEp == null) continue;
+    if (aEp.barIdx == bEp.barIdx) continue;
+    final key = '${fi}|${fj}';
+    final solid = hasFx(fa) && hasFx(fb);
+    final line = DisplayBuildingLine(
+      begin: aEp,
+      end: bEp,
+      dir: bEp.price >= aEp.price ? 1 : -1,
+      unitIdx: l.unitIdx,
+      anchorX: aEp.barIdx,
+      corrected: solid,
+      beginSrc: l.beginSrc,
+      endSrc: solid ? l.endSrc : 'open',
+      asSolid: solid,
+      isOpenTip: !solid,
+    );
+    final old = picked[key];
+    if (old == null) {
+      picked[key] = line;
+      order.add(key);
+      continue;
+    }
+    if (score(line) > score(old)) picked[key] = line;
+  }
+  return [for (final k in order) picked[k]!];
+}

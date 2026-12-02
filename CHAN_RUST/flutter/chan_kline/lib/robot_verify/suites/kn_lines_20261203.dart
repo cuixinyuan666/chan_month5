@@ -4,9 +4,21 @@ import 'package:chan_kline/compute/fractal_judgment_compute.dart';
 import 'package:chan_kline/models/level_models.dart';
 
 import '../robot_verify_data.dart';
+import '../robot_verify_flutter_test.dart';
 import '../robot_verify_model.dart';
 
 const String kKnLines20261203SuiteId = 'kn_lines_20261203';
+
+/// 阶段 1：口径A 的吸附规则单测（133 虚 / 134 转实 的合成复现）。
+Future<RobotVerifyPhase> runKnLinesFlutterTestPhase({
+  required String klineRoot,
+}) {
+  return runFlutterTestJsonPhase(
+    phaseId: 'flutter_test_kn_lines',
+    workingDirectory: klineRoot,
+    testPathArgs: ['test/kn_lines_frame_snap_test.dart'],
+  );
+}
 
 /// Kn（n>0）构建中连线验收（2026-12-03）。
 ///
