@@ -127,6 +127,95 @@ void main() {
     );
     expect(out, isEmpty);
   });
+
+  // 2026-12-03 用户反馈：K1 首根构建虚线的首端点被吸附到共享边界根（左框末根 =
+  // 右框首根），整条线首尾都缩进右邻框里。端点必须留在本框独占区间内。
+  group('共享边界根（左框 x2 == 右框 x1）', () {
+    List<KlineBar> barsWithExtremeOnBoundary() {
+      final bars = makeBars();
+      bars[104] = _bar(104, high: 12.40, low: 12.20); // 首框极高恰在共享边界根
+      // 首框独占区（0..103）内的次高是 makeBars 的 93（12.33）
+      bars[127] = _bar(127, low: 11.98, high: 12.02); // 第二框极低
+      return bars;
+    }
+
+    test('极值在边界根时，端点退到本框独占根的极值，不滑进右邻框', () {
+      final out = snapBuildingLinesToAdjacentFrames(
+        lines: [line(93, 12.33, 127, 11.98, tip: true)],
+        frames: [
+          frame(x1: 0, x2: 104, fx: 'TOP', high: 12.40, low: 12.13),
+          frame(x1: 104, x2: 133, fx: 'BOTTOM', high: 12.18, low: 11.98),
+        ],
+        bars: barsWithExtremeOnBoundary(),
+      );
+      expect(out.length, 1);
+      expect(out.single.begin.barIdx, isNot(104), reason: '不得落在共享边界根上');
+      expect(out.single.begin.barIdx, 93);
+      expect(out.single.begin.price, 12.40, reason: '价格仍取框沿');
+      expect(out.single.end.barIdx, 127);
+    });
+
+    test('端点落在共享边界根时按左框归属，线不消失', () {
+      final out = snapBuildingLinesToAdjacentFrames(
+        lines: [line(104, 12.40, 127, 11.98, tip: true)],
+        frames: [
+          frame(x1: 0, x2: 104, fx: 'TOP', high: 12.40, low: 12.13),
+          frame(x1: 104, x2: 133, fx: 'BOTTOM', high: 12.18, low: 11.98),
+        ],
+        bars: barsWithExtremeOnBoundary(),
+      );
+      expect(out.length, 1);
+      expect(out.single.begin.barIdx, 93);
+      expect(out.single.end.barIdx, 127);
+    });
+
+    test('单根框没有独占根时仍出端点，不因避边界而丢线', () {
+      final out = snapBuildingLinesToAdjacentFrames(
+        lines: [line(127, 11.98, 134, 12.09, tip: true)],
+        frames: [
+          frame(x1: 104, x2: 133, fx: 'BOTTOM', high: 12.18, low: 11.98),
+          frame(x1: 133, x2: 134, fx: 'UNKNOWN', high: 12.09, low: 11.98),
+        ],
+        bars: barsWithExtremeOnBoundary(),
+      );
+      expect(out.length, 1);
+      expect(out.single.end.barIdx, 134, reason: '第二框只有 133/134；134 为独占根');
+    });
+
+    // 跳步 / 钉住链清空后，fresh 从框中段起画（117 在第二框），首段 93→127 缺失，
+    // 画面只剩 127→134（首端落在第二框）。补齐链首前一对相邻框，恢复首段。
+    test('链首落在第二只框时，补首框→第二框的极点线', () {
+      final out = snapBuildingLinesToAdjacentFrames(
+        lines: [line(117, 12.17, 134, 12.09, tip: true)],
+        frames: [
+          frame(x1: 0, x2: 104, fx: 'TOP', high: 12.33, low: 12.13),
+          frame(x1: 104, x2: 133, fx: 'BOTTOM', high: 12.18, low: 11.98),
+          frame(x1: 133, x2: 134, fx: 'UNKNOWN', high: 12.09, low: 11.98),
+        ],
+        bars: makeBars(),
+      );
+      expect(out.length, 2);
+      expect(out[0].begin.barIdx, 93, reason: '首段起点回到首框极点');
+      expect(out[0].end.barIdx, 127);
+      expect(out[0].asSolid, isTrue, reason: '两端框都有分型章 → 实线');
+      expect(out[1].begin.barIdx, 127);
+      expect(out[1].end.barIdx, 134);
+      expect(out[1].isOpenTip, isTrue);
+    });
+
+    test('链首已在首框时不补线', () {
+      final out = snapBuildingLinesToAdjacentFrames(
+        lines: [line(93, 12.33, 127, 11.98, tip: true)],
+        frames: [
+          frame(x1: 0, x2: 104, fx: 'TOP', high: 12.33, low: 12.13),
+          frame(x1: 104, x2: 133, fx: 'UNKNOWN', high: 12.18, low: 11.98),
+        ],
+        bars: makeBars(),
+      );
+      expect(out.length, 1);
+      expect(out.single.begin.barIdx, 93);
+    });
+  });
 }
 
 KlineBar _bar(int idx, {required double high, required double low}) => KlineBar(

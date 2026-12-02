@@ -1944,13 +1944,32 @@ List<DisplayBuildingLine> snapBuildingLinesToAdjacentFrames({
   if (lines.isEmpty || bars.isEmpty) return lines;
   if (frames.length < 2) return const [];
 
+  // 相邻两框共享边界 bar（左框 x2 == 右框 x1）。端点若落在这根上，线的几何
+  // 会整体缩进右邻框内部（K1 首根构建虚线首尾都落在第二框里，2026-12-03 用户反馈）。
+  // 这里先标出所有「被两只及以上框覆盖」的 bar：取极值优先避开，框归属也认它。
+  final sharedBars = <int>{};
+  for (var i = 0; i < frames.length; i++) {
+    for (var j = i + 1; j < frames.length; j++) {
+      var lo = frames[i].x1 > frames[j].x1 ? frames[i].x1 : frames[j].x1;
+      var hi = frames[i].x2 < frames[j].x2 ? frames[i].x2 : frames[j].x2;
+      if (lo < 0) lo = 0;
+      if (hi >= bars.length) hi = bars.length - 1;
+      for (var b = lo; b <= hi; b++) {
+        sharedBars.add(b);
+      }
+    }
+  }
+
+  /// 框归属：独占根直接归本框；共享边界根归先出现（左）的那只框。
   int? frameOf(int barIdx) {
-    int? found;
+    int? first;
     for (var i = 0; i < frames.length; i++) {
       final f = frames[i];
-      if (barIdx >= f.x1 && barIdx <= f.x2) found = i;
+      if (barIdx < f.x1 || barIdx > f.x2) continue;
+      if (!sharedBars.contains(barIdx)) return i;
+      first ??= i;
     }
-    return found;
+    return first;
   }
 
   bool hasFx(KlineCombineFrame f) => f.fx == 'TOP' || f.fx == 'BOTTOM';
@@ -1959,15 +1978,24 @@ List<DisplayBuildingLine> snapBuildingLinesToAdjacentFrames({
     final lo = f.x1 < 0 ? 0 : f.x1;
     final hi = f.x2 >= bars.length ? bars.length - 1 : f.x2;
     if (lo > hi) return null;
-    var bestIdx = lo;
-    var best = high ? bars[lo].high : bars[lo].low;
-    for (var i = lo; i <= hi; i++) {
-      final v = high ? bars[i].high : bars[i].low;
-      if (high ? v > best : v < best) {
-        best = v;
-        bestIdx = i;
+    // 先只在「本框独占」的 bar 里取极值：极值恰在共享边界根时，端点会滑进右邻框，
+    // 看上去就是「一条线的首尾都在同一只框内」。本框只有共享边界 bar（单根框）时
+    // 退回全区间，否则该层没有端点、整根线消失。
+    int? bestIdx;
+    for (final exclusiveOnly in const [true, false]) {
+      for (var i = lo; i <= hi; i++) {
+        if (exclusiveOnly && sharedBars.contains(i)) continue;
+        if (bestIdx == null) {
+          bestIdx = i;
+          continue;
+        }
+        final v = high ? bars[i].high : bars[i].low;
+        final b = high ? bars[bestIdx].high : bars[bestIdx].low;
+        if (high ? v > b : v < b) bestIdx = i;
       }
+      if (bestIdx != null) break;
     }
+    if (bestIdx == null) return null;
     return LevelLineEndpoint(barIdx: bestIdx, price: high ? f.high : f.low);
   }
 
@@ -2023,6 +2051,41 @@ List<DisplayBuildingLine> snapBuildingLinesToAdjacentFrames({
       continue;
     }
     if (score(line) > score(old)) picked[key] = line;
+  }
+
+  // 链首缺前一段（跳步 / 钉住链清空后 fresh 从框中段起画）：两端都有分型章时，
+  // 按两只框的极点补一条跨框线，补完仍只连相邻框。只补链首前一对，不连锁，
+  // 避免与已冻结的结构段重复铺满整层。
+  int? minFrame;
+  for (final k in order) {
+    final fi = int.parse(k.split('|').first);
+    final fj = int.parse(k.split('|').last);
+    final lo = fi < fj ? fi : fj;
+    if (minFrame == null || lo < minFrame) minFrame = lo;
+  }
+  if (minFrame != null && minFrame > 0) {
+    final prevFrame = frames[minFrame - 1];
+    final curFrame = frames[minFrame];
+    final key = '${minFrame - 1}|$minFrame';
+    if (!picked.containsKey(key) && hasFx(prevFrame) && hasFx(curFrame)) {
+      final aEp = extreme(prevFrame, high: prevFrame.fx == 'TOP');
+      final bEp = extreme(curFrame, high: curFrame.fx == 'TOP');
+      if (aEp != null && bEp != null && aEp.barIdx != bEp.barIdx) {
+        picked[key] = DisplayBuildingLine(
+          begin: aEp,
+          end: bEp,
+          dir: bEp.price >= aEp.price ? 1 : -1,
+          unitIdx: -1,
+          anchorX: aEp.barIdx,
+          corrected: true,
+          beginSrc: 'confirm',
+          endSrc: 'confirm',
+          asSolid: true,
+          isOpenTip: false,
+        );
+        order.insert(0, key);
+      }
+    }
   }
   return [for (final k in order) picked[k]!];
 }
