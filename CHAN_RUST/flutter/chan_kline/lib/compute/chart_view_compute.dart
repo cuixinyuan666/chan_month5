@@ -1356,6 +1356,11 @@ LevelLineEndpoint? _k0ConfirmEndpoint(
   for (final c in levelConfirms) {
     if (c.x > asOf) continue;
     if (c.fx != 'TOP' && c.fx != 'BOTTOM') continue;
+    // 2026-12-02 用户确认：内核标记「未被用作段端点」（used=false）的确认
+    // 不进极点链。典型：高高档 K1 在 002003 1m 的 idx=128 冒出一条
+    // truncated BOTTOM[104..117] pole=104(12.08)、used=false，
+    // 被当成顶极点后折线从 93/12.33 跳到 104/12.08，尾巴再反价到 108/12.18。
+    if (!c.used) continue;
     final ep = levelConfirmEndpoint(bars, c);
     if (ep == null) continue;
     raw.add(_DashPole(
