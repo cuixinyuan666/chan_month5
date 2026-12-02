@@ -3,6 +3,7 @@ import 'suites/early_dynamic_20261105.dart';
 import 'suites/e2e_20261010.dart';
 import 'suites/indicator_search_opt_20260930.dart';
 import 'suites/jiyou_keypoint_20261001.dart';
+import 'suites/kn_lines_20261203.dart';
 
 /// 机器人验证套件注册（suiteId 须与 ROBOT_VERIFY.md 和 session.json 一致）
 Future<List<RobotVerifyPhase>> runRobotVerifySuitePhases({
@@ -31,6 +32,10 @@ Future<List<RobotVerifyPhase>> runRobotVerifySuitePhases({
         klineRoot: klineRoot,
         runFlutterTest: !skipFlutterTest,
       );
+    case kKnLines20261203SuiteId:
+      return [
+        await runKnLines20261203InProcess(klineRoot: klineRoot),
+      ];
     default:
       return [
         RobotVerifyPhase(
