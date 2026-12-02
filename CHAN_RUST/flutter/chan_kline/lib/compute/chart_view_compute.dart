@@ -1382,7 +1382,17 @@ LevelLineEndpoint? _k0ConfirmEndpoint(
     // 2026-12-02 用户确认：只丢「used=false 且位置反了」的那一条，
     // 其余 used=false 照旧进极点链——189 步那条 44→104→117→127→136→162
     // 的锯齿折线就是靠它们连起来的，一刀切会把整链删空。
-    if (!c.used && raw.isNotEmpty && ep.barIdx <= raw.last.poleX) continue;
+    // 「位置反了」不只认序号：序号在后、价位却被前一极点包含（顶比前底低 /
+    // 底比前顶高）的 used=false 确认同样要丢，否则会画出一条方向与价位相反的
+    // 实线（002003 1m K2 的 4@11.51→217@11.39 标上行实为下跌）。
+    if (!c.used && raw.isNotEmpty) {
+      final prev = raw.last;
+      if (ep.barIdx <= prev.poleX) continue;
+      final contained =
+          (prev.fx == 'TOP' && c.fx == 'BOTTOM' && ep.price >= prev.endpoint.price) ||
+              (prev.fx == 'BOTTOM' && c.fx == 'TOP' && ep.price <= prev.endpoint.price);
+      if (contained) continue;
+    }
     raw.add(_DashPole(
       poleX: ep.barIdx,
       fx: c.fx,
