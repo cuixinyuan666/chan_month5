@@ -1,4 +1,5 @@
 ﻿import 'dart:async';
+import 'dart:io' as io;
 import 'dart:math' as math;
 
 import 'package:collection/collection.dart';
@@ -5715,6 +5716,8 @@ class _KlineCompositePainter extends CustomPainter {
     // 展示轨与结构段脱节时（末框早于末极点），不按框数早退、也不拿框过滤段，
     // 否则整层连线会静默消失或被拉成跨段长线（2026-12-02 用户反馈的 Kn>0 混乱）。
     final trackOk = _displayTrackCoversSegments(kn, tailIdx, displayFrames);
+    _dbgPipe('KN kn=$kn asOf=$tailIdx trackOk=$trackOk frames='
+        '${displayFrames.map((f) => '${f.x1}..${f.x2}:${f.fx}').join('|')}');
     if (trackOk && displayFrames.length <= 1) return;
 
     LevelBundle? bundle;
@@ -8010,22 +8013,31 @@ class _KlineCompositePainter extends CustomPainter {
     _LevelLineGate? gate,
   }) {
     for (final line in lines) {
+      final dbg = 'BL kn=$displayKn ${line.begin.barIdx}->${line.end.barIdx} '
+          'tip=${line.isOpenTip} solid=${line.asSolid} '
+          '${line.beginSrc}->${line.endSrc}';
       final geomMin = math.min(line.begin.barIdx, line.end.barIdx);
       final geomMax = math.max(line.begin.barIdx, line.end.barIdx);
       if (geomMax < viewport.viewXMin - 1 || geomMin > viewport.viewXMax + 1) {
+        _dbgPipe('$dbg REJ outOfView');
         continue;
       }
-      // 二元素出现前，首框内不画虚线。第一根连线改由二元素极点那条负责。
+      // 二元素出现前，首框内部不画虚线（第一根连线由二元素极点那条负责）。
+      // 只判「两端都在首框内」：首框暂时没有分型章（pre/合并后 fx=UNKNOWN）时，
+      // 不能连首框跨到邻框的那根线一起杀掉——那会造成 idx=134 首根虚线整根消失
+      // （2026-12-03 用户反馈）。
       if (earlyDynamicUnit) {
         final headFrames = _displayCombineFrames(displayKn);
         if (headFrames.isNotEmpty) {
           final head = headFrames.first;
-          final pair = head.fx == 'TOP' || head.fx == 'BOTTOM';
           final inside = line.begin.barIdx >= head.x1 &&
               line.begin.barIdx <= head.x2 &&
               line.end.barIdx >= head.x1 &&
               line.end.barIdx <= head.x2;
-          if (!pair || inside) continue;
+          if (inside) {
+            _dbgPipe('$dbg REJ head(inside)');
+            continue;
+          }
         }
       }
       // 基础生成单元内只有单个合并框时，连线两端不得同时落在同一个合并框内。
@@ -8035,6 +8047,9 @@ class _KlineCompositePainter extends CustomPainter {
         if (gate != null) {
           if (!gate.acceptBuilding(line.begin.barIdx, line.end.barIdx,
               openTip: line.isOpenTip)) {
+            _dbgPipe('$dbg REJ gate '
+                'fa=${gate.framesOf(line.begin.barIdx)} '
+                'fb=${gate.framesOf(line.end.barIdx)}');
             continue;
           }
         } else if (!line.isOpenTip &&
@@ -8043,9 +8058,11 @@ class _KlineCompositePainter extends CustomPainter {
               line.end.barIdx,
               displayKn,
             )) {
+          _dbgPipe('$dbg REJ sameFrame');
           continue;
         }
       }
+      _dbgPipe('$dbg DRAW');
       final a = Offset(
         _barCenterX(line.begin.barIdx, w, slotW),
         priceRange.yOf(line.begin.price, plotTop, plotH),
@@ -11067,24 +11084,23 @@ class _LegendLinePainter extends CustomPainter {
     return false;
   }
 }
-/// Kn 连线的统一闸门（2026-12-02 用户口径：**只有相邻两个合并框可以相连框内的极值**）。
-///
-/// 一次绘制里三层通道（冻结段、构建中连线、首分型前预告线）都会往同一张图上加线，
-/// 各自只做「两端同框」判断，于是会出现重复线、跨框长线，以及一个极值被三根线
-/// 同时占用的扇出。这里统一收口：
-/// - 两端必须落在**相邻**两个合并框（框号差绝对值为 1），否则不画；
-/// - 同一对端点只画一次（先画的通道优先：冻结段 > 构建中 > 预告线）；
-/// - 同一根 K 上最多两条线（一进一出），第三条起不画。
-/// 连线闸门（全层同构 · 只认框与端点的几何关系，不认具体数据）。
-///
-/// 规则：
-/// 1. 同一对端点只画一次（消掉「冻结段 + 构建段」重复画同一根线）；
-/// 2. 两端必须落在**不同且相邻**的两个合并框内——同一框内不画、跨框不相邻不画；
-/// 3. **开口尾段**（isOpenTip）豁免第 2 条：极点与当前极值同处末框时仍要画出虚线；
-/// 4. 端点落在所有框之外（展示轨未覆盖到）时不做相邻判定，照画。
-///
-/// 不设「单顶点最大度数」：相邻框规则本身已保证一个顶点最多连左右两个框，
-/// 计数器只会让结果依赖绘制顺序，出现「某一步线突然消失」（2026-12-02 K0 idx=134）。
+/// 临时调试落盘（定位连线消失用；只有 CHAN_DBG=1 时才写，验证完删除）。
+bool _dbgOn = io.Platform.environment['CHAN_DBG'] == '1';
+
+void _dbgPipe(String s) {
+  if (!_dbgOn) return;
+  try {
+    final base = io.Platform.environment['TEMP'] ?? '.';
+    final dir = io.Directory('$base\\chan_dbg');
+    if (!dir.existsSync()) dir.createSync(recursive: true);
+    io.File('${dir.path}\\paint.log').writeAsStringSync(
+      '${DateTime.now().toIso8601String()} $s\n',
+      mode: io.FileMode.append,
+      flush: true,
+    );
+  } catch (_) {}
+}
+
 /// 连线闸门（全层同构 · 只认端点关系，不认具体数据）。
 ///
 /// 统一口径（2026-12-03 用户明确）：**只有相邻两只合并框可以互连框内极值**。
@@ -11100,6 +11116,9 @@ class _LevelLineGate {
 
   final List<KlineCombineFrame> frames;
   final Set<String> _pairs = {};
+
+  /// 调试用：bar 落在哪些框。
+  List<int> framesOf(int barIdx) => _framesOf(barIdx);
 
   List<int> _framesOf(int barIdx) {
     final hit = <int>[];
