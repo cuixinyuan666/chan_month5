@@ -11151,4 +11151,3 @@ class _LevelLineGate {
     return _firstTime(a, b);
   }
 }
-}
