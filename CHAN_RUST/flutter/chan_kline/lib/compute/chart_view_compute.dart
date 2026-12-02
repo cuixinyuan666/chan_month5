@@ -1352,17 +1352,17 @@ LevelLineEndpoint? _k0ConfirmEndpoint(
   required List<K0ConfirmSignal> k0Confirms,
 }) {
   final raw = <_DashPole>[];
+  final weak = <bool>[];
   final spans = <String>{};
   for (final c in levelConfirms) {
     if (c.x > asOf) continue;
     if (c.fx != 'TOP' && c.fx != 'BOTTOM') continue;
-    // 2026-12-02 用户确认：内核标记「未被用作段端点」（used=false）的确认
-    // 不进极点链。典型：高高档 K1 在 002003 1m 的 idx=128 冒出一条
-    // truncated BOTTOM[104..117] pole=104(12.08)、used=false，
-    // 被当成顶极点后折线从 93/12.33 跳到 104/12.08，尾巴再反价到 108/12.18。
-    if (!c.used) continue;
     final ep = levelConfirmEndpoint(bars, c);
     if (ep == null) continue;
+    // 2026-12-02 用户确认：只丢「used=false 且位置反了」的那一条，
+    // 其余 used=false 照旧进极点链——189 步那条 44→104→117→127→136→162
+    // 的锯齿折线就是靠它们连起来的，一刀切会把整链删空。
+    if (!c.used && raw.isNotEmpty && ep.barIdx <= raw.last.poleX) continue;
     raw.add(_DashPole(
       poleX: ep.barIdx,
       fx: c.fx,
@@ -1370,6 +1370,7 @@ LevelLineEndpoint? _k0ConfirmEndpoint(
       src: 'confirm',
       triggerX: c.x,
     ));
+    weak.add(!c.used);
     spans.add('${c.fx}|${c.fractalX1}|${c.fractalX2}');
   }
   if (raw.isEmpty) {
@@ -1385,17 +1386,42 @@ LevelLineEndpoint? _k0ConfirmEndpoint(
         src: 'confirm',
         triggerX: c.x,
       ));
+      weak.add(false);
       spans.add('${c.fx}|${c.fractalX1}|${c.fractalX2}');
     }
   }
-  raw.sort((a, b) => a.triggerX.compareTo(b.triggerX));
+  final idx = List<int>.generate(raw.length, (i) => i);
+  idx.sort((i, j) => raw[i].triggerX.compareTo(raw[j].triggerX));
   // 交替：同向连续只留后者
   final out = <_DashPole>[];
-  for (final p in raw) {
+  final outWeak = <bool>[];
+  for (final i in idx) {
+    final p = raw[i];
     if (out.isNotEmpty && out.last.fx == p.fx) {
       out[out.length - 1] = p;
+      outWeak[outWeak.length - 1] = weak[i];
     } else {
       out.add(p);
+      outWeak.add(weak[i]);
+    }
+  }
+  // 收口纠偏（2026-12-02 用户确认）：链尾若是一条 used=false 的「包含」确认
+  // （底高于前一顶 / 顶低于前一底），它会把真极点挡在链外、让首条虚线从错位置起。
+  // 例：128 步 44 顶(11.97) 后面挂一条 used=false 底 104(12.08)，真顶 93(12.33)
+  // 因此进不了链。丢它，链尾回落到前一个极点，真顶才能接上来。
+  // 只处理链尾，189 步那种中间锯齿（104 后面还有 117/127/136/160）不受影响。
+  if (out.length >= 2 && outWeak.last) {
+    final prev = out[out.length - 2];
+    final last = out.last;
+    final contained = (prev.fx == 'TOP' &&
+            last.fx == 'BOTTOM' &&
+            last.endpoint.price >= prev.endpoint.price) ||
+        (prev.fx == 'BOTTOM' &&
+            last.fx == 'TOP' &&
+            last.endpoint.price <= prev.endpoint.price);
+    if (contained) {
+      out.removeLast();
+      outWeak.removeLast();
     }
   }
   return (poles: out, spans: spans);
