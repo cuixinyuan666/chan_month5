@@ -5136,6 +5136,33 @@ class _KlineCompositePainter extends CustomPainter {
     return kept.isEmpty ? frames : kept;
   }
 
+  /// 展示轨是否覆盖到本层结构段的末极点。
+  ///
+  /// 展示框由上一层单元合并而来；框的末沿落在末极点之前即判「轨不完整」
+  /// （历史：动态链整链替换只到首链末端，002003 1m 的 K2 末框止于 K0 idx=820，
+  /// 而结构段已到 2258）。此时连线不得按「框数 ≤1」早退，也不得拿框过滤段，
+  /// 否则整层连线静默消失或跨段拉长线。
+  bool _displayTrackCoversSegments(
+    int kn,
+    int tailIdx,
+    List<KlineCombineFrame> frames,
+  ) {
+    final segs = asOfLevelSegments(levels: levels, level: kn, asOf: tailIdx);
+    if (segs.isEmpty) return true;
+    var maxPole = -1;
+    for (final s in segs) {
+      if (s.beginPoleX > maxPole) maxPole = s.beginPoleX;
+      if (s.endPoleX > maxPole) maxPole = s.endPoleX;
+    }
+    if (maxPole < 0) return true;
+    if (frames.isEmpty) return false;
+    var maxX2 = frames.first.x2;
+    for (final f in frames) {
+      if (f.x2 > maxX2) maxX2 = f.x2;
+    }
+    return maxX2 >= maxPole;
+  }
+
   /// 展示轨合并框（与 [_drawLevelCombineOnMainChart] 同一套虚拟单元，不另立口径）。
   List<KlineCombineFrame> _levelDisplayCombineFrames(int kn) {
     final unitLevel = kn - 1;
@@ -5175,7 +5202,26 @@ class _KlineCompositePainter extends CustomPainter {
 
     // 开口动态 K 保留自己的最低价，不把父层框沿（实体下沿）盖上来。
     // 第二根动态 K 与前一根有包含时，交给本层高高/低低取高合并。
-    if (unified == null && earlyDynamicUnit && kn >= 1) {
+    //
+    // Kn>0 口径（2026-12-02 用户确认）：动态 K 作为正常 K 参与本层合并。
+    // 本层一旦已有 2 根及以上单元（含进行中的动态单元），展示轨必须由本层
+    // 单元正常合并得出，不得再被首分型前的动态链整链替换——否则动态 K 被
+    // 排除在合并之外，框与连线止于首链末端（002003 1m K2 止于 K0 idx=820）。
+    final ownUnits = asOfU < 0
+        ? const <K1Bar>[]
+        : asOfLevelVirtualK1Bars(
+            levels: levels,
+            barFeatures: barFeatures,
+            level: kn,
+            asOf: asOfU,
+            includeBuilding: true,
+          );
+    if (preFirstDynChainAllowed(
+          ownUnitCount: ownUnits.length,
+          earlyDynamicUnit: earlyDynamicUnit,
+          unifiedApplied: unified != null,
+        ) &&
+        kn >= 1) {
       final parentFrames = _displayCombineFrames(kn - 1);
       final asOfX = asOf ?? (bars.isEmpty ? -1 : bars.last.idx);
       if (parentFrames.isNotEmpty && asOfX >= 0) {
@@ -5660,11 +5706,14 @@ class _KlineCompositePainter extends CustomPainter {
     int kn,
   ) {
     if (kn < 1) return;
-    // 全模式、全层同构：该层视觉上只有 1 个合并框时不画连线（含构建中虚线 / 种子线）。
-    final displayFrames = _displayCombineFrames(kn);
-    if (displayFrames.length <= 1) return;
     final tailIdx = segAsOf ?? (bars.isEmpty ? -1 : bars.last.idx);
     if (tailIdx < 0) return;
+    // 全模式、全层同构：该层视觉上只有 1 个合并框时不画连线（含构建中虚线 / 种子线）。
+    final displayFrames = _displayCombineFrames(kn);
+    // 展示轨与结构段脱节时（末框早于末极点），不按框数早退、也不拿框过滤段，
+    // 否则整层连线会静默消失或被拉成跨段长线（2026-12-02 用户反馈的 Kn>0 混乱）。
+    final trackOk = _displayTrackCoversSegments(kn, tailIdx, displayFrames);
+    if (trackOk && displayFrames.length <= 1) return;
 
     LevelBundle? bundle;
     for (final b in levels) {
@@ -5691,6 +5740,7 @@ class _KlineCompositePainter extends CustomPainter {
           slotW,
           bundle: bundle,
           tailIdx: tailIdx,
+          skipSameFrame: !trackOk,
         );
       }
       _drawSeedPhaseLines(
@@ -7448,6 +7498,7 @@ class _KlineCompositePainter extends CustomPainter {
     double slotW, {
     required LevelBundle bundle,
     required int tailIdx,
+    bool skipSameFrame = false,
   }) {
     final level = bundle.level;
     if (level < 1) return;
@@ -7478,7 +7529,8 @@ class _KlineCompositePainter extends CustomPainter {
       if (begin == null || end == null) continue;
       // 基础生成单元内只有单个合并框时，连线的两个端点不得同时落在同一个合并框内
       // （单个合并框内最多只允许一个端点，另一端点必须落在其他合并框里）
-      if (_lineEndpointsInSameCombineFrame(begin.barIdx, end.barIdx, level)) {
+      if (!skipSameFrame &&
+          _lineEndpointsInSameCombineFrame(begin.barIdx, end.barIdx, level)) {
         continue; // 两端同框，禁止画这条线
       }
       final xMin = math.min(begin.barIdx, end.barIdx);
@@ -7509,6 +7561,7 @@ class _KlineCompositePainter extends CustomPainter {
         tailIdx: tailIdx,
         confirms: bundle.confirms,
         useLegacyK1Analysis: false,
+        skipSameFrame: skipSameFrame,
       );
     }
   }
@@ -7550,6 +7603,7 @@ class _KlineCompositePainter extends CustomPainter {
     required int tailIdx,
     required List<LevelConfirm> confirms,
     required bool useLegacyK1Analysis,
+    bool skipSameFrame = false,
   }) {
     if (bars.isEmpty || tailIdx < 0 || tailIdx >= bars.length) return;
     // 二元素未盖章阶段：构建中虚线让位给首连线逻辑（2026-11-24 口径，全层同构）。
@@ -7684,6 +7738,7 @@ class _KlineCompositePainter extends CustomPainter {
       lines: lines,
       style: style,
       displayKn: level,
+      skipSameFrame: skipSameFrame,
     );
   }
 
@@ -7930,6 +7985,7 @@ class _KlineCompositePainter extends CustomPainter {
     required List<DisplayBuildingLine> lines,
     required ChartLevelLineStyle? style,
     required int displayKn,
+    bool skipSameFrame = false,
   }) {
     for (final line in lines) {
       final geomMin = math.min(line.begin.barIdx, line.end.barIdx);
@@ -7953,7 +8009,8 @@ class _KlineCompositePainter extends CustomPainter {
       // 基础生成单元内只有单个合并框时，连线两端不得同时落在同一个合并框内。
       // 开口尾巴段（isOpenTip：最后极点→当前方向极值）豁免同框检查——
       // 极点与极值同处末框时仍要画出开口虚线（2026-11-25 用户确认）。
-      if (!line.isOpenTip &&
+      if (!skipSameFrame &&
+          !line.isOpenTip &&
           _lineEndpointsInSameCombineFrame(
             line.begin.barIdx,
             line.end.barIdx,

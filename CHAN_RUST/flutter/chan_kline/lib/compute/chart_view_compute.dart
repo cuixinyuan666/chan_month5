@@ -261,6 +261,26 @@ bool levelLineDrawAllowed({
   return parentFrozen.isNotEmpty || parentSnap?.unitIdx != null;
 }
 
+/// 首分型前的动态链是否允许整链替换展示轨（Kn>0 口径）。
+///
+/// 2026-12-02 用户确认：**动态 K 作为正常 K 参与 Kn 合并判断**。
+/// 所以只要本层已经有 2 根及以上单元（含进行中的动态单元），就不许再用
+/// 动态链替换本层单元——替换会把动态 K 排除在合并之外，框与连线被截在
+/// 首链末端（002003 1m 的 K2 曾止于 K0 idx=820，K3 只剩 1 只框而整层无连线）。
+///
+/// - [ownUnitCount]：本层（displayKn 对应结构层）当前单元数，含动态单元；
+/// - [earlyDynamicUnit]：层级早生成总闸；
+/// - [unifiedApplied]：首分型前统一取轨已接管（此时不再走动态链）。
+bool preFirstDynChainAllowed({
+  required int ownUnitCount,
+  required bool earlyDynamicUnit,
+  required bool unifiedApplied,
+}) {
+  if (!earlyDynamicUnit) return false;
+  if (unifiedApplied) return false;
+  return ownUnitCount <= 1;
+}
+
 /// as-of 已冻结 N 段（`endConfirmX <= asOf`）。
 List<LevelSegmentN> asOfLevelSegments({
   required List<LevelBundle> levels,
