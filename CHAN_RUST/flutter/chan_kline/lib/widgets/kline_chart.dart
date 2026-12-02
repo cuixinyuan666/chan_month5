@@ -8033,7 +8033,7 @@ class _KlineCompositePainter extends CustomPainter {
       // 极点与极值同处末框时仍要画出开口虚线（2026-11-25 用户确认）。
       if (!skipSameFrame) {
         if (gate != null) {
-          if (!gate.accept(line.begin.barIdx, line.end.barIdx)) continue;
+          if (!gate.accept(line.begin.barIdx, line.end.barIdx, openTip: line.isOpenTip)) { continue; }
         } else if (!line.isOpenTip &&
             _lineEndpointsInSameCombineFrame(
               line.begin.barIdx,
@@ -11072,11 +11072,20 @@ class _LegendLinePainter extends CustomPainter {
 /// - 两端必须落在**相邻**两个合并框（框号差绝对值为 1），否则不画；
 /// - 同一对端点只画一次（先画的通道优先：冻结段 > 构建中 > 预告线）；
 /// - 同一根 K 上最多两条线（一进一出），第三条起不画。
+/// 连线闸门（全层同构 · 只认框与端点的几何关系，不认具体数据）。
+///
+/// 规则：
+/// 1. 同一对端点只画一次（消掉「冻结段 + 构建段」重复画同一根线）；
+/// 2. 两端必须落在**不同且相邻**的两个合并框内——同一框内不画、跨框不相邻不画；
+/// 3. **开口尾段**（isOpenTip）豁免第 2 条：极点与当前极值同处末框时仍要画出虚线；
+/// 4. 端点落在所有框之外（展示轨未覆盖到）时不做相邻判定，照画。
+///
+/// 不设「单顶点最大度数」：相邻框规则本身已保证一个顶点最多连左右两个框，
+/// 计数器只会让结果依赖绘制顺序，出现「某一步线突然消失」（2026-12-02 K0 idx=134）。
 class _LevelLineGate {
   _LevelLineGate(this.frames);
 
   final List<KlineCombineFrame> frames;
-  final Map<int, int> _deg = {};
   final Set<String> _pairs = {};
 
   List<int> _framesOf(int barIdx) {
@@ -11087,30 +11096,19 @@ class _LevelLineGate {
     return hit;
   }
 
-  bool accept(int a, int b) {
+  bool accept(int a, int b, {bool openTip = false}) {
     if (a == b) return false;
     final key = a < b ? '$a-$b' : '$b-$a';
     if (!_pairs.add(key)) return false;
+    if (openTip) return true;
     final fa = _framesOf(a);
     final fb = _framesOf(b);
-    // 端点落在所有框之外（展示轨没覆盖到的位置）不判相邻，照画；
-    // 只有两端都在框内、又不相邻时才拦。
-    if (fa.isEmpty || fb.isEmpty) {
-      if ((_deg[a] ?? 0) >= 2 || (_deg[b] ?? 0) >= 2) return false;
-      _deg[a] = (_deg[a] ?? 0) + 1;
-      _deg[b] = (_deg[b] ?? 0) + 1;
-      return true;
-    }
-    var adjacent = false;
+    if (fa.isEmpty || fb.isEmpty) return true;
     for (final i in fa) {
       for (final j in fb) {
-        if ((i - j).abs() == 1) adjacent = true;
+        if ((i - j).abs() == 1) return true;
       }
     }
-    if (!adjacent) return false;
-    if ((_deg[a] ?? 0) >= 2 || (_deg[b] ?? 0) >= 2) return false;
-    _deg[a] = (_deg[a] ?? 0) + 1;
-    _deg[b] = (_deg[b] ?? 0) + 1;
-    return true;
+    return false;
   }
 }
