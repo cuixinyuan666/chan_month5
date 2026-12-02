@@ -7733,6 +7733,7 @@ class _KlineCompositePainter extends CustomPainter {
       frozenIdx: frozenIdx,
       beforeFirstStdFx: beforeFirstStdFx,
       judgments: poleJudgments,
+      frames: pinFrames,
       fresh: computeDisplayBuildingLines(
         bars: bars,
         asOf: tailIdx,
@@ -7789,6 +7790,7 @@ class _KlineCompositePainter extends CustomPainter {
     required Set<int> frozenIdx,
     required bool beforeFirstStdFx,
     required List<FractalJudgmentEvent> judgments,
+    required List<KlineCombineFrame> frames,
     required List<DisplayBuildingLine> fresh,
   }) {
     // 只认「数据集 + 口径」：bars 会随 asOf 增长，不能进 token（否则每步都被清）。
@@ -7825,47 +7827,53 @@ class _KlineCompositePainter extends CustomPainter {
       return List<DisplayBuildingLine>.of(fresh);
     }
 
+    // 口径（2026-12-03 用户明确 · 全层同构）：只有相邻两只合并框可以互连框内极值。
+    // 落地为「每只合并框最多贡献一个顶点」：候选链里同一只框内的多余顶点直接丢掉，
+    // 框外那一侧的几何照旧；这样一条线两端必然落在相邻两框，不依赖具体数据形态。
+    final freshN = _normalizeChainByFrames(fresh, frames);
+
     final pinned = store.byKn[level];
     if (pinned == null || pinned.isEmpty) {
-      store.byKn[level] = List<DisplayBuildingLine>.of(fresh);
+      store.byKn[level] = List<DisplayBuildingLine>.of(freshN);
       store.stuckStreakByKn[level] = 0;
-      return List<DisplayBuildingLine>.of(fresh);
+      return List<DisplayBuildingLine>.of(freshN);
     }
 
+    // 顶点只增不减：新链只覆盖「从它首顶点所在框」往后，之前的旧几何一律保留。
+    // 例：K0 idx=133 画出 93→开口尖端，134 步确认落到 117（与 93 不同框）——
+    // 旧顶点 93 必须留着，与 117 连成实线，而不是整根消失（用户三次反馈的那条）。
+    final merged = _stitchByFrames(
+      pinned: _normalizeChainByFrames(pinned, frames),
+      fresh: freshN,
+      frames: frames,
+    );
+
     final eaten = _eatenPinVertices(
-      base: pinned,
-      fresh: fresh,
+      base: merged,
+      fresh: freshN,
       virtualUnits: virtualUnits,
       frozenIdx: frozenIdx,
     );
-    if (eaten.isEmpty) {
-      store.byKn[level] = List<DisplayBuildingLine>.of(fresh);
-      store.stuckStreakByKn[level] = 0;
-      store.lastEatenByKn[level] = '';
-      return List<DisplayBuildingLine>.of(fresh);
-    }
 
     // 防卡死：钉住链末端落后当步超过 20 根 → 说明确实卡住了，改用候选链并记日志。
-    // 不按「连续几步不一致」判：中间顶点被吞（如 K1 idx=189 的 138）本来就该永久保留，
-    // 那种情形链尾仍在正常前进，不该被自愈抹掉。
-    final pinnedVerts = _pinVerts(pinned);
+    final pinnedVerts = _pinVerts(merged);
     final pinnedEnd = pinnedVerts.isEmpty ? asOf : pinnedVerts.last.barIdx;
     if (asOf - pinnedEnd > 20) {
-      store.byKn[level] = List<DisplayBuildingLine>.of(fresh);
+      store.byKn[level] = List<DisplayBuildingLine>.of(freshN);
       store.stuckStreakByKn[level] = 0;
       store.lastEatenByKn[level] = '';
       MsgHistory.instance.append(
         '【调试·钉住链自愈】kn=$level asOf=$asOf 钉住末端=$pinnedEnd 落后超过20根，'
         '被吞顶点=${eaten.join(",")} → 改用候选链',
       );
-      return List<DisplayBuildingLine>.of(fresh);
+      return List<DisplayBuildingLine>.of(freshN);
     }
     store.stuckStreakByKn[level] = (store.stuckStreakByKn[level] ?? 0) + 1;
 
-    final base = List<DisplayBuildingLine>.of(pinned);
+    final base = merged;
     // 收口：fresh 有一条实线段收束到钉住链末端点 → 末端那一段转实线。
     var lastEnd = base.last.end.barIdx;
-    for (final f in fresh) {
+    for (final f in freshN) {
       if (f.asSolid && f.end.barIdx == lastEnd) {
         base[base.length - 1] = _asSolidDisplayLine(base.last);
         break;
@@ -7873,7 +7881,7 @@ class _KlineCompositePainter extends CustomPainter {
     }
     // 开口尖端：从钉住链的最后一个端点续画到当步最新极值（顶点只增不减）。
     DisplayBuildingLine? freshTip;
-    for (final f in fresh) {
+    for (final f in freshN) {
       if (f.isOpenTip &&
           (freshTip == null || f.end.barIdx > freshTip.end.barIdx)) {
         freshTip = f;
@@ -7912,7 +7920,7 @@ class _KlineCompositePainter extends CustomPainter {
       lastEnd = base.last.end.barIdx;
     }
     // 其余段：只接受整体落在钉住链末端点之后的非开口段。
-    for (final f in fresh) {
+    for (final f in freshN) {
       if (!f.isOpenTip && f.begin.barIdx >= lastEnd && f.end.barIdx > lastEnd) {
         base.add(f);
       }
@@ -7928,6 +7936,130 @@ class _KlineCompositePainter extends CustomPainter {
       );
     }
     return List<DisplayBuildingLine>.of(base);
+  }
+
+  /// 顶点归一到合并框：同一只框内最多留一个顶点（保留先出现者，通常是真正极值）。
+  /// 两端 bar 落在相邻两框共享边界时按「后一只框」归属，保证跨框那条线不被误杀。
+  List<DisplayBuildingLine> _normalizeChainByFrames(
+    List<DisplayBuildingLine> lines,
+    List<KlineCombineFrame> frames,
+  ) {
+    if (lines.isEmpty || frames.length < 2) return lines;
+    final eps = <LevelLineEndpoint>[];
+    final srcs = <String>[];
+    eps.add(lines.first.begin);
+    srcs.add(lines.first.beginSrc);
+    var lastIsTip = false;
+    for (final l in lines) {
+      eps.add(l.end);
+      srcs.add(l.endSrc);
+      lastIsTip = l.isOpenTip;
+    }
+    final keptEps = <LevelLineEndpoint>[];
+    final keptSrc = <String>[];
+    int? lastFrame;
+    for (var i = 0; i < eps.length; i++) {
+      final fi = _frameIndexOfBar(eps[i].barIdx, frames);
+      if (fi != null && lastFrame != null && fi == lastFrame) {
+        // 同一只框内重复顶点：后出现的这个不作顶点（它只是框内极值点）
+        continue;
+      }
+      keptEps.add(eps[i]);
+      keptSrc.add(srcs[i]);
+      lastFrame = fi ?? lastFrame;
+    }
+    if (keptEps.length == eps.length) return lines;
+    return _chainToLines(keptEps, keptSrc, lastIsTip: lastIsTip);
+  }
+
+  /// 旧链前缀 + 新链：旧链只保留「新链首顶点所在框之前」的几何。
+  List<DisplayBuildingLine> _stitchByFrames({
+    required List<DisplayBuildingLine> pinned,
+    required List<DisplayBuildingLine> fresh,
+    required List<KlineCombineFrame> frames,
+  }) {
+    if (fresh.isEmpty) return pinned;
+    if (pinned.isEmpty) return fresh;
+    final startFrame = _frameIndexOfBar(fresh.first.begin.barIdx, frames);
+    if (startFrame == null || startFrame <= 0) return fresh;
+    final eps = <LevelLineEndpoint>[];
+    final srcs = <String>[];
+    eps.add(pinned.first.begin);
+    srcs.add(pinned.first.beginSrc);
+    for (final l in pinned) {
+      eps.add(l.end);
+      srcs.add(l.endSrc);
+    }
+    final keepEps = <LevelLineEndpoint>[];
+    final keepSrc = <String>[];
+    for (var i = 0; i < eps.length; i++) {
+      final fi = _frameIndexOfBar(eps[i].barIdx, frames);
+      if (fi == null) break;
+      if (fi >= startFrame) break;
+      keepEps.add(eps[i]);
+      keepSrc.add(srcs[i]);
+    }
+    if (keepEps.isEmpty) return fresh;
+    // 前缀最后一点与新链首点不同框 → 直接接上；同框说明新链已覆盖，交给 fresh
+    final last = keepEps.last;
+    if (last.barIdx == fresh.first.begin.barIdx) return fresh;
+    final head = <DisplayBuildingLine>[
+      ..._chainToLines(keepEps, keepSrc, lastIsTip: false),
+    ];
+    final bothFractal =
+        _isFractalSrc(keepSrc.last) && _isFractalSrc(fresh.first.beginSrc);
+    head.add(DisplayBuildingLine(
+      begin: last,
+      end: fresh.first.begin,
+      dir: fresh.first.begin.price >= last.price ? 1 : -1,
+      unitIdx: -1,
+      anchorX: last.barIdx,
+      corrected: keepSrc.last == 'confirm' || fresh.first.beginSrc == 'confirm',
+      beginSrc: keepSrc.last,
+      endSrc: fresh.first.beginSrc,
+      asSolid: bothFractal,
+      isOpenTip: false,
+    ));
+    return <DisplayBuildingLine>[...head, ...fresh];
+  }
+
+  bool _isFractalSrc(String s) => s == 'confirm' || s == 'judgment';
+
+  /// 顶点 → 线段（同框归一/前缀拼接共用）。
+  List<DisplayBuildingLine> _chainToLines(
+    List<LevelLineEndpoint> eps,
+    List<String> srcs, {
+    required bool lastIsTip,
+  }) {
+    final out = <DisplayBuildingLine>[];
+    for (var i = 0; i + 1 < eps.length; i++) {
+      final a = eps[i];
+      final b = eps[i + 1];
+      if (a.barIdx == b.barIdx) continue;
+      final isLast = i + 2 == eps.length;
+      out.add(DisplayBuildingLine(
+        begin: a,
+        end: b,
+        dir: b.price >= a.price ? 1 : -1,
+        unitIdx: -1,
+        anchorX: a.barIdx,
+        corrected: srcs[i] == 'confirm' || srcs[i + 1] == 'confirm',
+        beginSrc: srcs[i],
+        endSrc: srcs[i + 1],
+        asSolid: _isFractalSrc(srcs[i]) && _isFractalSrc(srcs[i + 1]),
+        isOpenTip: isLast && (lastIsTip || srcs[i + 1] == 'open'),
+      ));
+    }
+    return out;
+  }
+
+  int? _frameIndexOfBar(int barIdx, List<KlineCombineFrame> frames) {
+    int? found;
+    for (var i = 0; i < frames.length; i++) {
+      final f = frames[i];
+      if (barIdx >= f.x1 && barIdx <= f.x2) found = i;
+    }
+    return found;
   }
 
   /// 找出候选链里被「含 confirm 端点的一整段」跨过的钉住顶点（塌顶点）。
