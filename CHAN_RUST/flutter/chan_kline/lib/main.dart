@@ -444,7 +444,7 @@ class _KlineHomePageState extends State<KlineHomePage>
 
   List<String> _codes = [];
   String? _selectedCode;
-  String _period = 'tick';
+  String _period = '1m';
   String _dataRoot = '';
 
   /// test 股「默认数据」（2026-11-26 用户明确）：K线画板与分笔画板各用各的文件，
@@ -3056,11 +3056,11 @@ class _KlineHomePageState extends State<KlineHomePage>
     );
   }
 
-  /// 默认加载的股票：TEST 自定义股票（`a_Data/test`）。
-  /// 取不到 `test` 目录时回退到 `002003`，再回退到列表第一个。
+  /// 默认加载的股票：002003（2026-12-03 用户明确要求启动即 002003 1m · 高高 · 子窗口）。
+  /// 取不到 `002003` 目录时回退到 `test`，再回退到列表第一个。
   String? _preferredCode(List<String> codes) {
-    if (codes.contains('test')) return 'test';
     if (codes.contains('002003')) return '002003';
+    if (codes.contains('test')) return 'test';
     return codes.isEmpty ? null : codes.first;
   }
 

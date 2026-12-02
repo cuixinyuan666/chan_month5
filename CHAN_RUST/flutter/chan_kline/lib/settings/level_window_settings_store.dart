@@ -14,7 +14,8 @@ import '../models/pre_first_fractal_unit_mode.dart';
 abstract final class LevelWindowSettingsStore {
   static const _fileName = '.chan_level_windows.json';
 
-  static bool _enabled = false;
+  // 2026-12-03 用户明确：启动即「子窗口」形态 → 无落盘文件时默认开启（原默认关闭）。
+  static bool _enabled = true;
   static int _count = kLevelWindowDefaultCount;
   static List<int> _slots = defaultLevelWindowSlots();
 
