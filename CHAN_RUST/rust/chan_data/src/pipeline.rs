@@ -580,6 +580,9 @@ impl LevelState {
         } else {
             PreFirstMergeMode::LowLow
         };
+        // 2026-12-02 用户确认：只有「层级早生成」档才让首分型前的分型判定看真包络；
+        // 经典档（early_dynamic_unit=false）保持框沿即判定值，行为不变。
+        engine.pre_first_fx_real = opt.early_dynamic_unit;
         Self {
             level,
             validity_check: opt.validity_check,

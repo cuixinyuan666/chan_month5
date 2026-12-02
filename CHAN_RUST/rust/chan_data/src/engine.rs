@@ -52,6 +52,15 @@ pub struct MergeUnit {
 pub struct MergedGroup {
     pub high: f64,
     pub low: f64,
+    /// 真实包络（max(high) / min(low)），不受高高/低低改写。
+    /// 2026-12-02 用户确认：首分型前的并框只改**画框沿**（high/low），
+    /// **分型判定**一律看真包络（real_high/real_low），否则高高会把
+    /// 首框下沿抬到 11.95，让 K1 首分型提前成立、真高点被丢掉。
+    pub real_high: f64,
+    pub real_low: f64,
+    /// 该组是否被「首分型前并框」吸收过（absorb_pre_first）。
+    /// 只有被并过的组，分型判定才改用真包络；经典档不受影响。
+    pub pre_first_merged: bool,
     pub dir: MergeDir,
     pub fx: FxKind,
     pub x1: i32,
@@ -321,6 +330,9 @@ impl MergedGroup {
         Self {
             high: u.high,
             low: u.low,
+            real_high: u.high,
+            real_low: u.low,
+            pre_first_merged: false,
             dir,
             fx: FxKind::Unknown,
             x1: u.x1,
@@ -343,6 +355,8 @@ impl MergedGroup {
         self.x2 = u.x2;
         self.last_uid = u.uid;
         self.unit_count += 1;
+        self.real_high = self.real_high.max(u.high);
+        self.real_low = self.real_low.min(u.low);
     }
 
     /// 首分型前首框包含吸收：按用户设置的高高/低低取框沿（不跟随组方向）。
@@ -360,6 +374,19 @@ impl MergedGroup {
         self.x2 = u.x2;
         self.last_uid = u.uid;
         self.unit_count += 1;
+        // 真包络不受高低档影响：分型判定只看它（2026-12-02 用户确认）
+        self.real_high = self.real_high.max(u.high);
+        self.real_low = self.real_low.min(u.low);
+        self.pre_first_merged = true;
+    }
+
+    /// 分型判定用高低：被「首分型前并框」吸收过的组取真包络，其余仍取框沿。
+    fn fx_high_low(&self, use_real: bool) -> (f64, f64) {
+        if use_real && self.pre_first_merged {
+            (self.real_high, self.real_low)
+        } else {
+            (self.high, self.low)
+        }
     }
 
     fn to_event(&self) -> FxEvent {
@@ -421,6 +448,11 @@ pub struct CombineEngine {
     seed_leave_seen: bool,
     /// 首分型前首框包含吸收口径（从 PipelineOptions 拷入；全层同构）
     pub pre_first_mode: PreFirstMergeMode,
+    /// 首分型前的分型判定是否只看真包络（2026-12-02 用户确认，仅「层级早生成」档）。
+    ///
+    /// 开：并框只改画框沿（high/low），分型比较用 real_high/real_low；
+    /// 关（经典档）：沿用原口径，框沿即判定值。
+    pub pre_first_fx_real: bool,
 }
 
 impl Default for CombineEngine {
@@ -430,6 +462,7 @@ impl Default for CombineEngine {
             seed_skip_first: true,
             seed_leave_seen: false,
             pre_first_mode: PreFirstMergeMode::HighHigh,
+            pre_first_fx_real: false,
         }
     }
 }
@@ -441,6 +474,7 @@ impl CombineEngine {
             seed_skip_first: true,
             seed_leave_seen: false,
             pre_first_mode: PreFirstMergeMode::HighHigh,
+            pre_first_fx_real: false,
         }
     }
 
@@ -470,8 +504,8 @@ impl CombineEngine {
         if n < 2 {
             return None;
         }
-        let (mh, ml) = (self.groups[n - 2].high, self.groups[n - 2].low);
-        let (nh, nl) = (self.groups[n - 1].high, self.groups[n - 1].low);
+        let (mh, ml) = self.groups[n - 2].fx_high_low(self.pre_first_fx_real);
+        let (nh, nl) = self.groups[n - 1].fx_high_low(self.pre_first_fx_real);
         let fx = if mh > nh && ml > nl {
             FxKind::Top
         } else if mh < nh && ml < nl {
