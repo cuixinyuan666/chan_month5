@@ -8062,83 +8062,6 @@ class _KlineCompositePainter extends CustomPainter {
     return found;
   }
 
-  /// 端点吸附到「相邻两框的框内极值」，每对相邻框只留一条。
-  ///
-  /// 顶框出发取该框极高、落到下一框极低；底框出发取极低、落到下一框极高；
-  /// 章为 UNKNOWN 时按线段实际方向取（从价高的一端出发就取极高）。
-  List<DisplayBuildingLine> _snapLinesToAdjacentFrames(
-    List<DisplayBuildingLine> lines,
-    int kn,
-  ) {
-    if (lines.isEmpty || bars.isEmpty) return lines;
-    final frames = _displayCombineFrames(kn);
-    if (frames.length < 2) return const [];
-    final out = <DisplayBuildingLine>[];
-    final seen = <String>{};
-    for (final l in lines) {
-      final fi = _frameIndexOfBar(l.begin.barIdx, frames);
-      final fj = _frameIndexOfBar(l.end.barIdx, frames);
-      if (fi == null || fj == null) continue;
-      if (fi == fj) continue;
-      if (fj != fi + 1 && fi != fj + 1) continue;
-      final fwd = fj > fi;
-      final fa = fwd ? frames[fi] : frames[fj];
-      final fb = fwd ? frames[fj] : frames[fi];
-      final beginAtHigh = _frameEndStartsAtHigh(fa, l);
-      final aEp = _frameExtremeEndpoint(fa, high: beginAtHigh);
-      final bEp = _frameExtremeEndpoint(fb, high: !beginAtHigh);
-      if (aEp == null || bEp == null) continue;
-      if (aEp.barIdx == bEp.barIdx) continue;
-      final key = '${fi}|${fj}';
-      if (!seen.add(key)) continue;
-      final dir = bEp.price >= aEp.price ? 1 : -1;
-      out.add(DisplayBuildingLine(
-        begin: aEp,
-        end: bEp,
-        dir: dir,
-        unitIdx: l.unitIdx,
-        anchorX: aEp.barIdx,
-        corrected: l.corrected,
-        beginSrc: l.beginSrc,
-        endSrc: l.endSrc,
-        asSolid: l.asSolid,
-        isOpenTip: l.isOpenTip && !l.asSolid,
-      ));
-    }
-    return out;
-  }
-
-  /// 该框作为线段起点时是否从「极高」出发。
-  bool _frameEndStartsAtHigh(KlineCombineFrame f, DisplayBuildingLine l) {
-    if (f.fx == 'TOP') return true;
-    if (f.fx == 'BOTTOM') return false;
-    // 无章：按线段起点价更贴近框的高还是低来定
-    final dh = (l.begin.price - f.high).abs();
-    final dl = (l.begin.price - f.low).abs();
-    return dh <= dl;
-  }
-
-  /// 框内极值端点：高/低对应的那根 K（取首次出现），价位用框沿。
-  LevelLineEndpoint? _frameExtremeEndpoint(
-    KlineCombineFrame f, {
-    required bool high,
-  }) {
-    final lo = f.x1 < 0 ? 0 : f.x1;
-    final hi = f.x2 >= bars.length ? bars.length - 1 : f.x2;
-    if (lo > hi) return null;
-    var bestIdx = lo;
-    var best = high ? bars[lo].high : bars[lo].low;
-    for (var i = lo; i <= hi; i++) {
-      final v = high ? bars[i].high : bars[i].low;
-      if (high ? v > best : v < best) {
-        best = v;
-        bestIdx = i;
-      }
-    }
-    final price = high ? f.high : f.low;
-    return LevelLineEndpoint(barIdx: bestIdx, price: price);
-  }
-
   /// 找出候选链里被「含 confirm 端点的一整段」跨过的钉住顶点（塌顶点）。
   ///
   /// 只判中间顶点（钉住链末点不算，它是开口尖端，本来每步都要延伸）。
@@ -8221,13 +8144,7 @@ class _KlineCompositePainter extends CustomPainter {
     bool skipSameFrame = false,
     _LevelLineGate? gate,
   }) {
-    // 口径（2026-12-03 用户明确）：只有相邻两只合并框可以互连，且端点必须是框内极值
-    // （顶框→底框 = 极高→极低）。生成侧极点可能落在框内部（例：确认极点 117 落在
-    // 104..133 这只框里，而该框的极低是 127），这里统一吸附到框内极高/极低，
-    // 每对相邻框只留一条线 —— 与具体数据形态无关，镜像/换标的都成立。
-    final paintLines =
-        displayKn > 0 ? _snapLinesToAdjacentFrames(lines, displayKn) : lines;
-    for (final line in paintLines) {
+    for (final line in lines) {
       final dbg = 'BL kn=$displayKn ${line.begin.barIdx}->${line.end.barIdx} '
           'tip=${line.isOpenTip} solid=${line.asSolid} '
           '${line.beginSrc}->${line.endSrc}';
