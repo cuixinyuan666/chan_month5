@@ -4812,7 +4812,7 @@ class _KlineCompositePainter extends CustomPainter {
     final beginIdx = _poleBarInSpan(first.x1, first.x2, useHigh: top);
     final endIdx = _poleBarInSpan(second.x1, second.x2, useHigh: !top);
     if (beginIdx < 0 || endIdx < 0) return;
-    if (gate != null && !gate.accept(beginIdx, endIdx)) return;
+    if (gate != null && !gate.acceptBuilding(beginIdx, endIdx)) return;
     final beginPrice = top ? first.high : first.low;
     final endPrice = top ? second.low : second.high;
 
@@ -7545,7 +7545,7 @@ class _KlineCompositePainter extends CustomPainter {
       // （单个合并框内最多只允许一个端点，另一端点必须落在其他合并框里）
       if (!skipSameFrame) {
         if (gate != null) {
-          if (!gate.accept(begin.barIdx, end.barIdx)) continue;
+          if (!gate.acceptFrozen(begin.barIdx, end.barIdx)) continue;
         } else if (_lineEndpointsInSameCombineFrame(
             begin.barIdx, end.barIdx, level)) {
           continue; // 两端同框，禁止画这条线
@@ -8033,7 +8033,7 @@ class _KlineCompositePainter extends CustomPainter {
       // 极点与极值同处末框时仍要画出开口虚线（2026-11-25 用户确认）。
       if (!skipSameFrame) {
         if (gate != null) {
-          if (!gate.accept(line.begin.barIdx, line.end.barIdx, openTip: line.isOpenTip)) { continue; }
+          if (!gate.acceptBuilding(line.begin.barIdx, line.end.barIdx)) continue;
         } else if (!line.isOpenTip &&
             _lineEndpointsInSameCombineFrame(
               line.begin.barIdx,
@@ -11082,6 +11082,14 @@ class _LegendLinePainter extends CustomPainter {
 ///
 /// 不设「单顶点最大度数」：相邻框规则本身已保证一个顶点最多连左右两个框，
 /// 计数器只会让结果依赖绘制顺序，出现「某一步线突然消失」（2026-12-02 K0 idx=134）。
+/// 连线闸门（全层同构 · 只认端点关系，不认具体数据）。
+///
+/// 两条通道分开判：
+/// - **冻结段**（已定型）：两端必须落在不同且相邻的两只合并框内（同框不画、跨框不相邻不画）；
+/// - **构建中虚线**（未定型）：只做「同一对端点只画一次」的去重，不拿框卡它。
+///   构建段的框本身在生长、随时会合并，用框判它必然随合并忽隐忽现
+///   （2026-12-02 K0 idx=134 首条构建虚线消失即此）；
+/// - 同一对端点只画一次，消掉「冻结段 + 构建段」重复画同一根线。
 class _LevelLineGate {
   _LevelLineGate(this.frames);
 
@@ -11096,11 +11104,15 @@ class _LevelLineGate {
     return hit;
   }
 
-  bool accept(int a, int b, {bool openTip = false}) {
+  bool _firstTime(int a, int b) {
     if (a == b) return false;
     final key = a < b ? '$a-$b' : '$b-$a';
-    if (!_pairs.add(key)) return false;
-    if (openTip) return true;
+    return _pairs.add(key);
+  }
+
+  /// 冻结段：必须相邻两框。
+  bool acceptFrozen(int a, int b) {
+    if (!_firstTime(a, b)) return false;
     final fa = _framesOf(a);
     final fb = _framesOf(b);
     if (fa.isEmpty || fb.isEmpty) return true;
@@ -11111,4 +11123,7 @@ class _LevelLineGate {
     }
     return false;
   }
+
+  /// 构建中虚线：只去重，不判框。
+  bool acceptBuilding(int a, int b) => _firstTime(a, b);
 }
