@@ -8073,8 +8073,8 @@ class _KlineCompositePainter extends CustomPainter {
     if (lines.isEmpty || bars.isEmpty) return lines;
     final frames = _displayCombineFrames(kn);
     if (frames.length < 2) return const [];
-    final out = <DisplayBuildingLine>[];
-    final seen = <String>{};
+    final picked = <String, DisplayBuildingLine>{};
+    final order = <String>[];
     for (final l in lines) {
       final fi = _frameIndexOfBar(l.begin.barIdx, frames);
       final fj = _frameIndexOfBar(l.end.barIdx, frames);
@@ -8085,28 +8085,48 @@ class _KlineCompositePainter extends CustomPainter {
       final fa = fwd ? frames[fi] : frames[fj];
       final fb = fwd ? frames[fj] : frames[fi];
       final beginAtHigh = _frameEndStartsAtHigh(fa, l);
+      // 终点取它自己那只框的极值：顶框=极高、底框=极低；无章才按起点取反向。
+      final endHigh = fb.fx == 'TOP'
+          ? true
+          : fb.fx == 'BOTTOM'
+              ? false
+              : !beginAtHigh;
       final aEp = _frameExtremeEndpoint(fa, high: beginAtHigh);
-      final bEp = _frameExtremeEndpoint(fb, high: !beginAtHigh);
+      final bEp = _frameExtremeEndpoint(fb, high: endHigh);
       if (aEp == null || bEp == null) continue;
       if (aEp.barIdx == bEp.barIdx) continue;
       final key = '${fi}|${fj}';
-      if (!seen.add(key)) continue;
-      final dir = bEp.price >= aEp.price ? 1 : -1;
-      out.add(DisplayBuildingLine(
+      // 虚实按框定：两端框都已有分型章（顶/底）才算线定型 → 实线；
+      // 只要有一端还是 UNKNOWN，就还是构建中的虚线（例：133 时第二框未成章=虚，
+      // 134 该框盖上底章=实，正是用户要的「134 起转实线」）。
+      final solid = _frameHasFx(fa) && _frameHasFx(fb);
+      final line = DisplayBuildingLine(
         begin: aEp,
         end: bEp,
-        dir: dir,
+        dir: bEp.price >= aEp.price ? 1 : -1,
         unitIdx: l.unitIdx,
         anchorX: aEp.barIdx,
-        corrected: l.corrected,
+        corrected: solid,
         beginSrc: l.beginSrc,
-        endSrc: l.endSrc,
-        asSolid: l.asSolid,
-        isOpenTip: l.isOpenTip && !l.asSolid,
-      ));
+        endSrc: solid ? l.endSrc : 'open',
+        asSolid: solid,
+        isOpenTip: !solid,
+      );
+      final old = picked[key];
+      if (old == null) {
+        picked[key] = line;
+        order.add(key);
+        continue;
+      }
+      // 同一对相邻框只留一条：实线优先，其次开口尖端。
+      int score(DisplayBuildingLine x) => x.asSolid ? 2 : (x.isOpenTip ? 1 : 0);
+      if (score(line) > score(old)) picked[key] = line;
     }
-    return out;
+    return [for (final k in order) picked[k]!];
   }
+
+  /// 该框是否已有分型章（顶/底）。UNKNOWN 视为构建中。
+  bool _frameHasFx(KlineCombineFrame f) => f.fx == 'TOP' || f.fx == 'BOTTOM';
 
   /// 该框作为线段起点时是否从「极高」出发。
   bool _frameEndStartsAtHigh(KlineCombineFrame f, DisplayBuildingLine l) {
