@@ -7672,6 +7672,7 @@ class _KlineCompositePainter extends CustomPainter {
         skipSameFrame: skipSameFrame,
         gate: gate,
         lastSegEnd: lastSegEnd,
+        lastSegDir: segments.isEmpty ? 0 : segments.last.dir,
       );
     }
   }
@@ -7716,6 +7717,7 @@ class _KlineCompositePainter extends CustomPainter {
     bool skipSameFrame = false,
     _LevelLineGate? gate,
     LevelLineEndpoint? lastSegEnd,
+    int lastSegDir = 0,
   }) {
     if (bars.isEmpty || tailIdx < 0 || tailIdx >= bars.length) return;
     // 二元素未盖章阶段：构建中虚线让位给首连线逻辑（2026-11-24 口径，全层同构）。
@@ -7879,6 +7881,7 @@ class _KlineCompositePainter extends CustomPainter {
       skipSameFrame: skipSameFrame,
       gate: gate,
       clipBeginTo: lastSegEnd,
+      lastSegDir: lastSegDir,
     );
   }
 
@@ -8247,6 +8250,65 @@ class _KlineCompositePainter extends CustomPainter {
   ///
   /// [displayKn]：用于连线端点归属判定（基础生成单元内只有单个合并框时，
   /// 两端不得同时落在同一只框内）。
+  /// 构建线只画在「最后一条已确认结构段终点」之后（见调用处注释的三条规则）。
+  /// 吸附之后调用：吸附会把端点钉回框内极值，必须在它之后才裁得准。
+  List<DisplayBuildingLine> _clipBuildingLinesAfterSegEnd(
+    List<DisplayBuildingLine> lines,
+    LevelLineEndpoint? segEnd, {
+    List<KlineBar> bars = const [],
+    int asOf = -1,
+    int lastSegDir = 0,
+  }) {
+    if (segEnd == null) return lines;
+    final out = <DisplayBuildingLine>[];
+    for (final line in lines) {
+      if (line.end.barIdx <= segEnd.barIdx) continue;
+      if (line.begin.barIdx >= segEnd.barIdx) {
+        out.add(line);
+        continue;
+      }
+      out.add(DisplayBuildingLine(
+        begin: segEnd,
+        end: line.end,
+        dir: line.end.price >= segEnd.price ? 1 : -1,
+        unitIdx: line.unitIdx,
+        anchorX: segEnd.barIdx,
+        corrected: line.corrected,
+        beginSrc: 'confirm',
+        endSrc: line.endSrc,
+        asSolid: line.asSolid,
+        isOpenTip: line.isOpenTip,
+      ));
+    }
+    // 裁剪后一条不剩（极点链整个落在段终点之前）时，构建段不能就此消失：
+    // 从段终点按段的下一步方向扫到当前 asOf，补一条开口虚线。这样「构建段
+    // 只负责段终点之后」在任何步都成立，不会出现整层只剩实线。
+    if (out.isEmpty && bars.isNotEmpty && asOf > segEnd.barIdx) {
+      final nextDir = lastSegDir > 0 ? -1 : 1;
+      final tip = buildingTailEndpoint(
+        bars: bars,
+        afterConfirmX: segEnd.barIdx,
+        asOfX: asOf,
+        buildingDir: nextDir,
+      );
+      if (tip != null && tip.barIdx != segEnd.barIdx) {
+        out.add(DisplayBuildingLine(
+          begin: segEnd,
+          end: tip,
+          dir: nextDir,
+          unitIdx: -1,
+          anchorX: segEnd.barIdx,
+          corrected: false,
+          beginSrc: 'confirm',
+          endSrc: 'open',
+          asSolid: false,
+          isOpenTip: true,
+        ));
+      }
+    }
+    return out;
+  }
+
   void _paintDisplayBuildingLines(
     Canvas canvas,
     double w,
@@ -8259,6 +8321,7 @@ class _KlineCompositePainter extends CustomPainter {
     bool skipSameFrame = false,
     _LevelLineGate? gate,
     LevelLineEndpoint? clipBeginTo,
+    int lastSegDir = 0,
   }) {
     // 口径（2026-12-03 用户明确）：只有相邻两只合并框可以互连，且端点必须是框内极值
     // （顶框→底框 = 极高→极低）。生成侧极点可能落在框内部（例：确认极点 117 落在
@@ -8272,30 +8335,20 @@ class _KlineCompositePainter extends CustomPainter {
                 bars: bars,
               )
             : lines;
-    // 吸附会把端点钉到框内极值；若构建线因此与最后一条结构段共用同一端点，
-    // 画面上就是从同一点分叉出两条线。这里把起点裁到结构段终点之后：
-    // 段 366→388 与构建线 366→414 → 构建线改从 388 起（002003 K0 idx=423）。
-    final paintLines = clipBeginTo == null
-        ? snapped
-        : [
-            for (final line in snapped)
-              if (line.begin.barIdx < clipBeginTo.barIdx &&
-                  line.end.barIdx > clipBeginTo.barIdx)
-                DisplayBuildingLine(
-                  begin: clipBeginTo,
-                  end: line.end,
-                  dir: line.end.price >= clipBeginTo.price ? 1 : -1,
-                  unitIdx: line.unitIdx,
-                  anchorX: clipBeginTo.barIdx,
-                  corrected: line.corrected,
-                  beginSrc: 'confirm',
-                  endSrc: line.endSrc,
-                  asSolid: line.asSolid,
-                  isOpenTip: line.isOpenTip,
-                )
-              else
-                line,
-          ];
+    // 职责边界（2026-12-03 用户要求一次讲清）：**已确认结构段负责到它的终点为止，
+    // 构建线只负责终点之后**。所以这里对构建线做三件事，一条规则全覆盖：
+    //   1) 整条落在段终点之前（含同点）→ 丢（那段已由结构段画，画了就是重复/分叉）；
+    //   2) 跨过段终点 → 起点裁到段终点（423 的 366→414 变 388→414）；
+    //   3) 完全在段终点之后 → 原样保留。
+    // 之前只做 2)，483 的 366→414（整条落在段 388→456 内部）既没裁也没丢，
+    // 与结构段重叠成双线，用户又报了一次。现在改成一条规则，不再逐案打补丁。
+    final paintLines = _clipBuildingLinesAfterSegEnd(
+      snapped,
+      clipBeginTo,
+      bars: bars,
+      asOf: segAsOf ?? (bars.isEmpty ? -1 : bars.last.idx),
+      lastSegDir: lastSegDir,
+    );
     for (final line in paintLines) {
       final dbg = 'BL kn=$displayKn ${line.begin.barIdx}->${line.end.barIdx} '
           'tip=${line.isOpenTip} solid=${line.asSolid} '
