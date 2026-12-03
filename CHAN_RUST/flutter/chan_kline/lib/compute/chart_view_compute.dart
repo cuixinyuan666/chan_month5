@@ -2011,6 +2011,26 @@ List<DisplayBuildingLine> snapBuildingLinesToAdjacentFrames({
   final order = <String>[];
   int score(DisplayBuildingLine x) => x.asSolid ? 2 : (x.isOpenTip ? 1 : 0);
 
+  // 口径 A：**每只合并框只出一个顶点**（框内最早出现的极高/极低）。
+  // 同一只框可能被多条输入线、以及相邻两条拆段分别当成起点/终点；若各算各的
+  // 方向，同一框就会给出两个不同价的顶点——画面上从上一框同一端点分叉出两条线
+  // （002003 K0 idx=423 用户反馈）。这里按框缓存首个决定的方向与端点，后到的复用。
+  final framePole = <int, LevelLineEndpoint>{};
+
+  LevelLineEndpoint? poleOf(int idx, {required bool preferHigh}) {
+    final cached = framePole[idx];
+    if (cached != null) return cached;
+    final f = frames[idx];
+    final high = f.fx == 'TOP'
+        ? true
+        : f.fx == 'BOTTOM'
+            ? false
+            : preferHigh;
+    final ep = extreme(f, high: high);
+    if (ep != null) framePole[idx] = ep;
+    return ep;
+  }
+
   for (final l in lines) {
     final fi = frameOf(l.begin.barIdx);
     final fj = frameOf(l.end.barIdx);
@@ -2033,8 +2053,8 @@ List<DisplayBuildingLine> snapBuildingLinesToAdjacentFrames({
           : fB.fx == 'BOTTOM'
               ? false
               : !aHigh;
-      final aEp = extreme(fA, high: aHigh);
-      final bEp = extreme(fB, high: bHigh);
+      final aEp = poleOf(cur, preferHigh: aHigh);
+      final bEp = poleOf(nxt, preferHigh: bHigh);
       if (aEp == null || bEp == null || aEp.barIdx == bEp.barIdx) {
         cur = nxt;
         curHigh = bHigh;
@@ -2083,8 +2103,8 @@ List<DisplayBuildingLine> snapBuildingLinesToAdjacentFrames({
     final curFrame = frames[minFrame];
     final key = '${minFrame - 1}|$minFrame';
     if (!picked.containsKey(key) && hasFx(prevFrame) && hasFx(curFrame)) {
-      final aEp = extreme(prevFrame, high: prevFrame.fx == 'TOP');
-      final bEp = extreme(curFrame, high: curFrame.fx == 'TOP');
+      final aEp = poleOf(minFrame - 1, preferHigh: prevFrame.fx == 'TOP');
+      final bEp = poleOf(minFrame, preferHigh: curFrame.fx == 'TOP');
       if (aEp != null && bEp != null && aEp.barIdx != bEp.barIdx) {
         picked[key] = DisplayBuildingLine(
           begin: aEp,

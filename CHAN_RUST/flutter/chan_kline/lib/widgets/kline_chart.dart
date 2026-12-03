@@ -7646,6 +7646,18 @@ class _KlineCompositePainter extends CustomPainter {
     }
 
     if (tailIdx >= 0) {
+      // 最后一条已确认结构段的终点：构建线的起点不得早于它，否则会出现
+      // 「上一框同一端点分出两条线」（段 366→388 与构建线 366→414 同起点，
+      // 002003 K0 idx=423 用户反馈）。构建线只从段终点往后画。
+      LevelLineEndpoint? lastSegEnd;
+      if (segments.isNotEmpty) {
+        lastSegEnd = levelSegmentEndpoint(
+          bars: bars,
+          seg: segments.last,
+          confirms: bundle.confirms,
+          isBegin: false,
+        );
+      }
       _drawBuildingLevelLine(
         canvas,
         w,
@@ -7659,6 +7671,7 @@ class _KlineCompositePainter extends CustomPainter {
         useLegacyK1Analysis: false,
         skipSameFrame: skipSameFrame,
         gate: gate,
+        lastSegEnd: lastSegEnd,
       );
     }
   }
@@ -7702,6 +7715,7 @@ class _KlineCompositePainter extends CustomPainter {
     required bool useLegacyK1Analysis,
     bool skipSameFrame = false,
     _LevelLineGate? gate,
+    LevelLineEndpoint? lastSegEnd,
   }) {
     if (bars.isEmpty || tailIdx < 0 || tailIdx >= bars.length) return;
     // 二元素未盖章阶段：构建中虚线让位给首连线逻辑（2026-11-24 口径，全层同构）。
@@ -7801,6 +7815,40 @@ class _KlineCompositePainter extends CustomPainter {
     final pinFrames = _displayCombineFrames(level);
     final beforeFirstStdFx =
         pinFrames.isNotEmpty && pinFrames.first.beforeFirstStandardFx;
+    var freshLines = computeDisplayBuildingLines(
+      bars: bars,
+      asOf: tailIdx,
+      virtualUnits: virtualUnits,
+      frozenIdx: frozenIdx,
+      levelConfirms: levelConfirms,
+      liveJudgments: poleJudgments,
+      // K1：第一段（顶分型前最低点 → 顶分型最高点）保持虚线。
+      seedBeforeFirstPoleSolid: level != 1,
+    );
+    // 起点早于「最后一条结构段终点」的构建线，一律从段终点起画：
+    // 否则它与那条结构段共享同一端点，画面上就是从同一点分叉出两条线。
+    // 终点价沿用原线（当前极值），不用段终点的价。
+    if (lastSegEnd != null) {
+      freshLines = [
+        for (final l in freshLines)
+          if (l.begin.barIdx < lastSegEnd.barIdx &&
+              l.end.barIdx > lastSegEnd.barIdx)
+            DisplayBuildingLine(
+              begin: lastSegEnd,
+              end: l.end,
+              dir: l.end.price >= lastSegEnd.price ? 1 : -1,
+              unitIdx: l.unitIdx,
+              anchorX: lastSegEnd.barIdx,
+              corrected: l.corrected,
+              beginSrc: 'confirm',
+              endSrc: l.endSrc,
+              asSolid: l.asSolid,
+              isOpenTip: l.isOpenTip,
+            )
+          else
+            l,
+      ];
+    }
     final lines = _mergeDisplayBuildingPin(
       level: level,
       asOf: tailIdx,
@@ -7809,16 +7857,7 @@ class _KlineCompositePainter extends CustomPainter {
       beforeFirstStdFx: beforeFirstStdFx,
       judgments: poleJudgments,
       frames: pinFrames,
-      fresh: computeDisplayBuildingLines(
-        bars: bars,
-        asOf: tailIdx,
-        virtualUnits: virtualUnits,
-        frozenIdx: frozenIdx,
-        levelConfirms: levelConfirms,
-        liveJudgments: poleJudgments,
-        // K1：第一段（顶分型前最低点 → 顶分型最高点）保持虚线。
-        seedBeforeFirstPoleSolid: level != 1,
-      ),
+      fresh: freshLines,
     );
     MsgHistory.instance.appendDisplayBuildingLinesRuntime(
       kn: level,
@@ -7839,6 +7878,7 @@ class _KlineCompositePainter extends CustomPainter {
       displayKn: level,
       skipSameFrame: skipSameFrame,
       gate: gate,
+      clipBeginTo: lastSegEnd,
     );
   }
 
@@ -8218,12 +8258,13 @@ class _KlineCompositePainter extends CustomPainter {
     required int displayKn,
     bool skipSameFrame = false,
     _LevelLineGate? gate,
+    LevelLineEndpoint? clipBeginTo,
   }) {
     // 口径（2026-12-03 用户明确）：只有相邻两只合并框可以互连，且端点必须是框内极值
     // （顶框→底框 = 极高→极低）。生成侧极点可能落在框内部（例：确认极点 117 落在
     // 104..133 这只框里，而该框的极低是 127），这里统一吸附到框内极高/极低，
     // 每对相邻框只留一条线 —— 与具体数据形态无关，镜像/换标的都成立。
-    final paintLines =
+    final snapped =
         displayKn > 0
             ? snapBuildingLinesToAdjacentFrames(
                 lines: lines,
@@ -8231,6 +8272,30 @@ class _KlineCompositePainter extends CustomPainter {
                 bars: bars,
               )
             : lines;
+    // 吸附会把端点钉到框内极值；若构建线因此与最后一条结构段共用同一端点，
+    // 画面上就是从同一点分叉出两条线。这里把起点裁到结构段终点之后：
+    // 段 366→388 与构建线 366→414 → 构建线改从 388 起（002003 K0 idx=423）。
+    final paintLines = clipBeginTo == null
+        ? snapped
+        : [
+            for (final line in snapped)
+              if (line.begin.barIdx < clipBeginTo.barIdx &&
+                  line.end.barIdx > clipBeginTo.barIdx)
+                DisplayBuildingLine(
+                  begin: clipBeginTo,
+                  end: line.end,
+                  dir: line.end.price >= clipBeginTo.price ? 1 : -1,
+                  unitIdx: line.unitIdx,
+                  anchorX: clipBeginTo.barIdx,
+                  corrected: line.corrected,
+                  beginSrc: 'confirm',
+                  endSrc: line.endSrc,
+                  asSolid: line.asSolid,
+                  isOpenTip: line.isOpenTip,
+                )
+              else
+                line,
+          ];
     for (final line in paintLines) {
       final dbg = 'BL kn=$displayKn ${line.begin.barIdx}->${line.end.barIdx} '
           'tip=${line.isOpenTip} solid=${line.asSolid} '
