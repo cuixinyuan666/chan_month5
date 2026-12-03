@@ -1452,7 +1452,7 @@ class _KlineHomePageState extends State<KlineHomePage>
   static final _codeDefaultRanges = <String, (DateTime, DateTime)>{
     '002003': (
       DateTime(2004, 7, 19, 10, 47, 0),
-      DateTime(2004, 7, 20, 13, 9, 0),
+      DateTime(2004, 7, 23, 15, 0, 0),
     ),
   };
 

@@ -2016,41 +2016,56 @@ List<DisplayBuildingLine> snapBuildingLinesToAdjacentFrames({
     final fj = frameOf(l.end.barIdx);
     if (fi == null || fj == null) continue;
     if (fi == fj) continue;
-    if (fj != fi + 1 && fi != fj + 1) continue;
-    final fwd = fj > fi;
-    final fa = fwd ? frames[fi] : frames[fj];
-    final fb = fwd ? frames[fj] : frames[fi];
-    final beginAtHigh = startsAtHigh(fa, l);
-    final endHigh = fb.fx == 'TOP'
-        ? true
-        : fb.fx == 'BOTTOM'
-            ? false
-            : !beginAtHigh;
-    final aEp = extreme(fa, high: beginAtHigh);
-    final bEp = extreme(fb, high: endHigh);
-    if (aEp == null || bEp == null) continue;
-    if (aEp.barIdx == bEp.barIdx) continue;
-    final key = '${fi}|${fj}';
-    final solid = hasFx(fa) && hasFx(fb);
-    final line = DisplayBuildingLine(
-      begin: aEp,
-      end: bEp,
-      dir: bEp.price >= aEp.price ? 1 : -1,
-      unitIdx: l.unitIdx,
-      anchorX: aEp.barIdx,
-      corrected: solid,
-      beginSrc: l.beginSrc,
-      endSrc: solid ? l.endSrc : 'open',
-      asSolid: solid,
-      isOpenTip: !solid,
-    );
-    final old = picked[key];
-    if (old == null) {
-      picked[key] = line;
-      order.add(key);
-      continue;
+    // 一条线可能横跨多只框（结构极点 → 当前极值，中间没再出分型）。
+    // 口径 A 只连相邻框：按中间每只框的极值拆成逐段折线，而不是整条丢弃。
+    // 002003 扩展区间 K1 idx=622..632 的 93→524 跨 5 框被丢，整段没有 K1 连线
+    // （2026-12-03 用户反馈）。
+    final step = fj > fi ? 1 : -1;
+    var cur = fi;
+    var curHigh = startsAtHigh(frames[fi], l);
+    while (cur != fj) {
+      final nxt = cur + step;
+      final fA = frames[cur];
+      final fB = frames[nxt];
+      final aHigh = curHigh;
+      final bHigh = fB.fx == 'TOP'
+          ? true
+          : fB.fx == 'BOTTOM'
+              ? false
+              : !aHigh;
+      final aEp = extreme(fA, high: aHigh);
+      final bEp = extreme(fB, high: bHigh);
+      if (aEp == null || bEp == null || aEp.barIdx == bEp.barIdx) {
+        cur = nxt;
+        curHigh = bHigh;
+        continue;
+      }
+      final key = cur < nxt ? '$cur|$nxt' : '$nxt|$cur';
+      final solid = hasFx(fA) && hasFx(fB);
+      final isLast = nxt == fj;
+      final line = DisplayBuildingLine(
+        begin: aEp,
+        end: bEp,
+        dir: bEp.price >= aEp.price ? 1 : -1,
+        unitIdx: l.unitIdx,
+        anchorX: aEp.barIdx,
+        corrected: solid,
+        beginSrc: l.beginSrc,
+        endSrc: solid ? l.endSrc : 'open',
+        asSolid: solid,
+        // 只有末段承接原线的开口标记；中间段是框间连接段，不是开口尖端。
+        isOpenTip: !solid && isLast && l.isOpenTip,
+      );
+      final old = picked[key];
+      if (old == null) {
+        picked[key] = line;
+        order.add(key);
+      } else if (score(line) > score(old)) {
+        picked[key] = line;
+      }
+      cur = nxt;
+      curHigh = bHigh;
     }
-    if (score(line) > score(old)) picked[key] = line;
   }
 
   // 链首缺前一段（跳步 / 钉住链清空后 fresh 从框中段起画）：两端都有分型章时，
