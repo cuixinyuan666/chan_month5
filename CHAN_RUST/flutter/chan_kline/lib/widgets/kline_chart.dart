@@ -560,6 +560,12 @@ class _KlineChartState extends State<KlineChart> {
   /// 右上角多线指标图例：**默认展开**（2026-10-09），点「图例」钮可收起。
   /// 不落盘、不随会话保存、**没有分组级折叠**（只有整体开/关这一个布尔）。
   bool _legendOpen = true;
+
+  /// 滚轮缩放轴（2026-12-03 用户要求）：默认横向。滚轮时顶边栏出现方向标志，
+  /// 点一下切换横/竖；每个窗口实例各自记，互不影响。
+  bool _zoomHorizontal = true;
+  bool _zoomBadgeVisible = false;
+  Timer? _zoomBadgeTimer;
   final _mainChipBarKey = GlobalKey();
   final _subChipBarKey = GlobalKey();
   double _mainChipBarHeight = 0;
@@ -1206,6 +1212,7 @@ class _KlineChartState extends State<KlineChart> {
 
   @override
   void dispose() {
+    _zoomBadgeTimer?.cancel();
     _middleTapTimer?.cancel();
     _arrowStartTimer?.cancel();
     _arrowRepeatTimer?.cancel();
@@ -1687,6 +1694,18 @@ class _KlineChartState extends State<KlineChart> {
     if (mounted) setState(() {});
   }
 
+  /// 滚轮缩放时让顶边的「缩放方向」标志亮一下；2.4 秒后自动隐藏。
+  void _pulseZoomBadge() {
+    _zoomBadgeTimer?.cancel();
+    if (!_zoomBadgeVisible) {
+      setState(() => _zoomBadgeVisible = true);
+    }
+    _zoomBadgeTimer = Timer(const Duration(milliseconds: 2400), () {
+      if (!mounted) return;
+      setState(() => _zoomBadgeVisible = false);
+    });
+  }
+
   void _onWheel(PointerScrollEvent e, double mainPlotH) {
     _clearTickIdleYinYang();
     if (widget.bars.isEmpty || !_viewport.ready || _chartSize.width <= 0) return;
@@ -1694,50 +1713,37 @@ class _KlineChartState extends State<KlineChart> {
     // 否则竖线/横线会与其它窗错位。
     if (_crosshairEnabled) _iAmCrosshairOwner = true;
 
+    // 滚轮一动手，顶边栏亮出「横向/竖向」标志（翻信息框时也亮，提示当前轴）；
+    // 点它切换缩放轴。
+    _pulseZoomBadge();
+
     // 显示 tooltip：滚轮只翻信息框，不缩放 K 线；仅线(关tooltip)时仍可缩放
     if (_crosshairShowTooltip) {
       _scrollTooltipBy(e.scrollDelta.dy);
       return;
     }
-
     final ctrl = HardwareKeyboard.instance.isControlPressed ||
         HardwareKeyboard.instance.isMetaPressed;
-    if (widget.displayLevel != null) {
-      // 子窗口：滚轮同时拉横向和纵向，焦点钉在鼠标位置。
+    final factor = e.scrollDelta.dy > 0
+        ? 1 / KlineViewport.zoomFactor
+        : KlineViewport.zoomFactor;
+    if (ctrl) {
+      // Ctrl/⌘ + 滚轮 = 临时纵向（既有快捷方式，保留）。
       _viewport.markUserAdjusted();
-      final factor = e.scrollDelta.dy > 0
-          ? 1 / KlineViewport.zoomFactor
-          : KlineViewport.zoomFactor;
-      final plotTop = _zonePlotTop;
-      final plotH = math.max(1.0, mainPlotH);
-      final visible = _viewport.visibleBars(widget.bars);
-      final range = _hitPriceRange ?? _viewport.priceRangeFor(visible);
-      final anchorPrice = range.priceFromY(e.localPosition.dy, plotTop, plotH);
-      final rel = ((e.localPosition.dy - plotTop) / plotH).clamp(0.0, 1.0);
+      _zoomYAnchored(factor, e.localPosition.dy, mainPlotH);
+    } else if (_zoomHorizontal) {
+      // 默认：横向缩放，焦点钉在鼠标所在列；子窗口允许左侧留白。
+      _viewport.markUserAdjusted();
       _viewport.zoomXAt(
         factor,
         e.localPosition.dx,
         _chartSize.width,
-        allowLeftBlank: true,
+        allowLeftBlank: widget.displayLevel != null,
       );
-      _viewport.zoomYBy(factor);
-      final after = _viewport.visibleBars(widget.bars);
-      _viewport.pinPriceAtPlotFraction(
-        bars: after.isEmpty ? visible : after,
-        price: anchorPrice,
-        relFromTop: rel,
-      );
-    } else if (ctrl) {
-      _viewport.markUserAdjusted();
-      // 2026-11-16 纵向也锚定鼠标：缩放前后鼠标下的价格不动
-      final factor = e.scrollDelta.dy > 0
-          ? 1 / KlineViewport.zoomFactor
-          : KlineViewport.zoomFactor;
-      _zoomYAnchored(factor, e.localPosition.dy, mainPlotH);
     } else {
+      // 竖向缩放：锚定鼠标所在价格（缩放前后该行价格不动）。
       _viewport.markUserAdjusted();
-      final factor = e.scrollDelta.dy > 0 ? 1 / KlineViewport.zoomFactor : KlineViewport.zoomFactor;
-      _viewport.zoomXAt(factor, e.localPosition.dx, _chartSize.width);
+      _zoomYAnchored(factor, e.localPosition.dy, mainPlotH);
     }
     _scheduleRedraw();
   }
@@ -2794,6 +2800,45 @@ class _KlineChartState extends State<KlineChart> {
       );
 
   /// 右上角图例钮：无多线指标时整枚隐藏。
+  /// 滚轮缩放方向胶囊：横向 ↔ / 竖向 ↕，点一下切换。
+  Widget _buildZoomAxisBadge() {
+    final horizontal = _zoomHorizontal;
+    return Tooltip(
+      message: horizontal ? '滚轮缩放：横向（点一下切竖向）' : '滚轮缩放：竖向（点一下切横向）',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
+          setState(() => _zoomHorizontal = !_zoomHorizontal);
+          _pulseZoomBadge();
+        },
+        child: Container(
+          height: 22,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          decoration: BoxDecoration(
+            color: AppPalette.canvasBg.withValues(alpha: 0.92),
+            border: Border.all(color: AppPalette.accent.withValues(alpha: 0.55)),
+            borderRadius: BorderRadius.circular(11),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                horizontal ? Icons.swap_horiz : Icons.swap_vert,
+                size: 13,
+                color: AppPalette.accent,
+              ),
+              const SizedBox(width: 4),
+              Text(
+                horizontal ? '横向' : '竖向',
+                style: TextStyle(fontSize: 10, color: AppPalette.accent),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildLegendButton() {
     final groups = _legendGroups;
     if (groups.isEmpty) return const SizedBox.shrink();
@@ -3692,6 +3737,17 @@ class _KlineChartState extends State<KlineChart> {
                     ignoring: !widget.indicatorsEnabled,
                     child: _buildLegendButton(),
                   ),
+                ),
+              ),
+            // 滚轮缩放方向标志：滚轮时出现，点一下切换横/竖。
+            // 滚轮缩放方向标志：常驻在顶边栏，滚轮时高亮一下，点它切换横/竖。
+            if (widget.interactive)
+              Positioned(
+                right: widget.mobileLayout ? 88 : 176,
+                top: overlayTop,
+                child: Opacity(
+                  opacity: _zoomBadgeVisible ? 1.0 : 0.55,
+                  child: _buildZoomAxisBadge(),
                 ),
               ),
             if (widget.interactive && _legendOpen)
@@ -5716,7 +5772,9 @@ class _KlineCompositePainter extends CustomPainter {
     // 展示轨与结构段脱节时（末框早于末极点），不按框数早退、也不拿框过滤段，
     // 否则整层连线会静默消失或被拉成跨段长线（2026-12-02 用户反馈的 Kn>0 混乱）。
     final trackOk = _displayTrackCoversSegments(kn, tailIdx, displayFrames);
-    _dbgPipe('KN kn=$kn asOf=$tailIdx trackOk=$trackOk frames='
+    _dbgPipe('KN kn=$kn asOf=$tailIdx trackOk=$trackOk'
+        ' preFirst=${displayFrames.isEmpty ? '-' : displayFrames.first.beforeFirstStandardFx}'
+        ' frames='
         '${displayFrames.map((f) => '${f.x1}..${f.x2}:${f.fx}').join('|')}');
     if (trackOk && displayFrames.length <= 1) return;
 
@@ -8191,11 +8249,20 @@ class _KlineCompositePainter extends CustomPainter {
         final headFrames = _displayCombineFrames(displayKn);
         if (headFrames.isNotEmpty) {
           final head = headFrames.first;
+          // 只拦「首分型前」的首框：首框一旦盖上顶/底章，框内到框右端那条线就是
+          // 正常结构线。002003 扩展区间 K1 idx=618..636 首框 0..524 已 TOP，
+          // 93→524 被无条件拦掉，整段 K1 没有连线（2026-12-03 用户反馈）。
+          // 只有「首框还没有分型章、且仍处首分型前」才拦。
+          // 首框一旦盖上顶/底章（哪怕正式确认还差一步），框内到框右端那条线
+          // 就是构建中结构线，必须画（002003 扩展区间 K1 idx=618..636 首框
+          // 0..524 已 TOP，框内 93→524 被无条件拦掉 → 整段没有 K1 连线）。
+          final headPreFirst =
+              head.beforeFirstStandardFx && fxIsUnknownCodeUnit(head.fx);
           final inside = line.begin.barIdx >= head.x1 &&
               line.begin.barIdx <= head.x2 &&
               line.end.barIdx >= head.x1 &&
               line.end.barIdx <= head.x2;
-          if (inside) {
+          if (headPreFirst && inside) {
             _dbgPipe('$dbg REJ head(inside)');
             continue;
           }
