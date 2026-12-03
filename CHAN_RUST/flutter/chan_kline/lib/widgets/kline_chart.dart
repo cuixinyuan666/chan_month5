@@ -5991,10 +5991,19 @@ class _KlineCompositePainter extends CustomPainter {
           }
         } else if (dyn.isNotEmpty) {
           candleDyn = dyn;
+          // 与合并框轨同一条闸门（preFirstDynChainAllowed）：本层已有 2 根及以上
+          // 单元时不得再用动态链整轨替换，否则蜡烛停在首链末端、框与连线却继续
+          // （2026-12-03 K2/K3 后段「有框有线、没有 K」）。
+          final dynAllowed = preFirstDynChainAllowed(
+            ownUnitCount: virtualUnits.length,
+            earlyDynamicUnit: earlyDynamicUnit,
+            unifiedApplied: false,
+          );
           // 开口跨度改成上一层首框的固定映射；本层已有的其它 K 不动。
-          if (virtualUnits.isEmpty) {
+          if (dynAllowed && virtualUnits.isEmpty) {
             virtualUnits = dyn;
-          } else if (!parentPreFirst &&
+          } else if (dynAllowed &&
+              !parentPreFirst &&
               virtualUnits.length == 1 &&
               dyn.length == 2 &&
               !fxIsUnknownCodeUnit(parentHead.fx)) {
@@ -6012,9 +6021,15 @@ class _KlineCompositePainter extends CustomPainter {
       } else {
         final asOfX = asOf ?? (bars.isEmpty ? -1 : bars.last.idx);
         final spanned = _openingSpanOfParent(unitLevel, asOfX);
-        if (spanned != null) {
+        // 同上：本层已有 2 根及以上单元时，开口跨度不得覆盖整轨。
+        final dynAllowed = preFirstDynChainAllowed(
+          ownUnitCount: virtualUnits.length,
+          earlyDynamicUnit: earlyDynamicUnit,
+          unifiedApplied: false,
+        );
+        if (dynAllowed && spanned != null) {
           virtualUnits = spanned;
-        } else if (candleDyn != null && candleDyn.isNotEmpty) {
+        } else if (dynAllowed && candleDyn != null && candleDyn.isNotEmpty) {
           virtualUnits = candleDyn;
         }
       }
@@ -7403,8 +7418,10 @@ class _KlineCompositePainter extends CustomPainter {
   }) {
     if (views.isEmpty) return;
     // 动态 K（构建中 / 未确认）**一律虚线外框**，与 K1 同一条；单根也照画。
-    final upBody = faint ? AppPalette.rgb(0x38E53935) : AppPalette.rgb(0x88E53935);
-    final dnBody = faint ? AppPalette.rgb(0x3826A69A) : AppPalette.rgb(0x8826A69A);
+    // 2026-12-03：K2/K3 单元跨度大（一根跨几十根 K0），0x38 淡底几乎看不见，
+    // 用户反馈「K3 的 K 线没画出来」。提到 0x66：仍弱于主图 K1，但填色与影线可辨。
+    final upBody = faint ? AppPalette.rgb(0x66E53935) : AppPalette.rgb(0x88E53935);
+    final dnBody = faint ? AppPalette.rgb(0x6626A69A) : AppPalette.rgb(0x8826A69A);
     final upFrame = AppPalette.rgb(0xFFE53935);
     final dnFrame = AppPalette.rgb(0xFF26A69A);
 
