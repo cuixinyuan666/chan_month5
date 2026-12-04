@@ -7604,6 +7604,8 @@ class _KlineCompositePainter extends CustomPainter {
     final segments = segAsOf != null
         ? asOfLevelSegments(levels: levels, level: level, asOf: segAsOf!)
         : bundle.segments;
+    var segDrawn = 0;
+    var segRej = 0;
 
     for (final seg in segments) {
       final begin = levelSegmentEndpoint(
@@ -7618,20 +7620,32 @@ class _KlineCompositePainter extends CustomPainter {
         confirms: bundle.confirms,
         isBegin: false,
       );
-      if (begin == null || end == null) continue;
+      if (begin == null || end == null) {
+        segRej++;
+        _dbgPipe('SEGNULL kn=$level idx=${seg.idx} bp=${seg.beginPoleX} '
+            'ep=${seg.endPoleX} ec=${seg.endConfirmX}');
+        continue;
+      }
       // 基础生成单元内只有单个合并框时，连线的两个端点不得同时落在同一个合并框内
       // （单个合并框内最多只允许一个端点，另一端点必须落在其他合并框里）
       if (!skipSameFrame) {
         if (gate != null) {
-          if (!gate.acceptFrozen(begin.barIdx, end.barIdx)) continue;
+          if (!gate.acceptFrozen(begin.barIdx, end.barIdx)) {
+            segRej++;
+            _dbgPipe('SEGREJ kn=$level ${begin.barIdx}->${end.barIdx} '
+                'fa=${gate.framesOf(begin.barIdx)} fb=${gate.framesOf(end.barIdx)}');
+            continue;
+          }
         } else if (_lineEndpointsInSameCombineFrame(
             begin.barIdx, end.barIdx, level)) {
+          segRej++;
           continue; // 两端同框，禁止画这条线
         }
       }
       final xMin = math.min(begin.barIdx, end.barIdx);
       final xMax = math.max(begin.barIdx, end.barIdx);
       if (xMax < viewport.viewXMin - 1 || xMin > viewport.viewXMax + 1) {
+        segRej++;
         continue;
       }
       final a = Offset(
@@ -7643,7 +7657,10 @@ class _KlineCompositePainter extends CustomPainter {
         priceRange.yOf(end.price, plotTop, plotH),
       );
       _drawStyledSegmentLine(canvas, a, b, paint, style, building: false);
+      segDrawn++;
     }
+    _dbgPipe('SEG kn=$level asOf=${segAsOf ?? tailIdx} '
+        'segs=${segments.length} drawn=$segDrawn rej=$segRej');
 
     if (tailIdx >= 0) {
       // 最后一条已确认结构段的终点：构建线的起点不得早于它，否则会出现
@@ -8252,61 +8269,37 @@ class _KlineCompositePainter extends CustomPainter {
   /// 两端不得同时落在同一只框内）。
   /// 构建线只画在「最后一条已确认结构段终点」之后（见调用处注释的三条规则）。
   /// 吸附之后调用：吸附会把端点钉回框内极值，必须在它之后才裁得准。
+  /// 只做一件事：**开口段（最后一个分型 → 当前极值那一截）的起点，不得早于
+  /// 最后一条已确认结构段的终点**。
+  ///
+  /// 2026-12-05 用户口径：连线按分型顺序、不跨连。判定极点偶尔会落后于确认链，
+  /// 直接扫到 asOf 就会画出一条跨过所有中间分型的直线（如 136→1046）。
+  /// 已确认的历史段交给结构段画，其余构建线一律保留；只把开口那截钉到段终点。
   List<DisplayBuildingLine> _clipBuildingLinesAfterSegEnd(
     List<DisplayBuildingLine> lines,
-    LevelLineEndpoint? segEnd, {
-    List<KlineBar> bars = const [],
-    int asOf = -1,
-    int lastSegDir = 0,
-  }) {
+    LevelLineEndpoint? segEnd,
+  ) {
     if (segEnd == null) return lines;
-    final out = <DisplayBuildingLine>[];
-    for (final line in lines) {
-      if (line.end.barIdx <= segEnd.barIdx) continue;
-      if (line.begin.barIdx >= segEnd.barIdx) {
-        out.add(line);
-        continue;
-      }
-      out.add(DisplayBuildingLine(
-        begin: segEnd,
-        end: line.end,
-        dir: line.end.price >= segEnd.price ? 1 : -1,
-        unitIdx: line.unitIdx,
-        anchorX: segEnd.barIdx,
-        corrected: line.corrected,
-        beginSrc: 'confirm',
-        endSrc: line.endSrc,
-        asSolid: line.asSolid,
-        isOpenTip: line.isOpenTip,
-      ));
-    }
-    // 裁剪后一条不剩（极点链整个落在段终点之前）时，构建段不能就此消失：
-    // 从段终点按段的下一步方向扫到当前 asOf，补一条开口虚线。这样「构建段
-    // 只负责段终点之后」在任何步都成立，不会出现整层只剩实线。
-    if (out.isEmpty && bars.isNotEmpty && asOf > segEnd.barIdx) {
-      final nextDir = lastSegDir > 0 ? -1 : 1;
-      final tip = buildingTailEndpoint(
-        bars: bars,
-        afterConfirmX: segEnd.barIdx,
-        asOfX: asOf,
-        buildingDir: nextDir,
-      );
-      if (tip != null && tip.barIdx != segEnd.barIdx) {
-        out.add(DisplayBuildingLine(
-          begin: segEnd,
-          end: tip,
-          dir: nextDir,
-          unitIdx: -1,
-          anchorX: segEnd.barIdx,
-          corrected: false,
-          beginSrc: 'confirm',
-          endSrc: 'open',
-          asSolid: false,
-          isOpenTip: true,
-        ));
-      }
-    }
-    return out;
+    return [
+      for (final line in lines)
+        if (line.isOpenTip &&
+            line.begin.barIdx < segEnd.barIdx &&
+            line.end.barIdx > segEnd.barIdx)
+          DisplayBuildingLine(
+            begin: segEnd,
+            end: line.end,
+            dir: line.end.price >= segEnd.price ? 1 : -1,
+            unitIdx: line.unitIdx,
+            anchorX: segEnd.barIdx,
+            corrected: false,
+            beginSrc: 'confirm',
+            endSrc: 'open',
+            asSolid: false,
+            isOpenTip: true,
+          )
+        else
+          line,
+    ];
   }
 
   void _paintDisplayBuildingLines(
@@ -8327,28 +8320,16 @@ class _KlineCompositePainter extends CustomPainter {
     // （顶框→底框 = 极高→极低）。生成侧极点可能落在框内部（例：确认极点 117 落在
     // 104..133 这只框里，而该框的极低是 127），这里统一吸附到框内极高/极低，
     // 每对相邻框只留一条线 —— 与具体数据形态无关，镜像/换标的都成立。
-    final snapped =
-        displayKn > 0
-            ? snapBuildingLinesToAdjacentFrames(
-                lines: lines,
-                frames: _displayCombineFrames(displayKn),
-                bars: bars,
-              )
-            : lines;
-    // 职责边界（2026-12-03 用户要求一次讲清）：**已确认结构段负责到它的终点为止，
-    // 构建线只负责终点之后**。所以这里对构建线做三件事，一条规则全覆盖：
-    //   1) 整条落在段终点之前（含同点）→ 丢（那段已由结构段画，画了就是重复/分叉）；
-    //   2) 跨过段终点 → 起点裁到段终点（423 的 366→414 变 388→414）；
-    //   3) 完全在段终点之后 → 原样保留。
-    // 之前只做 2)，483 的 366→414（整条落在段 388→456 内部）既没裁也没丢，
-    // 与结构段重叠成双线，用户又报了一次。现在改成一条规则，不再逐案打补丁。
-    final paintLines = _clipBuildingLinesAfterSegEnd(
-      snapped,
-      clipBeginTo,
-      bars: bars,
-      asOf: segAsOf ?? (bars.isEmpty ? -1 : bars.last.idx),
-      lastSegDir: lastSegDir,
-    );
+    // 2026-12-05 用户口径（推翻 12-03 的「框极值 / 段终点裁剪」那一套）：
+    // **任何层级，顶、底分型之间有且仅有一条 Kn 连线，按顺序，不能跨连。**
+    // 合并框只是显示单位，不参与连线形状：
+    //   · 不做框极值吸附（端点就是分型极点）；
+    //   · 不做相邻框约束（一条分型连线可以横跨多只框，属正常）；
+    //   · 不做「段终点之后」裁剪（那会把早期整段连线全丢掉，正是 103..180、
+    //     595..642 在末尾消失的原因）；
+    //   · 重复只由 gate 的「同一对端点只画一次」处理——结构段先画，构建线
+    //     里同一条会被拒，保证「有且仅有一条」。
+    final paintLines = _clipBuildingLinesAfterSegEnd(lines, clipBeginTo);
     for (final line in paintLines) {
       final dbg = 'BL kn=$displayKn ${line.begin.barIdx}->${line.end.barIdx} '
           'tip=${line.isOpenTip} solid=${line.asSolid} '
@@ -11491,28 +11472,15 @@ class _LevelLineGate {
     return true;
   }
 
-  /// 冻结段：必须相邻两框。
-  bool acceptFrozen(int a, int b) {
-    final fa = _framesOf(a);
-    final fb = _framesOf(b);
-    if (fa.isNotEmpty && fb.isNotEmpty && !_adjacent(fa, fb)) return false;
-    return _firstTime(a, b);
-  }
+  /// 冻结段：只保证「同一对端点只画一次」。
+  ///
+  /// 2026-12-05 用户口径：**任何层级，顶/底分型之间有且仅有一条 Kn 连线，
+  /// 且按顺序，不能跨连**。合并框只是显示单位，不能拿「两只框是否相邻」
+  /// 当连线条件——44→162、587→636 两条合法分型连线曾因跨了 3 只框被拒，
+  /// 整段 K1 因此没有线。
+  bool acceptFrozen(int a, int b) => _firstTime(a, b);
 
-  /// 构建中虚线：相邻两框；开口尾段仅在末框内豁免同框。
-  bool acceptBuilding(int a, int b, {bool openTip = false}) {
-    final fa = _framesOf(a);
-    final fb = _framesOf(b);
-    if (fa.isNotEmpty && fb.isNotEmpty) {
-      if (!_adjacent(fa, fb)) {
-        // 两端同一只中间框 → 不画；末框且是开口尾段 → 豁免。
-        final sameSingle = fa.length == 1 && fb.length == 1 && fa.first == fb.first;
-        final lastIdx = frames.length - 1;
-        final exemptOpenTip = openTip && frames.isNotEmpty &&
-            fa.first == lastIdx && fb.first == lastIdx;
-        if (!(sameSingle && exemptOpenTip)) return false;
-      }
-    }
-    return _firstTime(a, b);
-  }
+  /// 构建中虚线：同样只保证「同一对端点只画一次」。
+  bool acceptBuilding(int a, int b, {bool openTip = false}) =>
+      _firstTime(a, b);
 }
