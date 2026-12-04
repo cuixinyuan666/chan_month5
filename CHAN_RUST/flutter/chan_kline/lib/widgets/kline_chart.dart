@@ -7977,8 +7977,11 @@ class _KlineCompositePainter extends CustomPainter {
     // 顶点只增不减：新链只覆盖「从它首顶点所在框」往后，之前的旧几何一律保留。
     // 例：K0 idx=133 画出 93→开口尖端，134 步确认落到 117（与 93 不同框）——
     // 旧顶点 93 必须留着，与 117 连成实线，而不是整根消失（用户三次反馈的那条）。
+    // 钉住链**不再按当步帧做归一**：归一会把上一帧画出去的分型极点（127）
+    // 重定位到本帧框内极值（117），等于把已画顶点偷偷换掉——134 步「127 消失、
+    // 凭空多出 117 折点」的真正入口（2026-12-05 用户确认 a1：已画几何不回撤）。
     final merged = _stitchByFrames(
-      pinned: _normalizeChainByFrames(pinned, frames),
+      pinned: pinned,
       fresh: freshN,
       frames: frames,
     );
@@ -8116,7 +8119,39 @@ class _KlineCompositePainter extends CustomPainter {
     if (fresh.isEmpty) return pinned;
     if (pinned.isEmpty) return fresh;
     final startFrame = _frameIndexOfBar(fresh.first.begin.barIdx, frames);
-    if (startFrame == null || startFrame <= 0) return fresh;
+    // 新链首点早于钉住末端（134：fresh 从 117 起，钉住末端是 127）：
+    // **钉住链整条保留，只把新链里晚于末端的那截接上**（→ 93→127→134）。
+    // 新链那个更早的首点（117）不回画，等结构段真正成立时由实线接替（2026-12-05 a1）。
+    if (pinned.isNotEmpty && fresh.first.begin.barIdx < pinned.last.end.barIdx) {
+      final out = List<DisplayBuildingLine>.of(pinned);
+      for (final l in fresh) {
+        if (l.end.barIdx <= out.last.end.barIdx) continue;
+        final from = out.last.end;
+        out.add(DisplayBuildingLine(
+          begin: from,
+          end: l.end,
+          dir: l.end.price >= from.price ? 1 : -1,
+          unitIdx: l.unitIdx,
+          anchorX: from.barIdx,
+          corrected: l.corrected,
+          beginSrc: 'confirm',
+          endSrc: l.endSrc,
+          asSolid: false,
+          isOpenTip: l.isOpenTip,
+        ));
+      }
+      return out;
+    }
+    if (startFrame == null) return fresh;
+    if (startFrame <= 0) {
+      // 新链从首框重画（002003 K1 idx=134：第二框盖 BOTTOM 章、首分型正式成立，
+      // fresh 变成 93->117 / 117->134）。2026-12-05 用户确认 a1：**已画几何不回撤**，
+      // 这里保留钉住链，只由后面的「开口尖端」从钉住末端续画到当前极值；
+      // 117 这个确认折点等结构段真正成立（44->162）时再由实线接替。
+      // 仅当钉住链首点反而晚于新链首点（确实要更早重画）才换链。
+      if (pinned.first.begin.barIdx <= fresh.first.begin.barIdx) return pinned;
+      return fresh;
+    }
     final eps = <LevelLineEndpoint>[];
     final srcs = <String>[];
     eps.add(pinned.first.begin);
