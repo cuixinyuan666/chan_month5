@@ -1767,6 +1767,148 @@ DisplayBuildingLine? _seedLineBeforeFirstPole({
   );
 }
 
+/// 展示轨盖章框的极点：TOP 取框内**首个**最高 high 所在根，BOTTOM 取首个最低 low。
+/// 与画框同源（[preFirstTrueExtreme] 同价取先出现那根），不认引擎 `poleX`。
+LevelLineEndpoint? stampedFramePole(
+  List<KlineBar> bars,
+  KlineCombineFrame f,
+  int asOf,
+) {
+  if (bars.isEmpty) return null;
+  if (f.fx != 'TOP' && f.fx != 'BOTTOM') return null;
+  final x1 = f.x1 < 0 ? 0 : f.x1;
+  var x2 = f.x2 >= bars.length ? bars.length - 1 : f.x2;
+  if (x2 > asOf) x2 = asOf;
+  if (x1 > x2 || x1 >= bars.length) return null;
+  final ex = preFirstTrueExtreme(bars, x1, x2, high: f.fx == 'TOP');
+  if (ex == null) return null;
+  return LevelLineEndpoint(barIdx: ex.idx, price: ex.price);
+}
+
+/// 展示轨盖章框口径（2026-12-05 用户确认 · 全层同构）：
+/// **顶点只认展示轨上盖了 TOP/BOTTOM 章的合并框**，每只盖章框贡献一个顶点
+/// （框内极值），相邻两只盖章框之间有且仅有一条线；末段从最后盖章框极点
+/// 扫到 asOf 画开口虚线。
+///
+/// 由此「一顶一底分型之间只存在一条连线」由结构保证，不再依赖
+/// `_poleAdvancesInSameDir` / 链尾纠偏 / 钉住链拼接那一套补丁；
+/// 引擎确认（含 `used=false` 弱确认）与判定事件不再单独产顶点，
+/// 它们只决定「这只框盖没盖章」。
+List<DisplayBuildingLine> linesFromStampedFrames({
+  required List<KlineBar> bars,
+  required int asOf,
+  required List<KlineCombineFrame> frames,
+  List<K1Bar> virtualUnits = const [],
+  Set<int> frozenIdx = const {},
+}) {
+  final poles = <LevelLineEndpoint>[];
+  final fxs = <String>[];
+  for (final f in frames) {
+    if (f.fx != 'TOP' && f.fx != 'BOTTOM') continue;
+    final ep = stampedFramePole(bars, f, asOf);
+    if (ep == null) continue;
+    if (poles.isNotEmpty && poles.last.barIdx == ep.barIdx) continue;
+    poles.add(ep);
+    fxs.add(f.fx);
+  }
+  if (poles.isEmpty) return const [];
+
+  final out = <DisplayBuildingLine>[];
+  for (var i = 0; i + 1 < poles.length; i++) {
+    final a = poles[i];
+    final b = poles[i + 1];
+    if (a.barIdx == b.barIdx) continue;
+    // 这段已由冻结实线（结构段 / k0Lines）画过 → 不重复画。
+    if (_frozenCoversPoles(
+      virtualUnits: virtualUnits,
+      frozenIdx: frozenIdx,
+      a: a.barIdx,
+      b: b.barIdx,
+    )) {
+      continue;
+    }
+    // 两端都是盖章框 → 这条分型连线已定型，画实线。
+    out.add(DisplayBuildingLine(
+      begin: a,
+      end: b,
+      dir: b.price >= a.price ? 1 : -1,
+      unitIdx: -1,
+      anchorX: a.barIdx,
+      corrected: true,
+      beginSrc: 'confirm',
+      endSrc: 'confirm',
+      asSolid: true,
+      isOpenTip: false,
+    ));
+  }
+
+  // 开口尖端：最后盖章框极点 → asOf 的方向极值（首次出现根），虚线。
+  final last = poles.last;
+  final openDir = fxs.last == 'BOTTOM' ? 1 : -1;
+  final tip = buildingTailEndpoint(
+    bars: bars,
+    afterConfirmX: last.barIdx,
+    asOfX: asOf,
+    buildingDir: openDir,
+  );
+  if (tip != null && tip.barIdx != last.barIdx) {
+    out.add(DisplayBuildingLine(
+      begin: last,
+      end: tip,
+      dir: openDir,
+      unitIdx: -1,
+      anchorX: last.barIdx,
+      corrected: true,
+      beginSrc: 'confirm',
+      endSrc: 'open',
+      asSolid: false,
+      isOpenTip: true,
+    ));
+  }
+  return out;
+}
+
+/// 首分型前（展示轨无盖章框）：按本层未冻虚拟单元方向扫区间首次极值。
+List<DisplayBuildingLine> preFirstDynamicLines({
+  required List<KlineBar> bars,
+  required int asOf,
+  required List<K1Bar> virtualUnits,
+  required Set<int> frozenIdx,
+}) {
+  final out = <DisplayBuildingLine>[];
+  for (final u in virtualUnits) {
+    if (frozenIdx.contains(u.idx) || u.x1 > asOf || u.dir == 0) continue;
+    // 首分型前没有极点可钉：按本层单元方向扫区间首次极值。
+    // 升段 low→high，降段 high→low；与首个分型之后的开口虚线同一套扫价。
+    // 两端同点（还没走出第二根极值）不画线。
+    // 首框多于 1 个单元时，内核单元 idx=1 的时间从首框右端起（2026-11-28），
+    // 但连线端点仍钉在首框内真实极值首次出现那根：扫价起点回退到首框左端（全层同构）。
+    var scan = u;
+    if (u.idx == 1) {
+      for (final v in virtualUnits) {
+        // 首框合成段：连线 idx=0 终点（首框内真实极值根）早于单元 idx=1 起点（首框右端）。
+        if (v.idx == 0 && frozenIdx.contains(0) && v.x2 < u.x1) {
+          scan = K1Bar(
+            idx: u.idx,
+            dir: u.dir,
+            x1: v.x2,
+            x2: u.x2,
+            open: u.open,
+            high: u.high,
+            low: u.low,
+            close: u.close,
+            confirmX: u.confirmX,
+          );
+          break;
+        }
+      }
+    }
+    final line = _preConfirmExtremeLine(bars, scan, asOf);
+    if (line != null) out.add(line);
+  }
+  return out;
+}
+
 /// 判定事件去重：同一分型在活动单元生长期可能以不同 rightX 跨度重复进历史，
 /// 按 (fx, fractalX1, fractalX2) 合并、保留 rightX2 最大者（最完整的右组）。
 List<FractalJudgmentEvent> _dedupeJudgmentEvents(
@@ -1805,8 +1947,31 @@ List<DisplayBuildingLine> computeDisplayBuildingLines({
   List<K0ConfirmSignal> k0Confirms = const [],
   List<FractalJudgmentEvent> liveJudgments = const [],
   bool seedBeforeFirstPoleSolid = true,
+  /// 展示轨合并框（`_displayCombineFrames(displayKn)`）。传了就走
+  /// 「顶点只认盖章框」口径（2026-12-05 用户确认）；不传退回旧极点链。
+  List<KlineCombineFrame> displayFrames = const [],
 }) {
   if (bars.isEmpty || asOf < 0 || asOf >= bars.length) return const [];
+
+  // 展示轨盖章框口径：顶点 = 盖章框序列，每框一个框内极值；
+  // 相邻两框之间有且仅有一条线，末段接开口虚线。
+  // 一只盖章框都没有（首分型前）→ 退回本层未冻单元的动态段。
+  if (displayFrames.isNotEmpty) {
+    final stamped = linesFromStampedFrames(
+      bars: bars,
+      asOf: asOf,
+      frames: displayFrames,
+      virtualUnits: virtualUnits,
+      frozenIdx: frozenIdx,
+    );
+    if (stamped.isNotEmpty) return stamped;
+    return preFirstDynamicLines(
+      bars: bars,
+      asOf: asOf,
+      virtualUnits: virtualUnits,
+      frozenIdx: frozenIdx,
+    );
+  }
 
   final confirmResult = _collectConfirmPoles(
     bars: bars,

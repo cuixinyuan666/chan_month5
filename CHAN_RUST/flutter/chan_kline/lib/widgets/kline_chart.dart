@@ -5618,6 +5618,8 @@ class _KlineCompositePainter extends CustomPainter {
       frozenIdx: frozenIdx,
       k0Confirms: k0ConfirmSignals,
       liveJudgments: poleJudgments,
+      // 全层同构：K0 也走「顶点只认展示轨盖章框」口径。
+      displayFrames: _displayCombineFrames(0),
     );
     // 历史记录调试摘要（内容变才追加，便于复制排查）。这是 K0 通道，kn 记 0。
     MsgHistory.instance.appendDisplayBuildingLinesRuntime(
@@ -7843,14 +7845,20 @@ class _KlineCompositePainter extends CustomPainter {
       liveJudgments: poleJudgments,
       // K1：第一段（顶分型前最低点 → 顶分型最高点）保持虚线。
       seedBeforeFirstPoleSolid: level != 1,
+      // 2026-12-05 用户确认：顶点只认展示轨盖章框，极点取框内极值；
+      // 相邻两只盖章框之间有且仅有一条线（与画框同源，不看引擎 poleX）。
+      displayFrames: pinFrames,
     );
     // 起点早于「最后一条结构段终点」的构建线，一律从段终点起画：
     // 否则它与那条结构段共享同一端点，画面上就是从同一点分叉出两条线。
     // 终点价沿用原线（当前极值），不用段终点的价。
+    // 2026-12-05 口径：只裁**开口段**；历史构建线一律保留（是否与结构段重复
+    // 交给 gate 的「同一对端点只画一次」），见 _clipBuildingLinesAfterSegEnd。
     if (lastSegEnd != null) {
       freshLines = [
         for (final l in freshLines)
-          if (l.begin.barIdx < lastSegEnd.barIdx &&
+          if (l.isOpenTip &&
+              l.begin.barIdx < lastSegEnd.barIdx &&
               l.end.barIdx > lastSegEnd.barIdx)
             DisplayBuildingLine(
               begin: lastSegEnd,
@@ -7868,16 +7876,32 @@ class _KlineCompositePainter extends CustomPainter {
             l,
       ];
     }
-    final lines = _mergeDisplayBuildingPin(
-      level: level,
-      asOf: tailIdx,
-      virtualUnits: virtualUnits,
-      frozenIdx: frozenIdx,
-      beforeFirstStdFx: beforeFirstStdFx,
-      judgments: poleJudgments,
-      frames: pinFrames,
-      fresh: freshLines,
-    );
+    // 展示轨盖章框口径（2026-12-05 用户确认）：顶点由「盖章框序列 + 框内极值」
+    // 唯一确定，不存在引擎极点漂移，**不再走钉住链**——钉住链的
+    // _normalizeChainByFrames / _stitchByFrames 会按当步帧把顶点重定位，
+    // 正是「顶点被偷偷换掉」的入口。钉住仓同时清空，避免残留旧几何。
+    final List<DisplayBuildingLine> lines;
+    if (pinFrames.isNotEmpty) {
+      displayBuildingPin.sync(
+        '${bars.isEmpty ? '' : bars.first.timeText}|'
+        '${earlyDynamicUnit ? 1 : 0}|${preFirstFractalMode.name}|'
+        '${truncationCheck ? 1 : 0}',
+        tailIdx,
+      );
+      displayBuildingPin.byKn.remove(level);
+      lines = List<DisplayBuildingLine>.of(freshLines);
+    } else {
+      lines = _mergeDisplayBuildingPin(
+        level: level,
+        asOf: tailIdx,
+        virtualUnits: virtualUnits,
+        frozenIdx: frozenIdx,
+        beforeFirstStdFx: beforeFirstStdFx,
+        judgments: poleJudgments,
+        frames: pinFrames,
+        fresh: freshLines,
+      );
+    }
     MsgHistory.instance.appendDisplayBuildingLinesRuntime(
       kn: level,
       asOf: tailIdx,
