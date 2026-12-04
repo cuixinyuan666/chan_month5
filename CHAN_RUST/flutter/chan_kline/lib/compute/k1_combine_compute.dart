@@ -381,22 +381,15 @@ List<KlineCombineFrame> computeK1CombineFrames(
     final cnt = unitCounts[i];
     final frameStart = cnt > 1 ? false : views[viewCursor].startAtRightHalf;
     final frameEnd = cnt > 1 ? false : views[viewCursor].endAtLeftHalf;
-    var low = lows[i];
-    // 向下那根把新低留在高高框外面时，框下沿放到这根的低点。
-    // 只认走在当前下沿之后、并且真的更低的向下 K，避免把已经抬上去的下沿拉回来。
-    if (!firstStandardFxSeen &&
-        mode == PreFirstFractalMode.highHigh &&
-        fxAt[i] == 'UNKNOWN' &&
-        cnt > 1) {
-      var floor = views[viewCursor].bar.low;
-      for (var k = 1; k < cnt; k++) {
-        final bar = views[viewCursor + k].bar;
-        if (bar.dir < 0 && bar.low < floor && bar.low < low) {
-          low = bar.low;
-        }
-        if (bar.low >= floor) floor = bar.low;
-      }
-    }
+    // 高高档下框沿就是「high/low 都取最大」，不再额外兜底。
+    //
+    // 2026-12-05 用户口径：**这里只要高高，不要其它逻辑**。
+    // 此前这里有一条「向下那根把新低留在高高框外面时，框下沿放到这根的低点」修正，
+    // 它会在首分型前把高高抬起来的下沿又拉回真实最低价（002003 1m K0 idx=64：
+    // K1 首框 0..64 下沿 11.94，而纯高高应为 12.06），与高高口径直接冲突。
+    // Rust 内核侧 `engine.rs absorb_pre_first` 高高档本就是纯 `low.max`，无此兜底，
+    // 这里去掉后 Dart 展示侧与内核侧口径一致。
+    final low = lows[i];
     viewCursor += cnt;
     return KlineCombineFrame(
       x1: x1s[i],
