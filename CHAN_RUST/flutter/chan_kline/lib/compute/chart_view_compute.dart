@@ -1865,12 +1865,26 @@ List<DisplayBuildingLine> linesFromStampedFrames({
   // 开口尖端：最后盖章框极点 → asOf 的方向极值（首次出现根），虚线。
   final last = poles.last;
   final openDir = fxs.last == 'BOTTOM' ? 1 : -1;
-  final tip = buildingTailEndpoint(
+  var tip = buildingTailEndpoint(
     bars: bars,
     afterConfirmX: last.barIdx,
     asOfX: asOf,
     buildingDir: openDir,
   );
+  // 首分型前二元素章阶段（唯一盖章框 = 首框，且右侧还有一只未盖章的右组框）：
+  // 「盖章框极点 → asOf 方向极值」的扫价会落回首框内部（首框内的真实低/高点已被
+  // 并框吸收，扫出来会让连线两端同框），必须改取**右组框的反向极值**：
+  // 顶分型 → 右组框内最低，底分型 → 右组框内最高（框内首现根，与盖章框极点同口径）。
+  // 002003 1m K0 idx=58 复现：K1 首框 0..55 盖 TOP 章，现终点 46@11.92 落在首框内，
+  // 应为右组框 55..58 的最低 55@11.94。
+  if (poles.length == 1) {
+    final rightTip = preFirstStampedTipEndpoint(
+      bars: bars,
+      frames: frames,
+      asOf: asOf,
+    );
+    if (rightTip != null) tip = rightTip;
+  }
   if (tip != null && tip.barIdx != last.barIdx) {
     out.add(DisplayBuildingLine(
       begin: last,
@@ -1886,6 +1900,38 @@ List<DisplayBuildingLine> linesFromStampedFrames({
     ));
   }
   return out;
+}
+
+/// 首分型前二元素章阶段：末段开口尖端的终点（2026-12-06 用户明确 · 全层同构）。
+///
+/// 适用条件：展示轨**只有首框盖章**（TOP/BOTTOM，且仍处首分型前），且首框右侧还有
+/// 一只**未盖章的右组框**（右组 = 紧挨首框右侧、把二元素盖章完成的那只合并框）。
+///
+/// 此时「盖章框极点 → asOf 方向极值」的扫价区间跨越首框内部，首框内的真实低/高点
+/// 已被并框吸收（框沿 ≠ 内部真实极值），扫出来的终点会落回首框 → 连线两端同框。
+/// 正确口径：终点取**右组框的反向极值**——顶分型取右组框内最低，底分型取最高，
+/// 框内首现根（与 [stampedFramePole] 同口径：框自身的 [x1, x2] 全段，含交界 K）。
+///
+/// 不适用时返回 null（调用方退回原扫价口径）。
+LevelLineEndpoint? preFirstStampedTipEndpoint({
+  required List<KlineBar> bars,
+  required List<KlineCombineFrame> frames,
+  required int asOf,
+}) {
+  if (bars.isEmpty || frames.length < 2) return null;
+  final head = frames.first;
+  if (head.fx != 'TOP' && head.fx != 'BOTTOM') return null;
+  if (!head.beforeFirstStandardFx) return null;
+  final right = frames[1];
+  if (right.fx == 'TOP' || right.fx == 'BOTTOM') return null;
+  var x1 = right.x1 < 0 ? 0 : right.x1;
+  var x2 = right.x2 >= bars.length ? bars.length - 1 : right.x2;
+  if (x2 > asOf) x2 = asOf;
+  if (x1 > x2 || x1 >= bars.length) return null;
+  final top = head.fx == 'TOP';
+  final ext = preFirstTrueExtreme(bars, x1, x2, high: !top);
+  if (ext == null) return null;
+  return LevelLineEndpoint(barIdx: ext.idx, price: ext.price);
 }
 
 /// 首分型前（展示轨无盖章框）：按本层未冻虚拟单元方向扫区间首次极值。

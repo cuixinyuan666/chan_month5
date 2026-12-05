@@ -4999,14 +4999,26 @@ class _KlineCompositePainter extends CustomPainter {
   /// 合并框轨、蜡烛轨（子窗口 / 单图）都从这里取。
   /// 返回 null = 不适用（未开高高/低低，或本层引擎已走出自己第 2 根 K），调用方走原口径；
   /// 返回 `[]` = 本层不出生。
+  ///
+  /// 早退条件（`engineUnits.length > 1`）的例外（2026-12-06 用户明确 · 全层同构）：
+  /// **上一层展示首框的二元素章被否定**（顶后创新高 / 底后创新低）时，内核冻结的
+  /// 本层第 2 个单元不会回写（内核不回撤），展示侧若继续沿用引擎单元，本层就会
+  /// 停在「两根」的旧形态。此时本层回到统一取轨（单根动态 K）。
+  /// 判据：上一层展示首框**仍处首分型前**（`beforeFirstStandardFx=true`）且
+  /// **当前没有二元素章**（`fx` 既非 TOP 也非 BOTTOM）。
+  /// 002003 1m K0 idx=59 复现：K1 首框 0..55 的 TOP 章被 bar 59 高点 11.99 否定，
+  /// K1 展示首框并回 0..59 且无章，但 K2 仍沿用内核那两根 → 应回到单根动态 K。
   List<K1Bar>? _preFirstUnits(int kn, int asOfX, List<K1Bar> engineUnits) {
     if (!earlyDynamicUnit || kn < 1 || asOfX < 0 || bars.isEmpty) return null;
     if (preFirstFractalMode != PreFirstFractalMode.highHigh &&
         preFirstFractalMode != PreFirstFractalMode.lowLow) {
       return null;
     }
-    if (_dropDegenerateSeed(engineUnits).length > 1) return null;
     final parent = _displayCombineFrames(kn - 1);
+    if (_dropDegenerateSeed(engineUnits).length > 1 &&
+        !_preFirstParentStampRevoked(parent)) {
+      return null;
+    }
     // 首根开/收：上一层框内第一根 K 的开、最后一根 K 的收（K1 的上一层是 K0 原始 K，不必另取）。
     double? headOpen;
     double? headClose;
@@ -5038,6 +5050,18 @@ class _KlineCompositePainter extends CustomPainter {
       tailClose: tailClose,
       legs: _knDynamicLegs(kn - 1, asOfX),
     );
+  }
+
+  /// 上一层展示首框的二元素章是否已被否定（2026-12-06 用户明确 · 全层同构）。
+  ///
+  /// 判据：首框仍处首分型前（`beforeFirstStandardFx=true`）且当前无 TOP/BOTTOM 章
+  /// （二元素章被顶后创新高 / 底后创新低否定，首框并回一大框、章消失）。
+  /// 此时内核冻结的本层第 2 个单元属「已否定章的残留」，本层应回到统一取轨。
+  bool _preFirstParentStampRevoked(List<KlineCombineFrame> parent) {
+    if (parent.isEmpty) return false;
+    final head = parent.first;
+    if (!head.beforeFirstStandardFx) return false;
+    return fxIsUnknownCodeUnit(head.fx);
   }
 
   /// 已确认（confirmX <= asOf）的单元 idx：进冻结侧画实线，其余为动态虚线。
