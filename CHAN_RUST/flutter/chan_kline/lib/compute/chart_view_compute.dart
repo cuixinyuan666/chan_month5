@@ -1767,6 +1767,26 @@ DisplayBuildingLine? _seedLineBeforeFirstPole({
   );
 }
 
+/// 展示轨**盖章框**的极点 barIdx 集合（12-05 盖章框口径）。
+///
+/// 只认盖了 TOP/BOTTOM 章的框，极点取框内极值（与 [stampedFramePole] 同源同价）。
+/// 冻结段（实线通道）用它判定「两端端点是不是本层的合法顶点」——
+/// 与构建线通道共用同一套顶点，冻结实线与构建虚线才画在同一处。
+Set<int> stampedFramePoleIdx({
+  required List<KlineBar> bars,
+  required List<KlineCombineFrame> frames,
+  required int asOf,
+}) {
+  final out = <int>{};
+  for (final f in frames) {
+    if (f.fx != 'TOP' && f.fx != 'BOTTOM') continue;
+    final ep = stampedFramePole(bars, f, asOf);
+    if (ep == null) continue;
+    out.add(ep.barIdx);
+  }
+  return out;
+}
+
 /// 展示轨盖章框的极点：TOP 取框内**首个**最高 high 所在根，BOTTOM 取首个最低 low。
 /// 与画框同源（[preFirstTrueExtreme] 同价取先出现那根），不认引擎 `poleX`。
 LevelLineEndpoint? stampedFramePole(

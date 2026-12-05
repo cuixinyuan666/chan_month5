@@ -5794,8 +5794,18 @@ class _KlineCompositePainter extends CustomPainter {
       level: kn,
       asOf: tailIdx,
     );
-    // 三层通道共用一道闸门：只连相邻两框、同极点最多两线、同一对端点只画一次。
-    final gate = trackOk ? _LevelLineGate(displayFrames) : null;
+    // 三层通道共用一道闸门：同一对端点只画一次；冻结段另加盖章框极点判定。
+    // 盖章框极点与画框、构建线同源（12-05 盖章框口径），冻结实线才与构建虚线画在同一处。
+    final gate = trackOk
+        ? _LevelLineGate(
+            displayFrames,
+            stampedFramePoleIdx(
+              bars: bars,
+              frames: displayFrames,
+              asOf: tailIdx,
+            ),
+          )
+        : null;
 
     if (bundle != null) {
       if (drawAllowed) {
@@ -11490,22 +11500,28 @@ void _dbgPipe(String s) {
 /// 连线闸门（全层同构 · 只认端点关系，不认具体数据）。
 ///
 /// 现行口径（2026-12-05 用户明确）：
-/// - **跨框长段在任何模式都不被允许**：线的两端若落在**不同且不相邻**的合并框里，
-///   这条线不画（同框、相邻框都不算跨框；共享边界 bar 归属两只框照常可连）。
+/// - **冻结段（实线）的两端必须是本层展示轨的盖章框极点**（12-05 盖章框口径）：
+///   端点不是盖章框极点的段不画（002003 1m K0 idx=189 时 K1 段 `44→162`，
+///   起点 44 不是任何盖章框的极点，用户判为「凭空多出的一条线」，按本口径禁掉）。
 /// - 其余线只保证「同一对端点只画一次」，消掉「冻结段 + 构建段」重复画同一根线。
 ///
 /// 冻结段与构建线分开处理：
-/// - 冻结段（引擎认定的结构段）：加跨框判定。002003 1m K0 idx=189 时 K1 段
-///   `44→162` 跨了展示轨 4 只框（0..104 / 104..133 / 133..136 / 136..179），
-///   用户判为「凭空多出的一条线」，按本口径禁掉。
-/// - 构建中虚线（盖章框口径逐段生成）：端点天然落在相邻框内，不加跨框判定。
+/// - 冻结段（引擎认定的结构段）：加盖章框极点判定，端点须落在本层合法顶点上。
+/// - 构建中虚线（盖章框口径逐段生成）：端点天然就是盖章框极点，不加判定。
 ///
-/// 判定用「跨框」而**不是** 12-03 的「两端必须落在不同且相邻的框」：后者会把
-/// 开口尾段（两端同处末框）一起拒掉，导致 idx=77..104 等多步整层无线。
+/// 为什么不用「跨框」判据：跨框把**未盖章的 UNKNOWN 框**也算进了框序列，
+/// 于是 `571..610`(BOTTOM，极点 587) 与 `622..643`(TOP，极点 636) 被判成「不相邻」
+/// → 误杀合法连线 `587→636`（002003 1m K0 idx=645 复现：该线刚变实线就整条消失，
+/// 因为冻结通道被拒、构建通道又被 `_frozenCoversPoles` 跳过，两条通道都不画）。
+/// 盖章框口径下这两只框本就是**相邻盖章框**（中间那只 610..622 是 UNKNOWN，不参与）。
 class _LevelLineGate {
-  _LevelLineGate(this.frames);
+  _LevelLineGate(this.frames, this.stampedPoles);
 
   final List<KlineCombineFrame> frames;
+
+  /// 本层展示轨盖章框极点的 barIdx 集合（12-05 盖章框口径）。
+  final Set<int> stampedPoles;
+
   final Set<String> _pairs = {};
 
   /// 调试用：bar 落在哪些框。
@@ -11519,33 +11535,6 @@ class _LevelLineGate {
     return hit;
   }
 
-  bool _adjacent(List<int> fa, List<int> fb) {
-    for (final i in fa) {
-      for (final j in fb) {
-        if ((i - j).abs() == 1) return true;
-      }
-    }
-    return false;
-  }
-
-  /// 两端是否**跨框**：落点命中的框集合无交集、且没有互为相邻的框。
-  ///
-  /// 同框（一根线的两端在同一只框里）或相邻框（`x2 == x1` 的共享边界归属两只框）
-  /// 都不算跨框。跨框长段一律不画（2026-12-05 用户口径）。
-  bool _crossFrame(int a, int b) {
-    final fa = _framesOf(a);
-    final fb = _framesOf(b);
-    if (fa.isEmpty || fb.isEmpty) return false;
-    var shared = false;
-    for (final i in fa) {
-      for (final j in fb) {
-        if (i == j) shared = true;
-      }
-    }
-    if (shared) return false;
-    return !_adjacent(fa, fb);
-  }
-
   bool _firstTime(int a, int b) {
     if (a == b) return false;
     final key = a < b ? '$a-$b' : '$b-$a';
@@ -11554,26 +11543,25 @@ class _LevelLineGate {
     return true;
   }
 
-  /// 冻结段：跨框长段不画；其余只保证「同一对端点只画一次」。
+  /// 冻结段：两端都必须是本层盖章框极点；其余只保证「同一对端点只画一次」。
   ///
-  /// 2026-12-05 用户口径：**跨框长段在任何模式都不被允许**。
-  /// 002003 1m K0 idx=189 时 K1 段 `44→162` 跨了展示轨 4 只框
-  /// （0..104 / 104..133 / 133..136 / 136..179），用户判为「凭空多出的一条线」，
-  /// 按本口径禁掉；同一步盖章框口径的构建线 93→127 / 127→136 / 136→162 保留。
+  /// 2026-12-05 用户口径：冻结段的端点必须落在展示轨的合法顶点上。
+  /// - 002003 1m K0 idx=189：K1 段 `44→162`，起点 44 不是任何盖章框极点 → 拒。
+  /// - 002003 1m K0 idx=645：K1 段 `587→636`，587 / 636 分别是
+  ///   `571..610`(BOTTOM) 与 `622..643`(TOP) 的框内极值 → 放行。
   ///
-  /// 判定用「跨框」（不同框且不相邻），**不是** 12-03 的「必须落在不同且相邻的框」：
-  /// 后者会把开口尾段（两端同处末框）一起拒掉，导致 idx=77..104 等多步整层无线
-  /// （2026-12-03 老问题）。实测 asOf 40..259：跨框冻结段 71 处，构建线 0 处；
-  /// 禁跨框后零线步 0、归零步 0。
+  /// 实测 asOf 40..719：与旧「跨框」判据的唯一行为差异就是放行 `587→636` 这一段，
+  /// 没有任何一段被新判据新拒掉（旧判据下另有 112 处跨框段因端点非极点被拒，
+  /// 新判据下同样被拒）。
   bool acceptFrozen(int a, int b) {
-    if (_crossFrame(a, b)) return false;
+    if (!stampedPoles.contains(a) || !stampedPoles.contains(b)) return false;
     return _firstTime(a, b);
   }
 
   /// 构建中虚线：只保证「同一对端点只画一次」。
   ///
   /// 构建线本身按盖章框序列逐段生成（2026-12-05 口径：顶点只认盖章框），
-  /// 端点天然落在相邻框内，实测 asOf 40..259 跨框 0 处，故此处不再加跨框判定。
+  /// 端点天然就是盖章框极点，故此处不再加顶点判定。
   bool acceptBuilding(int a, int b, {bool openTip = false}) =>
       _firstTime(a, b);
 }
