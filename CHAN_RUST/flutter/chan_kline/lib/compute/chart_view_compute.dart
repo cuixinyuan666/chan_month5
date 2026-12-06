@@ -1032,9 +1032,12 @@ K1Bar? buildPreFirstSecondBar({
       : (first.x2 + 1 <= right.x2 ? first.x2 + 1 : right.x1);
   final end = preFirstTrueExtreme(bars, rStart, right.x2, high: !top);
   if (pole == null || end == null) return null;
+  // 右组尚未盖章（仍是构建中的右组）→ 不出 idx=1（2026-12-07 用户明确）：
+  // 本层首根只到首分型章所在框的右端，右组盖章后才续接第二根。
+  final rightFixed = _preFirstFxStamped(right.fx);
+  if (!rightFixed) return null;
   final x1 = first.x2 >= bars.length ? bars.length - 1 : first.x2;
   final x2 = end.idx < x1 ? x1 : end.idx;
-  final rightFixed = _preFirstFxStamped(right.fx);
   return K1Bar(
     idx: 1,
     dir: top ? -1 : 1,
