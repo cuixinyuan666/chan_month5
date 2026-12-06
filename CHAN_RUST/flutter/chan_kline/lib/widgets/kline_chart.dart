@@ -6242,10 +6242,13 @@ class _KlineCompositePainter extends CustomPainter {
       return _withK2Dynamic(
         unitLevel,
         _levelUnitViewsFromVirtualK1Bars(
-          _boxedCandleUnits(
-            candleUnits,
-            bundle,
-            tail,
+          _rebaseHeadOnParentFrame(
+            _boxedCandleUnits(
+              candleUnits,
+              bundle,
+              tail,
+            ),
+            unitLevel: unitLevel,
           ),
           frozenIdx: {
             for (final s in asOfLevelSegments(
@@ -6260,13 +6263,18 @@ class _KlineCompositePainter extends CustomPainter {
       );
     } else {
       final tail = bars.isNotEmpty ? bars.last.idx : 0;
-      final baseUnits = levelBundleVirtualK1Bars(bundle);
-      final boxedUnits = _boxedCandleUnits(baseUnits, bundle, tail);
+      final baseUnits = virtualUnits.isNotEmpty
+          ? virtualUnits
+          : levelBundleVirtualK1Bars(bundle);
+      final boxedUnits = _rebaseHeadOnParentFrame(
+        _boxedCandleUnits(baseUnits, bundle, tail),
+        unitLevel: unitLevel,
+      );
       return _withK2Dynamic(
         unitLevel,
         _levelUnitViewsFromVirtualK1Bars(
           boxedUnits,
-          frozenIdx: const {},
+          frozenIdx: _confirmedUnitIdx(boxedUnits, tail),
         ),
         tail,
       );
