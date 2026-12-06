@@ -5015,15 +5015,8 @@ class _KlineCompositePainter extends CustomPainter {
       return null;
     }
     final parent = _displayCombineFrames(kn - 1);
-    final parentHead = parent.isNotEmpty ? parent.first : null;
-    // 父层首框**已盖章且仍处首分型前** → 本层首分型前的形态完全由父层推导，
-    // 不得沿用引擎（可能早先冻结的）多个单元（2026-12-07 用户明确 · 全层同构）。
-    final parentStampedPreFirst = parentHead != null &&
-        (parentHead.fx == 'TOP' || parentHead.fx == 'BOTTOM') &&
-        parentHead.beforeFirstStandardFx;
     if (_dropDegenerateSeed(engineUnits).length > 1 &&
-        !_preFirstParentStampRevoked(parent) &&
-        !parentStampedPreFirst) {
+        !_preFirstParentStampRevoked(parent)) {
       return null;
     }
     // 首根开/收：上一层框内第一根 K 的开、最后一根 K 的收（K1 的上一层是 K0 原始 K，不必另取）。
@@ -5071,50 +5064,44 @@ class _KlineCompositePainter extends CustomPainter {
     return fxIsUnknownCodeUnit(head.fx);
   }
 
-  /// 本层首根 K（idx=0）按**父层首框（含紧邻右组）**重算跨度与高/低
-  /// （2026-12-07 用户明确 · 全层同构）。
+  /// 本层首根 K（idx=0）按**父层展示轨首框**重算跨度与高/低
+  /// （2026-12-06 用户明确 · 全层同构）。
   ///
-  /// 口径：时间跨度取父层首框两端（即首分型章所在框，不含右组）；高/低取
-  /// 「父层首框 ＋ 紧随其右的那只右组框」的框沿包络 —— **high 取高、low 取低**
-  /// （不是低低档的 low 取 max，也不是真包络）。
-  ///
-  /// 002003 1m K0 idx=105：父层 K1 首框 `0..104 h12.33 l12.13`（TOP 章）+
-  /// 右组 `104..105 h12.13 l12.08` → 本层首根 = `0..104 h12.33 l12.08`。
+  /// AGENTS.md「首分型前动态 K」第 2 条：Kn 的 idx=0 看 Kn-1 展示层首框，
+  /// 跨度取首框左端到右端、高低取首框内原始 K 的真实最高/最低。
   ///
   /// 需要重算的情形：父层首框**当前已盖章**，但本层引擎确认记录的分型框跨度
-  /// 与该首框跨度**不一致** —— 说明引擎首单元是更早那次确认冻结下来的旧段。
+  /// 与该首框跨度**不一致** —— 说明引擎首单元是更早那次确认冻结下来的旧段，
+  /// 与父层首框当前形态已脱节，直接沿用会让本层首根 K 的最高价停在旧段的高点。
+  /// 002003 1m K0 idx=105 复现：父层 K1 首框已并成 `0..104`（h=12.33）并盖 TOP 章，
+  /// 但 K2 引擎首单元仍是 idx=58 时冻结的 `0..44`（h=11.97）→ 首根 K 最高价错误。
   ///
-  /// 只改 idx=0；idx=1 及以后（续接腿、右组反向极值）不动。
+  /// 只改 idx=0 的跨度与高/低；idx=1 及以后（续接腿、右组反向极值）不动。
   List<K1Bar> _rebaseHeadOnParentFrame(
     List<K1Bar> units, {
     required int unitLevel,
   }) {
     if (units.isEmpty) return units;
+    if (unitLevel < 1) return units; // K1 窗口的父层是 K0 原始 K，无此问题
     final parentFrames = _displayCombineFrames(unitLevel);
     if (parentFrames.isEmpty) return units;
     final head = parentFrames.first;
-    // 父层首框可能仍未盖章（fx=UNKNOWN，仍在首分型前）：只要它已冻结
-    // （beforeFirstStandardFx=true），本层首根照样按它取价 —— 全层同构。
+    if (head.fx != 'TOP' && head.fx != 'BOTTOM') return units;
     if (!head.beforeFirstStandardFx) return units;
     // 引擎确认记录的分型框跨度 == 当前父层首框跨度 → 引擎首单元与首框同步，不动。
     final used = _usedConfirmOfLevel(unitLevel);
     if (used == null) return units;
     if (used.fractalX1 == head.x1 && used.fractalX2 == head.x2) return units;
-    var x1 = head.x1 < 0 ? 0 : head.x1;
+    final x1 = head.x1 < 0 ? 0 : head.x1;
     var x2 = head.x2 >= bars.length ? bars.length - 1 : head.x2;
     final asOf = segAsOf;
     if (asOf != null && x2 > asOf) x2 = asOf;
     if (x2 <= x1 || x1 >= bars.length) return units;
-    // 高/低：首框沿 ∪ 紧邻右组框沿（high 取高、low 取低）。
-    var high = head.high;
-    var low = head.low;
-    if (parentFrames.length >= 2) {
-      final right = parentFrames[1];
-      // 只认「紧挨首框右侧」的那只右组（把二元素盖章完成的那只）。
-      if (right.x1 <= head.x2 + 1) {
-        if (right.high > high) high = right.high;
-        if (right.low < low) low = right.low;
-      }
+    var high = bars[x1].high;
+    var low = bars[x1].low;
+    for (var i = x1 + 1; i <= x2; i++) {
+      if (bars[i].high > high) high = bars[i].high;
+      if (bars[i].low < low) low = bars[i].low;
     }
     final u = units.first;
     return <K1Bar>[
@@ -5360,8 +5347,7 @@ class _KlineCompositePainter extends CustomPainter {
         _preFirstUnborn.add(kn);
         return const [];
       }
-      // 与蜡烛轨同源：合并框的首框也按「父层首框＋紧邻右组」的高/低重算。
-      virtualUnits = _rebaseHeadOnParentFrame(unified, unitLevel: unitLevel);
+      virtualUnits = unified;
     }
     if (virtualUnits.isEmpty || barsForCombine.isEmpty) return const [];
 
@@ -5453,9 +5439,6 @@ class _KlineCompositePainter extends CustomPainter {
     }
 
     final judgmentEvents = <FractalJudgmentEvent>[];
-    // 与蜡烛轨同源：合并框的首框也按「父层首框＋紧邻右组」的高/低重算
-    // （无论 virtualUnits 来自统一取轨、动态链还是开口跨度）。
-    virtualUnits = _rebaseHeadOnParentFrame(virtualUnits, unitLevel: unitLevel);
     final displayFrames = computeK1CombineFrames(
       barsForCombine,
       virtualUnits,
@@ -6101,7 +6084,7 @@ class _KlineCompositePainter extends CustomPainter {
     if (unified != null) {
       if (unified.isEmpty) return const [];
       return _levelUnitViewsFromVirtualK1Bars(
-        _rebaseHeadOnParentFrame(unified, unitLevel: unitLevel),
+        unified,
         frozenIdx: _confirmedUnitIdx(unified, asOfU),
       );
     }
