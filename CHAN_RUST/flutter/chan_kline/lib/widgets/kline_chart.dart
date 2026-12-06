@@ -5064,6 +5064,74 @@ class _KlineCompositePainter extends CustomPainter {
     return fxIsUnknownCodeUnit(head.fx);
   }
 
+  /// 本层首根 K（idx=0）按**父层展示轨首框**重算跨度与高/低
+  /// （2026-12-06 用户明确 · 全层同构）。
+  ///
+  /// AGENTS.md「首分型前动态 K」第 2 条：Kn 的 idx=0 看 Kn-1 展示层首框，
+  /// 跨度取首框左端到右端、高低取首框内原始 K 的真实最高/最低。
+  ///
+  /// 需要重算的情形：父层首框**当前已盖章**，但本层引擎确认记录的分型框跨度
+  /// 与该首框跨度**不一致** —— 说明引擎首单元是更早那次确认冻结下来的旧段，
+  /// 与父层首框当前形态已脱节，直接沿用会让本层首根 K 的最高价停在旧段的高点。
+  /// 002003 1m K0 idx=105 复现：父层 K1 首框已并成 `0..104`（h=12.33）并盖 TOP 章，
+  /// 但 K2 引擎首单元仍是 idx=58 时冻结的 `0..44`（h=11.97）→ 首根 K 最高价错误。
+  ///
+  /// 只改 idx=0 的跨度与高/低；idx=1 及以后（续接腿、右组反向极值）不动。
+  List<K1Bar> _rebaseHeadOnParentFrame(
+    List<K1Bar> units, {
+    required int unitLevel,
+  }) {
+    if (units.isEmpty) return units;
+    if (unitLevel < 1) return units; // K1 窗口的父层是 K0 原始 K，无此问题
+    final parentFrames = _displayCombineFrames(unitLevel);
+    if (parentFrames.isEmpty) return units;
+    final head = parentFrames.first;
+    if (head.fx != 'TOP' && head.fx != 'BOTTOM') return units;
+    if (!head.beforeFirstStandardFx) return units;
+    // 引擎确认记录的分型框跨度 == 当前父层首框跨度 → 引擎首单元与首框同步，不动。
+    final used = _usedConfirmOfLevel(unitLevel);
+    if (used == null) return units;
+    if (used.fractalX1 == head.x1 && used.fractalX2 == head.x2) return units;
+    final x1 = head.x1 < 0 ? 0 : head.x1;
+    var x2 = head.x2 >= bars.length ? bars.length - 1 : head.x2;
+    final asOf = segAsOf;
+    if (asOf != null && x2 > asOf) x2 = asOf;
+    if (x2 <= x1 || x1 >= bars.length) return units;
+    var high = bars[x1].high;
+    var low = bars[x1].low;
+    for (var i = x1 + 1; i <= x2; i++) {
+      if (bars[i].high > high) high = bars[i].high;
+      if (bars[i].low < low) low = bars[i].low;
+    }
+    final u = units.first;
+    return <K1Bar>[
+      K1Bar(
+        idx: u.idx,
+        dir: u.dir,
+        x1: x1,
+        x2: x2,
+        open: u.open.clamp(low, high).toDouble(),
+        high: high,
+        low: low,
+        close: u.close.clamp(low, high).toDouble(),
+        confirmX: u.confirmX,
+      ),
+      ...units.skip(1),
+    ];
+  }
+
+  /// 该结构层「已用于段端点」的首个确认（引擎确认记录的分型框跨度来源）。
+  LevelConfirm? _usedConfirmOfLevel(int unitLevel) {
+    for (final b in levels) {
+      if (b.level != unitLevel) continue;
+      for (final c in b.confirms) {
+        if (c.used) return c;
+      }
+      return null;
+    }
+    return null;
+  }
+
   /// 已确认（confirmX <= asOf）的单元 idx：进冻结侧画实线，其余为动态虚线。
   Set<int> _confirmedUnitIdx(List<K1Bar> units, int asOf) =>
       {for (final u in units) if (u.confirmX <= asOf) u.idx};
@@ -6139,7 +6207,10 @@ class _KlineCompositePainter extends CustomPainter {
       return _withK2Dynamic(
         unitLevel,
         _levelUnitViewsFromVirtualK1Bars(
-          _boxedCandleUnits(virtualUnits, bundle, asOf),
+          _rebaseHeadOnParentFrame(
+            _boxedCandleUnits(virtualUnits, bundle, asOf),
+            unitLevel: unitLevel,
+          ),
           frozenIdx: {
             // 与 virtualUnits 同层：该层已冻结段 idx（段 idx 与单元 idx 一对一）
             for (final s in asOfLevelSegments(
