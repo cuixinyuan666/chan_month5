@@ -1026,10 +1026,11 @@ K1Bar? buildPreFirstSecondBar({
   }
   final top = first.fx == 'TOP';
   final pole = preFirstTrueExtreme(bars, first.x1, first.x2, high: top);
-  // 右组与首框可能共用交界那根 K：交界 K 归首框，右组从下一根扫起。
-  final rStart = right.x1 > first.x2
-      ? right.x1
-      : (first.x2 + 1 <= right.x2 ? first.x2 + 1 : right.x1);
+  // 右组与首框可能共用交界那根 K：交界 K 同时属于右组（2026-12-07 用户明确 · 全层同构）。
+  // 终点取右组框全段 [x1, x2]（含交界 K）内的真实反向极值，与上一层第一条虚线
+  // 构建线的首尾同口径（002003 1m K0 idx=105：K1 线 93@12.33 → 104@12.08，
+  // 右组框 104..105；原先从 105 起扫得 12.12，漏掉交界根 104 的 12.08）。
+  final rStart = right.x1 > first.x2 ? right.x1 : first.x2;
   final end = preFirstTrueExtreme(bars, rStart, right.x2, high: !top);
   if (pole == null || end == null) return null;
   final x1 = first.x2 >= bars.length ? bars.length - 1 : first.x2;

@@ -5076,7 +5076,9 @@ class _KlineCompositePainter extends CustomPainter {
   /// 002003 1m K0 idx=105 复现：父层 K1 首框已并成 `0..104`（h=12.33）并盖 TOP 章，
   /// 但 K2 引擎首单元仍是 idx=58 时冻结的 `0..44`（h=11.97）→ 首根 K 最高价错误。
   ///
-  /// 只改 idx=0 的跨度与高/低；idx=1 及以后（续接腿、右组反向极值）不动。
+  /// 重算 idx=0 的跨度与高/开/低/收，以及 idx=1（首框真实极值 → 右组真实反向极值，
+  /// 与 [buildPreFirstSecondBar] 同一口径，2026-12-07 用户明确 · 全层同构）；
+  /// idx=2 及以后（续接腿）不动。
   List<K1Bar> _rebaseHeadOnParentFrame(
     List<K1Bar> units, {
     required int unitLevel,
@@ -5103,6 +5105,25 @@ class _KlineCompositePainter extends CustomPainter {
       if (bars[i].high > high) high = bars[i].high;
       if (bars[i].low < low) low = bars[i].low;
     }
+    // 开/收按首框内的上一窗口单元取（与 _preFirstUnits 同口径，2026-12-07）：
+    // 开 = 首框内第一根的开盘，收 = 首框内最后一根的收盘；首框内找不到单元时
+    // 沿用引擎旧单元的开/收（现状），不抛。高/低仍是框内原始 K 的真实极值。
+    double? headOpen;
+    double? headClose;
+    for (final v in _levelUnitViewsForLevel(unitLevel - 1)) {
+      final c = v.bar;
+      if (c.x1 < head.x1 || c.x2 > head.x2) continue;
+      headOpen ??= c.open;
+      headClose = c.close;
+    }
+    // idx=1 同样按当前父层首框重算（2026-12-07 用户明确）：引擎冻结的旧 idx=1 的
+    // 右组起点仍是旧段（002003 1m K0 idx=105：K2 idx=1 low 显示 11.94 = 第 55 根），
+    // 与父层首框当前形态脱节。重算不出（右组未成形等）时沿用引擎值，不抛。
+    final rest = units.skip(1).toList();
+    if (rest.isNotEmpty && rest.first.idx == 1) {
+      final second = _k2SecondDynamicBar(unitLevel, asOf ?? bars.last.idx);
+      if (second != null) rest[0] = second;
+    }
     final u = units.first;
     return <K1Bar>[
       K1Bar(
@@ -5110,13 +5131,13 @@ class _KlineCompositePainter extends CustomPainter {
         dir: u.dir,
         x1: x1,
         x2: x2,
-        open: u.open.clamp(low, high).toDouble(),
+        open: (headOpen ?? u.open).clamp(low, high).toDouble(),
         high: high,
         low: low,
-        close: u.close.clamp(low, high).toDouble(),
+        close: (headClose ?? u.close).clamp(low, high).toDouble(),
         confirmX: u.confirmX,
       ),
-      ...units.skip(1),
+      ...rest,
     ];
   }
 
