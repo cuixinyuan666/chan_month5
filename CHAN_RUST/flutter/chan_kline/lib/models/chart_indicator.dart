@@ -1092,7 +1092,8 @@ Set<MainChartIndicator> defaultLevelWindowMainIndicators(
 
 /// 分窗单窗实际绘制的主图指标（纯函数，供单测）。
 ///
-/// 只画本层已勾选项，并兜底保留本层 K 线本身；不再自动补合并/中枢/连线。
+/// 只画本层已勾选项，并兜底保留本层 K 线本身（本层 Kn 被静音时不兜底，即可点掉）；
+/// 不再自动补合并/中枢/连线。
 Set<MainChartIndicator> drawnMainIndicatorsForLevel({
   required int level,
   required Set<MainChartIndicator> selected,
@@ -1106,7 +1107,9 @@ Set<MainChartIndicator> drawnMainIndicatorsForLevel({
   final allowed = catalog.toSet();
   final out = base.where(allowed.contains).toSet();
   final own = MainChartIndicator.kn(level);
-  if (allowed.contains(own)) out.add(own);
+  // 兜底只防「没勾选导致整窗没有 K 线」；用户在本窗点掉（静音）本层 Kn 时必须尊重，
+  // 与单图 `showK0`（未含 kn(0) 就不画）同口径（2026-12-07 用户明确 · 全层同构）。
+  if (allowed.contains(own) && !muted.contains(own)) out.add(own);
   return out;
 }
 

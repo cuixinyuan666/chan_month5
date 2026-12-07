@@ -58,6 +58,42 @@ void main() {
     expect(drawn.any((e) => e.kind == MainIndicatorKind.line), isFalse);
   });
 
+  test('分窗点掉（静音）本层 K0 → 不再兜底画回（单图 showK0 同口径）', () {
+    final drawn = drawnMainIndicatorsForLevel(
+      level: 0,
+      selected: <MainChartIndicator>{
+        const MainChartIndicator.kn(0),
+        const MainChartIndicator.combine(0),
+      },
+      muted: <MainChartIndicator>{const MainChartIndicator.kn(0)},
+      catalog: buildMainIndicatorCatalog(3),
+    );
+    expect(drawn.contains(const MainChartIndicator.kn(0)), isFalse);
+    expect(drawn, <MainChartIndicator>{const MainChartIndicator.combine(0)},
+        reason: '只隐藏被点掉的 K0，本层其它已勾选项照画');
+  });
+
+  test('分窗点掉本层 Kn 对 K1 窗同样生效；再点一次恢复', () {
+    final selected = <MainChartIndicator>{
+      const MainChartIndicator.kn(1),
+      const MainChartIndicator.line(1),
+    };
+    final hidden = drawnMainIndicatorsForLevel(
+      level: 1,
+      selected: selected,
+      muted: <MainChartIndicator>{const MainChartIndicator.kn(1)},
+      catalog: buildMainIndicatorCatalog(3),
+    );
+    expect(hidden.contains(const MainChartIndicator.kn(1)), isFalse);
+    final shown = drawnMainIndicatorsForLevel(
+      level: 1,
+      selected: selected,
+      muted: const <MainChartIndicator>{},
+      catalog: buildMainIndicatorCatalog(3),
+    );
+    expect(shown.contains(const MainChartIndicator.kn(1)), isTrue);
+  });
+
   test('分窗副图没勾选就留空，不再默认补量柱', () {
     final drawn = drawnSubIndicatorsForLevel(
       level: 1,
