@@ -74,7 +74,8 @@ void main() {
     expect(s.high, closeTo(12.33, 1e-9));
     expect(s.low, closeTo(12.08, 1e-9), reason: '交界根 104 属于右组；旧口径得 12.12');
     expect(s.close, closeTo(12.08, 1e-9));
-    expect([s.x1, s.x2], [104, 104], reason: '从首框右端起，终点落在交界根 104');
+    expect([s.x1, s.x2], [104, 105],
+        reason: '动态期（右组未盖章）从首框右端盖到右组框当前右端 105，价位不变');
     expect(s.confirmX, 106, reason: '右组未盖章 → 动态（asOf+1）');
   });
 
@@ -112,7 +113,7 @@ void main() {
     expect(s.low, closeTo(9.70, 1e-9));
     expect(s.high, closeTo(10.30, 1e-9), reason: '交界根 4 的 10.30 属于右组');
     expect(s.close, closeTo(10.30, 1e-9));
-    expect([s.x1, s.x2], [4, 4]);
+    expect([s.x1, s.x2], [4, 5]);
   });
 
   test('右组不与首框共用交界根时行为不变：只扫右组框', () {
@@ -126,7 +127,7 @@ void main() {
       asOf: 105,
     );
     expect(s!.low, closeTo(12.08, 1e-9));
-    expect([s.x1, s.x2], [103, 104]);
+    expect([s.x1, s.x2], [103, 105]);
   });
 
   test('统一取轨 + 高高合并：K2 首合并框 = 12.33 / 12.08（纯高高，合并规则不变）', () {
@@ -143,6 +144,7 @@ void main() {
     // idx=1 = 93@12.33 → 104@12.08
     expect(units[1].high, closeTo(12.33, 1e-9));
     expect(units[1].low, closeTo(12.08, 1e-9));
+    expect([units[1].x1, units[1].x2], [104, 105]);
 
     final frames = computeK1CombineFrames(
       bars,
@@ -154,4 +156,71 @@ void main() {
     expect(frames.first.low, closeTo(12.08, 1e-9),
         reason: '高高：high/low 都取较大；idx=1 的 low 错成 12.12 / 11.94 就会不对');
   });
+
+  test('动态期随步进变宽：右组 104..110 未盖章 → idx=1 x=104..110，价位不变', () {
+    final bars = idx105Bars();
+    for (var i = 106; i <= 110; i++) {
+      bars.add(bar(i, 12.15, 12.16, 12.14, 12.15));
+    }
+    final s = buildPreFirstSecondBar(
+      bars: bars,
+      parentFrames: [firstTop, frame(104, 110, 12.18, 12.08, count: 7)],
+      asOf: 110,
+    );
+    expect(s!.high, closeTo(12.33, 1e-9));
+    expect(s.low, closeTo(12.08, 1e-9));
+    expect([s.x1, s.x2], [104, 110]);
+    expect(s.confirmX, 111, reason: '动态 → asOf+1');
+  });
+
+  test('右组盖章后沿用原口径：x2 = 右组极值所在 K、confirmX = 该 K（盖章后定住方式待用户另定）', () {
+    final bars = idx105Bars();
+    for (var i = 106; i <= 110; i++) {
+      bars.add(bar(i, 12.15, 12.16, 12.14, 12.15));
+    }
+    final s = buildPreFirstSecondBar(
+      bars: bars,
+      parentFrames: [
+        firstTop,
+        frame(104, 110, 12.18, 12.08, fx: 'BOTTOM', count: 7),
+      ],
+      asOf: 110,
+    );
+    expect([s!.x1, s.x2], [104, 104]);
+    expect(s.confirmX, 104);
+  });
+
+  test('动态期 close 随上一窗口最新一根 K：传 12.13 → idx=1 close=12.13（价位、跨度不变）', () {
+    final s = buildPreFirstSecondBar(
+      bars: idx105Bars(),
+      parentFrames: [firstTop, rightShared],
+      asOf: 105,
+      close: 12.13,
+    );
+    expect(s!.close, closeTo(12.13, 1e-9));
+    expect(s.high, closeTo(12.33, 1e-9));
+    expect(s.low, closeTo(12.08, 1e-9));
+    expect([s.x1, s.x2], [104, 105]);
+  });
+
+  test('close 夹在 idx=1 的高低内', () {
+    final bars = idx105Bars();
+    final up = buildPreFirstSecondBar(bars: bars, parentFrames: [firstTop, rightShared], asOf: 105, close: 13.5);
+    final dn = buildPreFirstSecondBar(bars: bars, parentFrames: [firstTop, rightShared], asOf: 105, close: 11.0);
+    expect(up!.close, closeTo(12.33, 1e-9));
+    expect(dn!.close, closeTo(12.08, 1e-9));
+  });
+
+  test('右组盖章后 idx=1 已是实线：close 定住为右组极值价，不再随传入的 close 变', () {
+    final bars = idx105Bars();
+    final s = buildPreFirstSecondBar(
+      bars: bars,
+      parentFrames: [firstTop, frame(104, 105, 12.13, 12.08, fx: 'BOTTOM', count: 2)],
+      asOf: 105,
+      close: 12.20,
+    );
+    expect(s!.close, closeTo(12.08, 1e-9));
+    expect(s.confirmX, 104);
+  });
 }
+

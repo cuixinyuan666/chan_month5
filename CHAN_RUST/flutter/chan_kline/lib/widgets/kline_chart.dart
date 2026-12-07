@@ -4993,6 +4993,26 @@ class _KlineCompositePainter extends CustomPainter {
     return out;
   }
 
+  /// 窗口 Kn 的蜡烛单元（结构层 kn-1），供连线/闸门按「承载单元」取盖章框极点用
+  /// （2026-12-08 用户明确 · 全层同构）。K0 没有本层单元，返回空。
+  List<K1Bar> _poleUnitsOfLevel(int displayKn) {
+    if (displayKn < 1) return const [];
+    return <K1Bar>[
+      for (final v in _levelUnitViewsForLevel(displayKn - 1))
+        K1Bar(
+          idx: v.bar.idx,
+          dir: v.bar.dir,
+          x1: v.bar.x1,
+          x2: v.bar.x2,
+          open: v.bar.open,
+          high: v.bar.high,
+          low: v.bar.low,
+          close: v.bar.close,
+          confirmX: v.bar.confirmX,
+        ),
+    ];
+  }
+
   /// 首分型前各层统一取轨入口（全层同构 · 2026-11-26 用户确认）。
   ///
   /// 窗口 [kn]（Kn 看 Kn-1）在首分型前阶段只走 [buildPreFirstUnifiedUnits] 这一个函数：
@@ -5089,7 +5109,10 @@ class _KlineCompositePainter extends CustomPainter {
     if (parentFrames.isEmpty) return units;
     final head = parentFrames.first;
     if (head.fx != 'TOP' && head.fx != 'BOTTOM') return units;
-    if (!head.beforeFirstStandardFx) return units;
+    // 不再要求父层「仍处首分型前」（2026-12-07）：父层首个正式分型成立（K1 在 K0 idx=134 时
+    // 第二框盖底章）后 beforeFirstStandardFx 翻为 false，原先这里直接放弃重算，本层已是实线的
+    // idx=0 就退回引擎冻结的旧单元而突变。是否需要重算只看下面的跨度比对（引擎首单元与父层首框
+    // 当前形态是否脱节）。
     // 引擎确认记录的分型框跨度 == 当前父层首框跨度 → 引擎首单元与首框同步，不动。
     final used = _usedConfirmOfLevel(unitLevel);
     if (used == null) return units;
@@ -5121,7 +5144,7 @@ class _KlineCompositePainter extends CustomPainter {
     // 与父层首框当前形态脱节。重算不出（右组未成形等）时沿用引擎值，不抛。
     final rest = units.skip(1).toList();
     if (rest.isNotEmpty && rest.first.idx == 1) {
-      final second = _k2SecondDynamicBar(unitLevel, asOf ?? bars.last.idx);
+      final second = _k2SecondDynamicBar(unitLevel, asOf ?? bars.last.idx, tail: true);
       if (second != null) rest[0] = second;
     }
     final u = units.first;
@@ -5371,6 +5394,10 @@ class _KlineCompositePainter extends CustomPainter {
       virtualUnits = unified;
     }
     if (virtualUnits.isEmpty || barsForCombine.isEmpty) return const [];
+    // 本窗自己那一层（结构层 kn-1）的引擎单元数——与蜡烛轨 `_levelUnitViewsForLevel`
+    // 闸门同一个数（2026-12-07 用户明确 · 全层同构）。此前这里数的是结构层 kn
+    // （窗口 K(n+1) 的单元），窗口 Kn 的合并框是否随父层变化就取决于上一层有多少单元。
+    final engineUnitCount = virtualUnits.length;
 
     // 开口动态 K 保留自己的最低价，不把父层框沿（实体下沿）盖上来。
     // 第二根动态 K 与前一根有包含时，交给本层高高/低低取高合并。
@@ -5379,17 +5406,8 @@ class _KlineCompositePainter extends CustomPainter {
     // 本层一旦已有 2 根及以上单元（含进行中的动态单元），展示轨必须由本层
     // 单元正常合并得出，不得再被首分型前的动态链整链替换——否则动态 K 被
     // 排除在合并之外，框与连线止于首链末端（002003 1m K2 止于 K0 idx=820）。
-    final ownUnits = asOfU < 0
-        ? const <K1Bar>[]
-        : asOfLevelVirtualK1Bars(
-            levels: levels,
-            barFeatures: barFeatures,
-            level: kn,
-            asOf: asOfU,
-            includeBuilding: true,
-          );
     if (preFirstDynChainAllowed(
-          ownUnitCount: ownUnits.length,
+          ownUnitCount: engineUnitCount,
           earlyDynamicUnit: earlyDynamicUnit,
           unifiedApplied: unified != null,
         ) &&
@@ -5447,6 +5465,21 @@ class _KlineCompositePainter extends CustomPainter {
           }
         }
       }
+    }
+
+    // 本层引擎已有 ≥2 根单元：不整链替换（12-02 口径），与蜡烛轨同源——先按当前父层首框
+    // 重算 idx=0/idx=1（`_rebaseHeadOnParentFrame`），再把更大 idx 的续接腿追加到后面
+    // （`appendDynamicLegs`，引擎单元优先、按 idx 去重）。合并框与蜡烛不再各用一套单元。
+    if (preFirstEngineUnitsUseParentHead(
+      unitLevel: unitLevel,
+      engineUnitCount: engineUnitCount,
+      earlyDynamicUnit: earlyDynamicUnit,
+      unifiedApplied: unified != null,
+    )) {
+      virtualUnits = appendDynamicLegs(
+        units: _rebaseHeadOnParentFrame(virtualUnits, unitLevel: unitLevel),
+        legs: _knDynamicLegs(unitLevel, asOfU),
+      );
     }
 
     // K2 及以上：上一层出现确认 K 的当根才生首根动态 K。确认看再上一层的二元素章。
@@ -5916,6 +5949,7 @@ class _KlineCompositePainter extends CustomPainter {
               bars: bars,
               frames: displayFrames,
               asOf: tailIdx,
+              poleUnits: _poleUnitsOfLevel(kn),
             ),
           )
         : null;
@@ -6302,6 +6336,17 @@ class _KlineCompositePainter extends CustomPainter {
     }
   }
 
+  /// 上一窗口（Kn-1）画面上最新一根 K 的收盘（含动态）；K1 的上一层是 K0 原始 K，返回 null。
+  /// idx=1、idx≥2 的动态腿收盘都随它变（2026-12-07 用户明确 · 全层同构）。
+  double? _parentTailClose(int parentDisplayKn, int asOf) {
+    if (parentDisplayKn < 1) return null;
+    LevelUnitBar? last;
+    for (final v in _levelUnitViewsForLevel(parentDisplayKn - 1)) {
+      if (v.bar.x1 <= asOf) last = v.bar;
+    }
+    return last?.close;
+  }
+
   /// 开口那根后面补动态 K 链：第 1 根（上一层首框极点 → 右组极点），
   /// 右组盖章转确认后由 [_knDynamicLegs] 续接 idx=2、3…。
   /// 价位不动，时间收到互不覆盖：前一根的右端收到后一根的左端，交界那根 K 左右各一半。
@@ -6311,11 +6356,52 @@ class _KlineCompositePainter extends CustomPainter {
     List<LevelUnitBarView> views,
     int asOf,
   ) {
-    if (views.length != 1 || asOf < 0) return views;
-    final second = _k2SecondDynamicBar(unitLevel, asOf);
+    if (views.isEmpty || asOf < 0) return views;
+    if (views.length >= 2) {
+      // 窗内已有 ≥2 根（引擎或首框重算已给出，002003 1m K0 idx=134 起的 K2 就是这样）：
+      // 不整链替换，只把 idx 更大的续接腿追加到后面——引擎/重算单元优先、按 idx 去重
+      // （2026-12-07 用户明确 · 全层同构）。此前这里直接返回，窗内没有 idx≥2 的动态 K，
+      // 而合并框轨已有，蜡烛与框不同源。
+      final extraLegs = _knDynamicLegs(unitLevel, asOf);
+      if (extraLegs.isEmpty) return views;
+      final units = <K1Bar>[
+        for (final v in views)
+          K1Bar(
+            idx: v.bar.idx,
+            dir: v.bar.dir,
+            x1: v.bar.x1,
+            x2: v.bar.x2,
+            open: v.bar.open,
+            high: v.bar.high,
+            low: v.bar.low,
+            close: v.bar.close,
+            confirmX: v.bar.confirmX,
+          ),
+      ];
+      final appended = appendDynamicLegs(units: units, legs: extraLegs);
+      // 不再用「根数没变」判断（引擎 idx≥2 被腿替换时根数可能相同、内容不同）。
+      if (identical(appended, units)) return views;
+      final extended = followTailCloseOnLastLeg(
+        appended,
+        asOf: asOf,
+        tailClose: _parentTailClose(unitLevel, asOf),
+      );
+      // 只有末根可以留在进行中（进行中只能有一根），其余都进冻结侧。
+      final last = extended.length - 1;
+      final frozenIdx = <int>{
+        for (var i = 0; i < extended.length; i++)
+          if (i < last || extended[i].confirmX <= asOf) extended[i].idx,
+      };
+      return _levelUnitViewsFromVirtualK1Bars(extended, frozenIdx: frozenIdx);
+    }
+    final second = _k2SecondDynamicBar(unitLevel, asOf, tail: true);
     if (second == null) return views;
     final legs = _knDynamicLegs(unitLevel, asOf);
-    final chain = <K1Bar>[second, ...legs];
+    final chain = followTailCloseOnLastLeg(
+      <K1Bar>[second, ...legs],
+      asOf: asOf,
+      tailClose: legs.isEmpty ? null : _parentTailClose(unitLevel, asOf),
+    );
     final head = views.single.bar;
     final cut = chain.first.x1;
     final headEnd = head.x2 > cut && head.x1 <= cut ? cut : head.x2;
@@ -6352,7 +6438,7 @@ class _KlineCompositePainter extends CustomPainter {
     if (unitLevel < 1 || asOfX < 0) return null;
     final spanned = _openingSpanOfParent(unitLevel, asOfX);
     if (spanned == null || spanned.isEmpty) return null;
-    final second = _k2SecondDynamicBar(unitLevel, asOfX);
+    final second = _k2SecondDynamicBar(unitLevel, asOfX, tail: true);
     if (second == null) return null;
     final legs = _knDynamicLegs(unitLevel, asOfX);
     final head = spanned.first;
@@ -6374,14 +6460,19 @@ class _KlineCompositePainter extends CustomPainter {
 
   /// 第 1 根动态 K：上一层首框多于 1 根且已有二元素时，从分型极点到右组极点。
   /// [parentDisplayKn] 是上一层窗口号，K2 看 K1，K3 看 K2，全层同一条。
-  K1Bar? _k2SecondDynamicBar(int parentDisplayKn, int asOf) {
+  ///
+  /// [tail] 为真时 idx=1 动态期的收盘取上一窗口（Kn-1）画面上最后一根 K 的收盘（含动态），
+  /// 与 `_preFirstUnits` 的 tailClose 同口径；K1 的上一层是 K0 原始 K，不传。
+  K1Bar? _k2SecondDynamicBar(int parentDisplayKn, int asOf, {bool tail = false}) {
     if (parentDisplayKn < 0 || asOf < 0 || bars.isEmpty) return null;
+    final tailClose = tail ? _parentTailClose(parentDisplayKn, asOf) : null;
     // 全层同构（2026-11-26 用户确认）：与首分型前统一取轨同一个 idx=1 口径
     // （首框真实极值 → 右组真实反向极值，从首框右端起）。
     return buildPreFirstSecondBar(
       bars: bars,
       parentFrames: _displayCombineFrames(parentDisplayKn),
       asOf: asOf,
+      close: tailClose,
     );
   }
 
@@ -7982,6 +8073,7 @@ class _KlineCompositePainter extends CustomPainter {
       // 2026-12-05 用户确认：顶点只认展示轨盖章框，极点取框内极值；
       // 相邻两只盖章框之间有且仅有一条线（与画框同源，不看引擎 poleX）。
       displayFrames: pinFrames,
+      poleUnits: _poleUnitsOfLevel(level),
     );
     // 起点早于「最后一条结构段终点」的构建线，一律从段终点起画：
     // 否则它与那条结构段共享同一端点，画面上就是从同一点分叉出两条线。

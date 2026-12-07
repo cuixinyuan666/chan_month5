@@ -281,6 +281,25 @@ bool preFirstDynChainAllowed({
   return ownUnitCount <= 1;
 }
 
+/// 首分型前、本层引擎已有 ≥2 根单元时，展示轨是否改走「重算首根 + 追加续接腿」
+/// （2026-12-07 用户明确 · 全层同构）。
+///
+/// 与 [preFirstDynChainAllowed] **互补**：同一层、同一个 [engineUnitCount]，
+/// 前者数 ≤1 走动态链整链，本函数数 ≥2 走「引擎单元 + 父层首框重算 + 续接腿」。
+/// [engineUnitCount] 必须是**本窗自己那一层**的引擎单元数（窗口 Kn 取结构层 kn-1），
+/// 合并框轨与蜡烛轨用同一个数；不得拿下一个窗口那层的单元数（否则 Kn 的行为随上层变化）。
+/// [unitLevel]：窗口 Kn 的结构层 = kn-1；K1 窗口（0）沿用自己的分支，这里恒为假。
+bool preFirstEngineUnitsUseParentHead({
+  required int unitLevel,
+  required int engineUnitCount,
+  required bool earlyDynamicUnit,
+  required bool unifiedApplied,
+}) {
+  if (!earlyDynamicUnit || unifiedApplied) return false;
+  if (unitLevel < 1) return false;
+  return engineUnitCount >= 2;
+}
+
 /// as-of 已冻结 N 段（`endConfirmX <= asOf`）。
 List<LevelSegmentN> asOfLevelSegments({
   required List<LevelBundle> levels,
@@ -1017,6 +1036,10 @@ K1Bar? buildPreFirstSecondBar({
   required List<KlineBar> bars,
   required List<KlineCombineFrame> parentFrames,
   required int asOf,
+  /// 上一窗口最新一根 K 的收盘（含动态，2026-12-07 用户明确 · 全层同构）。
+  /// 仅右组未盖章（idx=1 动态）时生效，夹在 idx=1 的高低内；右组盖章后 idx=1 已是实线，
+  /// 收盘定住为右组极值价，不再随上一层变化。不传则取右组极值价（原口径）。
+  double? close,
 }) {
   if (bars.isEmpty || parentFrames.length < 2) return null;
   final first = parentFrames.first;
@@ -1034,17 +1057,32 @@ K1Bar? buildPreFirstSecondBar({
   final end = preFirstTrueExtreme(bars, rStart, right.x2, high: !top);
   if (pole == null || end == null) return null;
   final x1 = first.x2 >= bars.length ? bars.length - 1 : first.x2;
-  final x2 = end.idx < x1 ? x1 : end.idx;
   final rightFixed = _preFirstFxStamped(right.fx);
+  // 时间跨度（2026-12-07 用户明确 · 方案 A）：右组未盖章（动态）时，idx=1 从首框右端
+  // 一直盖到右组框当前右端（随步进变宽），价位不变；右组盖章后沿用原口径
+  // （终点落在右组极值所在 K）——盖章后的定住方式待用户另定。
+  var xEnd = end.idx;
+  if (!rightFixed) {
+    var xr = right.x2;
+    if (xr >= bars.length) xr = bars.length - 1;
+    if (xr > asOf) xr = asOf;
+    if (xr > xEnd) xEnd = xr;
+  }
+  final x2 = xEnd < x1 ? x1 : xEnd;
+  final hi = pole.price > end.price ? pole.price : end.price;
+  final lo = pole.price < end.price ? pole.price : end.price;
+  final closePx = (!rightFixed && close != null)
+      ? close.clamp(lo, hi).toDouble()
+      : end.price;
   return K1Bar(
     idx: 1,
     dir: top ? -1 : 1,
     x1: x1,
     x2: x2,
     open: pole.price,
-    high: pole.price > end.price ? pole.price : end.price,
-    low: pole.price < end.price ? pole.price : end.price,
-    close: end.price,
+    high: hi,
+    low: lo,
+    close: closePx,
     confirmX: rightFixed ? end.idx : asOf + 1,
   );
 }
@@ -1081,6 +1119,7 @@ List<K1Bar> buildPreFirstUnifiedUnits({
     bars: bars,
     parentFrames: parentFrames,
     asOf: asOf,
+    close: tailClose,
   );
   final h0 = buildPreFirstHeadComposite(
     bars: bars,
@@ -1093,6 +1132,68 @@ List<K1Bar> buildPreFirstUnifiedUnits({
   if (h0 == null) return const [];
   if (second == null) return <K1Bar>[h0];
   return <K1Bar>[h0, second, ...legs];
+}
+
+/// 窗内已有 ≥2 根单元时，用父层盖章框推出的续接腿接管 idx≥2 的部分
+/// （2026-12-07 用户明确 · 全层同构；12-07 晚修正 K0 idx=189 的错位）。
+///
+/// - 保留 [units] 里 idx<2 的单元（首根与第二根，已按父层首框重算）；
+/// - idx≥2 的部分以 [legs] 为准：引擎冻结单元的 idx 与父层框推出的腿 idx **不是同一套编号**
+///   （002003 1m K0 idx=189：引擎 idx=2 是 `162..189`，而腿的 idx=2 是 `127..136`），
+///   按 idx 去重、混排会把腿 2 顶掉，序列变成 `162..189, 136..162, 162..179`，
+///   相邻两根被压到同一交界 K，宽度掉到下限；
+/// - 引擎 idx≥2 的单元只有在**整条腿链之后**才保留（x1 ≥ 腿链最后右端，且 idx 不与腿重复），
+///   防止腿链提前中断时（锚未盖章 / 跨度退化）把后面的单元一并丢掉。
+///
+/// [legs] 里没有 idx≥2 的腿时原样返回 [units]（同一个对象）。
+List<K1Bar> appendDynamicLegs({
+  required List<K1Bar> units,
+  required List<K1Bar> legs,
+}) {
+  if (units.isEmpty || legs.isEmpty) return units;
+  final chain = <K1Bar>[for (final l in legs) if (l.idx >= 2) l];
+  if (chain.isEmpty) return units;
+  var chainEnd = chain.first.x2;
+  final chainIdx = <int>{};
+  for (final l in chain) {
+    if (l.x2 > chainEnd) chainEnd = l.x2;
+    chainIdx.add(l.idx);
+  }
+  return <K1Bar>[
+    for (final u in units)
+      if (u.idx < 2) u,
+    ...chain,
+    for (final u in units)
+      if (u.idx >= 2 && u.x1 >= chainEnd && !chainIdx.contains(u.idx)) u,
+  ];
+}
+
+/// 末根动态腿（idx≥2 且 confirmX > asOf）的收盘随上一窗口最新一根 K 的收盘变
+/// （与 idx=1 同口径，夹在该腿高低内；2026-12-07 用户明确 · 全层同构）。
+/// 已定住的腿、idx<2 的单元、[tailClose] 为空时原样返回 [chain]。
+List<K1Bar> followTailCloseOnLastLeg(
+  List<K1Bar> chain, {
+  required int asOf,
+  double? tailClose,
+}) {
+  if (chain.isEmpty || tailClose == null) return chain;
+  final last = chain.last;
+  if (last.idx < 2 || last.confirmX <= asOf) return chain;
+  final c = tailClose.clamp(last.low, last.high).toDouble();
+  return <K1Bar>[
+    ...chain.take(chain.length - 1),
+    K1Bar(
+      idx: last.idx,
+      dir: last.dir,
+      x1: last.x1,
+      x2: last.x2,
+      open: last.open,
+      high: last.high,
+      low: last.low,
+      close: c,
+      confirmX: last.confirmX,
+    ),
+  ];
 }
 
 /// 首分型前二元素章的预告线（构建中虚线通道，2026-11-19 全层同构）。
@@ -1777,15 +1878,76 @@ Set<int> stampedFramePoleIdx({
   required List<KlineBar> bars,
   required List<KlineCombineFrame> frames,
   required int asOf,
+  List<K1Bar> poleUnits = const [],
 }) {
   final out = <int>{};
   for (final f in frames) {
     if (f.fx != 'TOP' && f.fx != 'BOTTOM') continue;
-    final ep = stampedFramePole(bars, f, asOf);
+    final ep = framePoleForLines(bars, f, asOf, poleUnits);
     if (ep == null) continue;
     out.add(ep.barIdx);
   }
   return out;
+}
+
+/// 展示轨盖章框的极点——按**承载单元**取位置（2026-12-08 用户明确 · 全层同构）。
+///
+/// 规则：盖章框的极值（TOP 最高、BOTTOM 最低）由框内哪根**本层蜡烛单元**承载，
+/// 端点就落在该单元里极值所在的那一端——升单元（收≥开）高点在 x2、低点在 x1；
+/// 降单元高点在 x1、低点在 x2；单根单元（x1==x2）就是那一根。价位取单元的 high/low。
+/// 并列最高/最低取框内**第一个**出现的单元。
+///
+/// K1 的底层单元就是 K0 原始 K 间的腿，极点本来落在 K0 根上，结果与旧口径一致；
+/// K2 及以上的底层单元有跨度，端点落在单元的端点（相邻单元的交界 K），而不是单元内部
+/// 某根 K0（旧口径取 K0 原始 K 的框内极值，端点会落在蜡烛竖线之外悬空）。
+/// 002003 1m K0 idx=148：K2 首框 `0..136` TOP，idx=0（0..104 升）高 12.33 → 端点 104@12.33，
+/// 旧口径是 93@12.33。
+///
+/// [units] 为空 / 框内找不到单元时返回 null，调用方退回 [stampedFramePole]。
+LevelLineEndpoint? stampedFramePoleByUnits(
+  List<KlineBar> bars,
+  KlineCombineFrame f,
+  int asOf,
+  List<K1Bar> units,
+) {
+  if (bars.isEmpty || units.isEmpty) return null;
+  if (f.fx != 'TOP' && f.fx != 'BOTTOM') return null;
+  final top = f.fx == 'TOP';
+  final fx1 = f.x1 < 0 ? 0 : f.x1;
+  var fx2 = f.x2;
+  if (fx2 > asOf) fx2 = asOf;
+  K1Bar? best;
+  for (final u in units) {
+    if (u.x1 < fx1 || u.x2 > fx2) continue;
+    if (best == null || (top ? u.high > best.high : u.low < best.low)) {
+      best = u;
+    }
+  }
+  if (best == null) return null;
+  final up = best.close > best.open
+      ? true
+      : (best.close < best.open ? false : best.dir >= 0);
+  final int idx;
+  if (best.x1 == best.x2) {
+    idx = best.x1;
+  } else if (top) {
+    idx = up ? best.x2 : best.x1;
+  } else {
+    idx = up ? best.x1 : best.x2;
+  }
+  if (idx < 0 || idx >= bars.length) return null;
+  return LevelLineEndpoint(barIdx: idx, price: top ? best.high : best.low);
+}
+
+/// 连线/闸门取盖章框极点的统一入口：先按承载单元，取不到退回 K0 原始 K 的框内极值。
+LevelLineEndpoint? framePoleForLines(
+  List<KlineBar> bars,
+  KlineCombineFrame f,
+  int asOf,
+  List<K1Bar> poleUnits,
+) {
+  return stampedFramePoleByUnits(bars, f, asOf, poleUnits) ??
+      stampedFramePole(bars, f, asOf);
 }
 
 /// 展示轨盖章框的极点：TOP 取框内**首个**最高 high 所在根，BOTTOM 取首个最低 low。
@@ -1821,12 +1983,13 @@ List<DisplayBuildingLine> linesFromStampedFrames({
   required List<KlineCombineFrame> frames,
   List<K1Bar> virtualUnits = const [],
   Set<int> frozenIdx = const {},
+  List<K1Bar> poleUnits = const [],
 }) {
   final poles = <LevelLineEndpoint>[];
   final fxs = <String>[];
   for (final f in frames) {
     if (f.fx != 'TOP' && f.fx != 'BOTTOM') continue;
-    final ep = stampedFramePole(bars, f, asOf);
+    final ep = framePoleForLines(bars, f, asOf, poleUnits);
     if (ep == null) continue;
     if (poles.isNotEmpty && poles.last.barIdx == ep.barIdx) continue;
     poles.add(ep);
@@ -2017,6 +2180,9 @@ List<DisplayBuildingLine> computeDisplayBuildingLines({
   /// 展示轨合并框（`_displayCombineFrames(displayKn)`）。传了就走
   /// 「顶点只认盖章框」口径（2026-12-05 用户确认）；不传退回旧极点链。
   List<KlineCombineFrame> displayFrames = const [],
+  /// 盖章框极点按承载单元取位置时用的本窗蜡烛单元（窗口 Kn = 结构层 kn-1）；
+  /// 空则退回 K0 原始 K 的框内极值。
+  List<K1Bar> poleUnits = const [],
 }) {
   if (bars.isEmpty || asOf < 0 || asOf >= bars.length) return const [];
 
@@ -2030,6 +2196,7 @@ List<DisplayBuildingLine> computeDisplayBuildingLines({
       frames: displayFrames,
       virtualUnits: virtualUnits,
       frozenIdx: frozenIdx,
+      poleUnits: poleUnits,
     );
     if (stamped.isNotEmpty) return stamped;
     return preFirstDynamicLines(
