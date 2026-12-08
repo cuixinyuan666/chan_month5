@@ -82,6 +82,7 @@ import 'models/k1_analysis.dart';
 import 'models/kline_combine_bundle.dart';
 import 'settings/chip_settings_store.dart';
 import 'settings/telegram_settings_store.dart';
+import 'settings/market_settings_store.dart'; // MARKET_PATCH_20261208
 import 'settings/math_indicator_settings_store.dart';
 import 'settings/indicator_search_last_result_store.dart';
 import 'settings/indicator_search_settings_store.dart';
@@ -503,6 +504,9 @@ class _KlineHomePageState extends State<KlineHomePage>
   String _defaultK0Policy = 'pending';
   bool _bootstrapping = false;
   bool _loadingChart = false;
+  /// 2026-12-08：行情配置（标的/周期/区间/模式/前N笔）已改、尚未点「加载数据」。
+  /// 置位期间主图交互锁住，主图显示旧数据的同时不允许步进/播放/缩放/改配置穿透。
+  bool _marketDirty = false;
   /// 分笔：加载中/刚进图时铺满屏幕太极；点一下或步进后收起。
   bool _tickYinYangCover = false;
   /// 太极图总开关（2026-11-13 用户明确）：默认关闭，资源保留，后续可按需开启。
@@ -561,6 +565,9 @@ class _KlineHomePageState extends State<KlineHomePage>
   /// 笔数分布配置（主图左侧；同 JSON 嵌套 tickDist）
   TickDistConfig _tickDistConfig = const TickDistConfig();
   TelegramSettings _telegramSettings = const TelegramSettings();
+  // MARKET_PATCH_20261208：行情获取模式 / 上市日起前 N 笔 / 手输过的代码
+  MarketSettings _marketSettings = const MarketSettings();
+  final Set<String> _extraCodes = <String>{};
   /// 本会话是否允许筹码/笔数依赖（弹窗选「不继续」后关掉，不改落盘）
   bool _chipTickDepsAllowed = true;
   /// 本会话是否画笔数分布（「分笔笔数为 0」弹窗专用）
@@ -1240,6 +1247,10 @@ class _KlineHomePageState extends State<KlineHomePage>
       _bootstrapping || _loadingChart || _runningToEnd || _libHalt;
   bool get _hasSession => _allBars.isNotEmpty;
 
+  /// 配置已改但未加载：主图一切操作（步进/播放/缩放/十字线/长按刷新）都禁用。
+  /// 启动的首次自动加载不算脏；仅行情页配置改动才置脏。
+  bool get _marketInputLocked => _marketDirty;
+
   /// 其它周期加载用小转圈 + 取数时间范围提示；分笔走全屏太极层。
   Widget _chartLoadingIndicator() {
     final rangeText =
@@ -1258,6 +1269,52 @@ class _KlineHomePageState extends State<KlineHomePage>
           style: TextStyle(fontSize: 12, color: AppPalette.rgb(0xB3FFFFFF)),
         ),
       ],
+    );
+  }
+
+  /// 配置已改但未加载：盖一层提示，吞掉主图手势，直到点「加载数据」并成功。
+  Widget _buildMarketDirtyOverlay(BuildContext context) {
+    return Positioned.fill(
+      child: Listener(
+        behavior: HitTestBehavior.opaque,
+        onPointerDown: (_) {}, // 吞掉，不传给主图
+        child: Container(
+          color: AppPalette.rgb(0xB3000000),
+          child: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.download_for_offline_outlined,
+                    size: 34, color: AppPalette.accent),
+                const SizedBox(height: 12),
+                Text(
+                  '行情配置已改动',
+                  style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                      color: AppPalette.textPrimary),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  '主图操作已锁定，请到「设置 → 行情 → 加载」点「加载数据」',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 12, color: AppPalette.textSecondary),
+                ),
+                const SizedBox(height: 14),
+                FilledButton.icon(
+                  onPressed: _busy || _bootstrapping
+                      ? null
+                      : () async {
+                          await _loadKlines();
+                        },
+                  icon: const Icon(Icons.download, size: 16),
+                  label: const Text('加载数据'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -1516,10 +1573,12 @@ class _KlineHomePageState extends State<KlineHomePage>
   Future<void> _loadChipConfig() async {
     final both = await ChipSettingsStore.loadBoth();
     final tg = await TelegramSettingsStore.load();
+    final mk = await MarketSettingsStore.load(); // MARKET_PATCH_20261208
     if (!mounted) return;
     setState(() {
       _chipConfig = both.$1;
       _tickDistConfig = both.$2;
+      _marketSettings = mk;
       if (tg.botToken.isNotEmpty || tg.chatId.isNotEmpty) {
         _telegramSettings = tg;
       }
@@ -1752,7 +1811,7 @@ class _KlineHomePageState extends State<KlineHomePage>
 
   @override
   void stepRelative(int dir) {
-    if (!_hasSession) return;
+    if (!_hasSession || _marketInputLocked) return;
     _stopPlay();
     _dismissTickYinYang();
     if (dir > 0) {
@@ -3090,9 +3149,9 @@ class _KlineHomePageState extends State<KlineHomePage>
         _endDate = picked;
         if (_endDate.isBefore(_beginDate)) _beginDate = _endDate;
       }
+      // 2026-12-08：区间改动只存状态，等用户点「加载数据」再取数
+      _marketDirty = true;
     });
-    // 选定加载区间后立即按时间从 a_Data 重载
-    await _loadKlines();
   }
 
   Future<String> _resolveDataRoot() async {
@@ -3190,15 +3249,26 @@ class _KlineHomePageState extends State<KlineHomePage>
             endDate: _fmtDateTime(_endDate),
             period: _period,
             tickSource: _tickSourceFor(code),
+            quoteMode: _quoteModeArg,
+            firstNTicks: _marketSettings.firstNTicks,
           );
           quality = loaded.quality;
           bars = loaded.bars;
-          srcHint = loaded.quality.source == 'protocol'
-              ? '（通达信协议分笔）'
-              : '（本地分笔文件）';
+          srcHint = loaded.quality.source == 'native'
+              ? '（通达信原生K线）'
+              : loaded.quality.source == 'protocol'
+                  ? '（通达信协议分笔）'
+                  : '（本地分笔文件）';
         }
       } else {
-        final tgTicks = await _prefetchTelegramTicks(code);
+        // MARKET_PATCH_20261208：原生直拉 / 上市日起前 N 笔不走 Telegram 分笔预取
+        final nativeUsed =
+            _nativeQuoteActive && _period != 'tick' && code != 'test';
+        final firstN =
+            (nativeUsed || code == 'test') ? 0 : _marketSettings.firstNTicks;
+        final tgTicks = (nativeUsed || firstN > 0)
+            ? false
+            : await _prefetchTelegramTicks(code);
         final loaded = _bridge.loadKlinesEx(
           dataRoot: _dataRoot,
           code: code,
@@ -3206,22 +3276,30 @@ class _KlineHomePageState extends State<KlineHomePage>
           endDate: _fmtDateTime(_endDate),
           period: _period,
           tickSource: _tickSourceFor(code),
+          quoteMode: _quoteModeArg,
+          firstNTicks: _marketSettings.firstNTicks,
         );
         quality = loaded.quality;
         bars = loaded.bars;
         final directOhlc = code == 'test' && _effectiveTestSource() == 'tick';
         srcHint = directOhlc
             ? '（直读custom.ohlc.csv，忽略周期聚合）'
-            : tgTicks
-                ? '（Telegram 分笔包 + 本地缓存）'
-                : (quality.source == 'protocol'
-                    ? '（通达信协议分笔）'
-                    : '（本地分笔文件）');
+            : nativeUsed
+                ? '（通达信原生K线直拉，不依赖分笔聚合）'
+                : firstN > 0
+                    ? '（上市日起前$firstN笔分笔，忽略起止时间）'
+                    : tgTicks
+                        ? '（Telegram 分笔包 + 本地缓存）'
+                        : (quality.source == 'protocol'
+                            ? '（通达信协议分笔）'
+                            : '（本地分笔文件）');
       }
       final tickDistOn = _tickDistConfig.enabled;
       final pendingMute = quality.shouldPrompt(tickDistEnabled: tickDistOn);
       setState(() {
         _allBars = bars;
+        // 2026-12-08：任一次成功加载都解除「配置待加载」锁，主图恢复操作
+        _marketDirty = false;
         _stepIdx = bars.isEmpty ? -1 : 0;
         _defaultK0Purged = false;
         _chipTickDepsAllowed = true;
@@ -3822,7 +3900,7 @@ class _KlineHomePageState extends State<KlineHomePage>
   }
 
   void _togglePlay() {
-    if (!_hasSession || _stepIdx >= _allBars.length - 1) return;
+    if (!_hasSession || _marketInputLocked || _stepIdx >= _allBars.length - 1) return;
     if (_playing) {
       _pausePlay();
       return;
@@ -4301,6 +4379,8 @@ class _KlineHomePageState extends State<KlineHomePage>
                 child: Center(child: _chartLoadingIndicator()),
               ),
             ),
+          if (_marketDirty && !_loadingChart && !_mlSession.isActive)
+            _buildMarketDirtyOverlay(context),
           if (_libHalt) _buildLibHaltOverlay(),
           if (_klineDrawBoardOpen && _klineDrawBoard != null)
             Positioned.fill(
@@ -4453,6 +4533,8 @@ class _KlineHomePageState extends State<KlineHomePage>
                 child: Center(child: _chartLoadingIndicator()),
               ),
             ),
+          if (_marketDirty && !_loadingChart && !_mlSession.isActive)
+            _buildMarketDirtyOverlay(context),
           if (_runningToEnd || _playing) _buildLongOpBanner(top: topInset + 48),
           if (_libHalt) _buildLibHaltOverlay(),
         ],
@@ -4484,9 +4566,71 @@ class _KlineHomePageState extends State<KlineHomePage>
         setState(() {
           _selectedCode = v;
           _syncDateRangeForCode(v);
+          _marketDirty = true;
         });
-        _loadKlines();
       },
+    );
+  }
+
+  // ===== MARKET_PATCH_20261208：行情设置（代码输入 / 获取模式 / 上市日起前 N 笔） =====
+
+  /// 原生 K 线直拉是否开启（test 与分笔周期不受影响，由 Rust 侧判定）。
+  bool get _nativeQuoteActive => _marketSettings.mode == QuoteFetchMode.native;
+
+  String get _quoteModeArg => _nativeQuoteActive ? 'native' : 'tick';
+
+  /// 标的栏手输代码：6 位数字（或 test）。不要求在 a_Data 下已有目录。
+  void _onCodeTyped(String raw, {StateSetter? sheetSetState}) {
+    final text = raw.trim().toLowerCase();
+    final ok = text == 'test' || RegExp(r'^\d{6}$').hasMatch(text);
+    if (!ok) {
+      _showSnack('股票代码需为 6 位数字（或 test）');
+      return;
+    }
+    if (_bootstrapping || _busy || text == _selectedCode) return;
+    _panelUi(() {
+      if (!_codes.contains(text)) {
+        _extraCodes.add(text);
+        _codes = [..._codes, text]..sort();
+      }
+      _selectedCode = text;
+      _syncDateRangeForCode(text);
+      _marketDirty = true;
+    }, sheetSetState: sheetSetState);
+    _msgHistory.append('手输代码 $text（已标记待加载，请点「加载数据」）');
+  }
+
+  Future<void> _setQuoteNative(bool native, {StateSetter? sheetSetState}) async {
+    final next = _marketSettings.copyWith(
+      mode: native ? QuoteFetchMode.native : QuoteFetchMode.tick,
+    );
+    _panelUi(() {
+      _marketSettings = next;
+      _marketDirty = true;
+    }, sheetSetState: sheetSetState);
+    await MarketSettingsStore.save(next);
+    _msgHistory.append(
+      native
+          ? '行情获取模式：原生K线直拉（日/周/月等不依赖分笔聚合；分笔周期仍走分笔）'
+          : '行情获取模式：分笔聚合（默认）',
+    );
+  }
+
+  Future<void> _setFirstNTicks(String raw, {StateSetter? sheetSetState}) async {
+    final text = raw.trim();
+    final n = text.isEmpty ? 0 : int.tryParse(text);
+    if (n == null || n < 0) {
+      _showSnack('N 需为非负整数（0 = 关闭）');
+      return;
+    }
+    final next = _marketSettings.copyWith(firstNTicks: n);
+    _panelUi(() {
+      _marketSettings = next;
+      _marketDirty = true;
+    }, sheetSetState: sheetSetState);
+    await MarketSettingsStore.save(next);
+    _msgHistory.append(
+      n > 0 ? '上市日起前 $n 根分笔：已开启（忽略起止时间）' : '上市日起前 N 根分笔：已关闭',
     );
   }
 
@@ -4494,8 +4638,10 @@ class _KlineHomePageState extends State<KlineHomePage>
   /// 用于「点击股票下拉框」时自动刷新；原「刷新股票列表」按钮已移除。
   void _refreshStockList() {
     if (_dataRoot == null || _busy) return;
-    final codes = _bridge.listStockCodes(dataRoot: _dataRoot);
-    if (codes.isEmpty) return;
+    final dirCodes = _bridge.listStockCodes(dataRoot: _dataRoot);
+    if (dirCodes.isEmpty) return;
+    // MARKET_PATCH_20261208：手输过的代码继续留在列表里
+    final codes = <String>{...dirCodes, ..._extraCodes}.toList()..sort();
     final keep = _selectedCode != null && codes.contains(_selectedCode)
         ? _selectedCode!
         : _preferredCode(codes);
@@ -4574,7 +4720,7 @@ class _KlineHomePageState extends State<KlineHomePage>
         // 步退至开始：回到首根 K（双向左箭头），与「步进至最后」成对。
         _CaptionBarButton(
           tooltip: '步退至开始',
-          onTap: !_hasSession || _busy ? null : _restartFromBeginning,
+          onTap: !_hasSession || _busy || _marketInputLocked ? null : _restartFromBeginning,
           child: Icon(
             Icons.fast_rewind,
             size: 16,
@@ -4584,7 +4730,9 @@ class _KlineHomePageState extends State<KlineHomePage>
         // 步进至最后：原窗口右边界长按功能迁到顶栏（右边界长按改为播放/暂停）。
         _CaptionBarButton(
           tooltip: '步进至最后',
-          onTap: !_hasSession || _busy ? null : () { unawaited(_runToEnd()); },
+          onTap: !_hasSession || _busy || _marketInputLocked
+              ? null
+              : () { unawaited(_runToEnd()); },
           child: Icon(
             Icons.fast_forward,
             size: 16,
@@ -4803,16 +4951,38 @@ class _KlineHomePageState extends State<KlineHomePage>
         _panelUi(() {
           _selectedCode = code;
           _syncDateRangeForCode(code);
+          _marketDirty = true;
         }, sheetSetState: sheetSetState);
-        _loadKlines();
       },
       onPickStock: _openAndroidStockPicker,
+      onCodeSubmitted: (raw) =>
+          _onCodeTyped(raw, sheetSetState: sheetSetState),
+      nativeQuote: _nativeQuoteActive,
+      onNativeQuote: _busy
+          ? null
+          : (v) {
+              _setQuoteNative(v, sheetSetState: sheetSetState);
+            },
+      firstNTicks: _marketSettings.firstNTicks,
+      onFirstNTicks: _busy
+          ? null
+          : (raw) {
+              _setFirstNTicks(raw, sheetSetState: sheetSetState);
+            },
+      marketDirty: _marketDirty,
+      onLoadData: _busy || _bootstrapping
+          ? null
+          : () async {
+              await _loadKlines();
+              (sheetSetState ?? _settingsSheetSetState)?.call(() {});
+            },
       periods: _periods,
       period: _period,
       onPeriodSelected: (next) {
-        _panelUi(() => _period = next, sheetSetState: sheetSetState);
-        if (_selectedCode != null) _loadKlines();
-        _msgHistory.appendPeriodAutoReload();
+        _panelUi(() {
+          _period = next;
+          _marketDirty = true;
+        }, sheetSetState: sheetSetState);
         _showPeriodHelp();
       },
       onPeriodHelp: _showPeriodHelp,
@@ -5908,12 +6078,14 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
     required bool primary,
     required bool split,
   }) {
-    final gesturesOn = _hasSession && !_busy;
+    // 2026-12-08：行情配置已改但尚未加载时，主图交互整体锁住，
+    // 等用户点「加载数据」并成功加载后才恢复。
+    final gesturesOn = _hasSession && !_busy && !_marketInputLocked;
     final chart = KlineChart(
       // 每窗独立 State：层级换槽位时不复用旧窗的十字线/静音状态。
       key: ValueKey<String>(split ? 'level-$level' : 'single'),
       // ── 分窗联动：每窗独立视口 / 主副比例共用 / 十字线接管 / as-of 缓存 ──
-      interactive: true,
+      interactive: !_marketInputLocked,
       ownsKeyboard: split ? primary : true,
       sync: split ? _chartSync : null,
       displayLevel: split ? level : null,
@@ -5974,17 +6146,19 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
       subIndicators: split ? _sessionSplitSubIndicators : _sessionSubIndicators,
       onSubIndicatorsChanged:
           split ? _applySplitSubIndicators : _applySubIndicators,
-      indicatorsEnabled: _hasSession,
+      indicatorsEnabled: _hasSession && !_marketInputLocked,
       autoFollowLatest: true,
       isPlaying: _playing,
       // 第二版：每窗都能步进/播放，颗粒度统一走 K0 的一根 K。
       onTapStepBack: gesturesOn ? _stepBack : null,
-      onTapPlay: !_hasSession ? null : (_busy && !_playing ? null : _togglePlay),
+      onTapPlay: !_hasSession || _marketInputLocked
+          ? null
+          : (_busy && !_playing ? null : _togglePlay),
       onTapStepForward: gesturesOn ? _stepForward : null,
       // 左边界长按（原首K重置）：按住步退、松开即停。
       onLongPressReset: gesturesOn ? _startStepBackHold : null,
       onLongPressResetStop: gesturesOn ? _stopStepBackHold : null,
-      onLongPressReload: !_busy ? _loadKlines : null,
+      onLongPressReload: !_busy && !_marketInputLocked ? _loadKlines : null,
       // 右边界长按：按住播放、松开暂停（原「一次性走完」已迁到顶栏按钮）。
       onLongPressPlayStart: gesturesOn ? _startPlay : null,
       onLongPressPlayStop: gesturesOn ? _pausePlay : null,

@@ -34,7 +34,8 @@ const TEST_STOCK_FOLDER: &str = "test";
 
 /// 是否允许作为 a_Data 子目录的证券标识。
 fn is_allowed_stock_key(key: &str) -> bool {
-    (key.len() == 6 && key.chars().all(|c| c.is_ascii_digit())) || key == TEST_STOCK_FOLDER
+    (key.len() == 6 && key.chars().all(|c| c.is_ascii_digit()))
+        || key == TEST_STOCK_FOLDER
 }
 
 /// `a_Data/test/custom.ohlc.csv` 路径。
@@ -385,6 +386,204 @@ pub fn load_klines_with_source(
     };
 
     let (bars, used_rows) = bars_from_tick_rows(rows, begin_dt, end_dt, period, begin_date, end_date)?;
+    Ok(LoadKlinesOut {
+        bars,
+        quality: TickQuality::from_rows(&used_rows, source.as_str()),
+    })
+}
+
+// ===================== 行情获取模式 / 上市日起前 N 笔 ===================== // MARKET_PATCH_20261208
+
+/// 行情获取模式（设置「行情获取模式」）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum QuoteMode {
+    /// 默认：分笔 → 聚合出各周期。
+    #[default]
+    Tick,
+    /// 直拉通达信原生 K 线（日/周/月/分钟…），不经分笔聚合；分笔周期仍走分笔。
+    Native,
+}
+
+impl QuoteMode {
+    pub fn parse(raw: Option<&str>) -> Self {
+        match raw.unwrap_or("").trim().to_ascii_lowercase().as_str() {
+            "native" | "kline" | "原生" => Self::Native,
+            _ => Self::Tick,
+        }
+    }
+}
+
+/// 行情选项。`first_n_ticks > 0`：忽略起止区间，从上市日起只取前 N 根分笔（仅分笔聚合）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct QuoteOptions {
+    pub mode: QuoteMode,
+    pub first_n_ticks: usize,
+}
+
+/// 原生 K 线拿到后的二次加工（只在通达信没有对应原生周期时用）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NativePost {
+    Raw,
+    Minutes(u32),
+    NDay(usize),
+    Months(u32),
+    Years(u32),
+}
+
+/// 周期 → (通达信 category, 二次加工)。分笔周期没有原生 K 线，返回 None。
+fn native_plan(period: KlinePeriod) -> Option<(u16, NativePost)> {
+    Some(match period {
+        KlinePeriod::Tick => return None,
+        KlinePeriod::M1 => (8, NativePost::Raw),
+        KlinePeriod::M3 => (8, NativePost::Minutes(3)),
+        KlinePeriod::M5 => (0, NativePost::Raw),
+        KlinePeriod::M15 => (1, NativePost::Raw),
+        KlinePeriod::M30 => (2, NativePost::Raw),
+        KlinePeriod::M60 => (3, NativePost::Raw),
+        KlinePeriod::H2 => (3, NativePost::Minutes(120)),
+        KlinePeriod::H4 => (3, NativePost::Minutes(240)),
+        KlinePeriod::Day => (9, NativePost::Raw),
+        KlinePeriod::Day3 => (9, NativePost::NDay(3)),
+        KlinePeriod::Week => (5, NativePost::Raw),
+        KlinePeriod::Month => (6, NativePost::Raw),
+        KlinePeriod::Month3 | KlinePeriod::Quarter => (10, NativePost::Raw),
+        KlinePeriod::Month6 => (6, NativePost::Months(6)),
+        KlinePeriod::Month9 => (6, NativePost::Months(9)),
+        KlinePeriod::Month12 => (6, NativePost::Months(12)),
+        KlinePeriod::Year => (11, NativePost::Raw),
+        KlinePeriod::Year3 => (11, NativePost::Years(3)),
+        KlinePeriod::Year6 => (11, NativePost::Years(6)),
+    })
+}
+
+fn native_to_klines(raw: Vec<crate::tdx_daily::NativeBar>, post: NativePost) -> Vec<KlineBar> {
+    let bars: Vec<Bar1m> = raw
+        .into_iter()
+        .map(|b| Bar1m {
+            dt: b.dt,
+            open: b.open,
+            high: b.high,
+            low: b.low,
+            close: b.close,
+            volume: b.volume,
+            amount: b.amount,
+        })
+        .collect();
+    let bars = match post {
+        NativePost::Raw => bars,
+        NativePost::Minutes(m) => resample_minutes(&bars, m),
+        NativePost::NDay(n) => nday_from_daily(&bars, n),
+        NativePost::Months(s) => multi_month_from_daily(&bars, s),
+        NativePost::Years(s) => multi_year_from_daily(&bars, s),
+    };
+    bars.into_iter()
+        .enumerate()
+        .map(|(i, b)| {
+            let mut k = bar_to_kline(b);
+            k.idx = i as i32;
+            k
+        })
+        .collect()
+}
+
+/// 带行情选项加载。test 股一律走原有文件逻辑；
+/// 原生模式只管非分笔周期；`first_n_ticks` 只管走分笔聚合的情形。
+pub fn load_klines_with_options(
+    data_root: &Path,
+    code: &str,
+    begin_date: &str,
+    end_date: &str,
+    period: KlinePeriod,
+    source: TickSource,
+    opts: QuoteOptions,
+) -> Result<LoadKlinesOut> {
+    let code_key = folder_from_code(code);
+    if code_key != TEST_STOCK_FOLDER {
+        if opts.mode == QuoteMode::Native && !period.is_tick() {
+            return load_native_klines(&code_key, begin_date, end_date, period);
+        }
+        if opts.first_n_ticks > 0 {
+            return load_first_n_ticks(data_root, &code_key, period, source, opts.first_n_ticks);
+        }
+    }
+    load_klines_with_source(data_root, code, begin_date, end_date, period, source)
+}
+
+/// 通达信原生 K 线直拉（不依赖分笔聚合）。
+fn load_native_klines(
+    code_key: &str,
+    begin_date: &str,
+    end_date: &str,
+    period: KlinePeriod,
+) -> Result<LoadKlinesOut> {
+    let begin_dt = parse_datetime_bound(begin_date, BoundKind::Begin)?;
+    let end_dt = parse_datetime_bound(end_date, BoundKind::End)?;
+    if end_dt < begin_dt {
+        return Err(ChanDataError::msg(format!(
+            "结束时间不能早于开始时间：{begin_date}~{end_date}"
+        )));
+    }
+    if code_key.len() != 6 {
+        return Err(ChanDataError::msg(format!(
+            "原生 K 线模式只支持 6 位 A 股代码（{code_key} 无通达信标准行情）"
+        )));
+    }
+    let Some((category, post)) = native_plan(period) else {
+        return Err(ChanDataError::msg("分笔周期没有原生 K 线"));
+    };
+    let raw = crate::tdx::fetch_native_bars(code_key, category, begin_dt)?;
+    let bars = filter_bars_by_datetime(native_to_klines(raw, post), begin_dt, end_dt);
+    if bars.is_empty() {
+        return Err(ChanDataError::msg(format!(
+            "区间内无原生 K 线：{begin_date}~{end_date}"
+        )));
+    }
+    Ok(LoadKlinesOut {
+        bars,
+        quality: TickQuality {
+            source: "native".into(),
+            skip_prompts: true,
+            ..TickQuality::default()
+        },
+    })
+}
+
+/// 从标的上市日起取前 N 根分笔，再按周期聚合（忽略界面起止区间）。
+fn load_first_n_ticks(
+    data_root: &Path,
+    code_key: &str,
+    period: KlinePeriod,
+    source: TickSource,
+    n: usize,
+) -> Result<LoadKlinesOut> {
+    let mut rows = match source {
+        TickSource::File => {
+            let folder = data_root.join(code_key);
+            // 文件名按日期升序；凑够 N 根就不再读后面的文件
+            let paths = list_tick_paths(&folder, code_key, 0, 99_999_999)?;
+            if paths.is_empty() {
+                return Err(ChanDataError::msg(format!("未找到离线分笔：{folder:?}")));
+            }
+            let mut rows: Vec<TickRow> = Vec::new();
+            for p in paths {
+                rows.extend(read_tick_file(&p)?);
+                if rows.len() >= n {
+                    break;
+                }
+            }
+            rows
+        }
+        TickSource::Protocol => crate::tdx::load_protocol_first_ticks(data_root, code_key, n)?,
+    };
+    rows.sort_by_key(|r| r.dt);
+    rows.truncate(n);
+    let (Some(first), Some(last)) = (rows.first(), rows.last()) else {
+        return Err(ChanDataError::msg("上市日起没有取到分笔"));
+    };
+    let begin_dt = NaiveDateTime::new(first.dt.date(), NaiveTime::from_hms_opt(0, 0, 0).unwrap());
+    let end_dt = NaiveDateTime::new(last.dt.date(), NaiveTime::from_hms_opt(23, 59, 59).unwrap());
+    let (bars, used_rows) =
+        bars_from_tick_rows(rows, begin_dt, end_dt, period, "上市日", "前N笔")?;
     Ok(LoadKlinesOut {
         bars,
         quality: TickQuality::from_rows(&used_rows, source.as_str()),
@@ -1341,5 +1540,76 @@ mod tests {
         assert!((proto.bars[0].close - 11.5).abs() < 1e-9);
         assert!(!proto.quality.zero_tick_count);
         let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+
+#[cfg(test)]
+mod quote_options_tests { // MARKET_PATCH_20261208
+    use super::*;
+
+    #[test]
+    fn six_digit_codes_keep_their_width() {
+        assert_eq!(folder_from_code("002003"), "002003");
+        assert_eq!(folder_from_code("2003"), "002003");
+        assert_eq!(folder_from_code("sz002003"), "002003");
+        assert_eq!(folder_from_code("test"), "test");
+        assert!(is_allowed_stock_key("002003"));
+        assert!(!is_allowed_stock_key("0070"));
+    }
+
+    #[test]
+    fn quote_mode_parse() {
+        assert_eq!(QuoteMode::parse(Some("native")), QuoteMode::Native);
+        assert_eq!(QuoteMode::parse(Some(" NATIVE ")), QuoteMode::Native);
+        assert_eq!(QuoteMode::parse(Some("tick")), QuoteMode::Tick);
+        assert_eq!(QuoteMode::parse(None), QuoteMode::Tick);
+    }
+
+    #[test]
+    fn native_plan_covers_every_non_tick_period() {
+        for p in [
+            "1m", "3m", "5m", "15m", "30m", "60m", "2h", "4h", "1d", "3d", "1w", "1mon", "3mon",
+            "6mon", "9mon", "12mon", "1y", "3y", "6y",
+        ] {
+            let period = KlinePeriod::parse(p).unwrap();
+            assert!(native_plan(period).is_some(), "{p} 没有原生映射");
+        }
+        assert!(native_plan(KlinePeriod::Tick).is_none());
+        assert_eq!(native_plan(KlinePeriod::Day), Some((9, NativePost::Raw)));
+        assert_eq!(native_plan(KlinePeriod::Week), Some((5, NativePost::Raw)));
+        assert_eq!(native_plan(KlinePeriod::Month6), Some((6, NativePost::Months(6))));
+    }
+
+    #[test]
+    fn native_post_builds_half_year_from_monthly() {
+        let mk = |y: i32, m: u32, d: u32, o: f64, c: f64| crate::tdx_daily::NativeBar {
+            dt: NaiveDate::from_ymd_opt(y, m, d)
+                .unwrap()
+                .and_hms_opt(15, 0, 0)
+                .unwrap(),
+            open: o,
+            high: o.max(c) + 1.0,
+            low: o.min(c) - 1.0,
+            close: c,
+            volume: 10.0,
+            amount: 100.0,
+        };
+        // 1~6 月 → 一根上半年；7 月 → 下半年第一根
+        let raw = vec![
+            mk(2024, 1, 31, 10.0, 11.0),
+            mk(2024, 2, 29, 11.0, 12.0),
+            mk(2024, 3, 29, 12.0, 13.0),
+            mk(2024, 4, 30, 13.0, 14.0),
+            mk(2024, 5, 31, 14.0, 15.0),
+            mk(2024, 6, 28, 15.0, 16.0),
+            mk(2024, 7, 31, 16.0, 17.0),
+        ];
+        let bars = native_to_klines(raw, NativePost::Months(6));
+        assert_eq!(bars.len(), 2);
+        assert!((bars[0].open - 10.0).abs() < 1e-9);
+        assert!((bars[0].close - 16.0).abs() < 1e-9);
+        assert!((bars[0].volume - 60.0).abs() < 1e-9);
+        assert_eq!(bars[1].idx, 1);
     }
 }

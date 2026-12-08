@@ -11,7 +11,7 @@ use std::net::{SocketAddr, TcpStream};
 use std::time::Duration;
 
 use flate2::read::ZlibDecoder;
-use chrono::NaiveDate;
+use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime};
 
 use crate::error::{ChanDataError, Result};
 use crate::tick::TickRow;
@@ -33,6 +33,20 @@ const VERSION_FLAG: u32 = 0x0100_7B18;
 pub struct DailyBar {
     /// 交易日 YYYYMMDD。
     pub date: i32,
+    pub open: f64,
+    pub high: f64,
+    pub low: f64,
+    pub close: f64,
+    /// 成交量（手，股票口径）。
+    pub volume: f64,
+    /// 成交额（元）。
+    pub amount: f64,
+}
+
+/// 一根原生 K 线（分钟线带时刻；日/周/月/季/年线固定记 15:00）。 // MARKET_PATCH_20261208
+#[derive(Clone, Debug)]
+pub struct NativeBar {
+    pub dt: NaiveDateTime,
     pub open: f64,
     pub high: f64,
     pub low: f64,
@@ -235,6 +249,54 @@ impl TdxSession {
         bars.dedup_by_key(|b| b.date);
         Ok(bars)
     }
+
+    /// 拉取原生 K 线（按时间升序，`begin` 之前的更早分页不再继续翻）。 // MARKET_PATCH_20261208
+    ///
+    /// category：0=5m 1=15m 2=30m 3=60m 5=周 6=月 8=1m 9=日 10=季 11=年（与 pytdx 同号）。
+    /// `start` 从最新一根往回计数，所以先拿到最新页，逐页往更早翻，翻到 `begin` 之前即停。
+    pub fn native_bars(
+        &mut self,
+        market: u16,
+        code: &str,
+        category: u16,
+        begin: NaiveDateTime,
+        max_bars: usize,
+    ) -> Result<Vec<NativeBar>> {
+        let mut pages: Vec<Vec<NativeBar>> = Vec::new();
+        let mut start: u16 = 0;
+        let mut total = 0usize;
+        loop {
+            let pkg = bars_pkg(market, code, category, start, BARS_PAGE)?;
+            let body = self.send_recv(&pkg)?;
+            if body.len() < 2 {
+                break;
+            }
+            let page = parse_native_bars(&body, category)?;
+            if page.is_empty() {
+                break;
+            }
+            let n = page.len();
+            total += n;
+            let oldest = page.iter().map(|b| b.dt).min();
+            pages.push(page);
+            if n < BARS_PAGE as usize || total >= max_bars {
+                break;
+            }
+            if let Some(o) = oldest {
+                if o < begin {
+                    break;
+                }
+            }
+            start = match start.checked_add(BARS_PAGE) {
+                Some(v) => v,
+                None => break,
+            };
+        }
+        let mut bars: Vec<NativeBar> = pages.into_iter().rev().flatten().collect();
+        bars.sort_by_key(|b| b.dt);
+        bars.dedup_by_key(|b| b.dt);
+        Ok(bars)
+    }
 }
 
 fn list_pkg(market: u16, start: u16) -> Vec<u8> {
@@ -267,10 +329,27 @@ fn bars_pkg(market: u16, code: &str, category: u16, start: u16, count: u16) -> R
 }
 
 fn parse_bars(body: &[u8], category: u16) -> Result<Vec<DailyBar>> {
+    Ok(parse_native_bars(body, category)?
+        .into_iter()
+        .map(|b| DailyBar {
+            date: b.dt.year() * 10000 + b.dt.month() as i32 * 100 + b.dt.day() as i32,
+            open: b.open,
+            high: b.high,
+            low: b.low,
+            close: b.close,
+            volume: b.volume,
+            amount: b.amount,
+        })
+        .collect())
+}
+
+/// 解析 K 线应答（日/周/月/季/年：u32 YYYYMMDD；分钟线：低 16 位压缩日期 + 高 16 位当日分钟数）。 // MARKET_PATCH_20261208
+fn parse_native_bars(body: &[u8], category: u16) -> Result<Vec<NativeBar>> {
     if body.len() < 2 {
         return Ok(Vec::new());
     }
     let ret_count = u16::from_le_bytes([body[0], body[1]]) as usize;
+    let is_minute = category < 4 || category == 7 || category == 8;
     let mut pos = 2usize;
     let mut out = Vec::with_capacity(ret_count);
     let mut pre: i64 = 0;
@@ -278,15 +357,28 @@ fn parse_bars(body: &[u8], category: u16) -> Result<Vec<DailyBar>> {
         if pos + 4 > body.len() {
             break;
         }
-        let raw_date = u32::from_le_bytes([body[pos], body[pos + 1], body[pos + 2], body[pos + 3]]);
+        let raw = u32::from_le_bytes([body[pos], body[pos + 1], body[pos + 2], body[pos + 3]]);
         pos += 4;
-        let date = if category < 4 || category == 7 || category == 8 {
-            // 分钟线：压缩日期，本模块暂不使用
-            let y = (raw_date >> 16 >> 11) + 2004;
-            let md = (raw_date >> 16) % 2048;
-            (y * 10000 + (md / 100) * 100 + md % 100) as i32
+        let dt: Option<NaiveDateTime> = if is_minute {
+            let zipday = raw & 0xffff;
+            let tmin = raw >> 16;
+            let md = zipday % 2048;
+            NaiveDate::from_ymd_opt((zipday >> 11) as i32 + 2004, md / 100, md % 100).and_then(
+                |date| {
+                    NaiveTime::from_hms_opt(tmin / 60, tmin % 60, 0)
+                        .map(|t| NaiveDateTime::new(date, t))
+                },
+            )
         } else {
-            raw_date as i32
+            let date8 = raw as i32;
+            NaiveDate::from_ymd_opt(
+                date8 / 10000,
+                (date8 / 100 % 100) as u32,
+                (date8 % 100) as u32,
+            )
+            .and_then(|date| {
+                NaiveTime::from_hms_opt(15, 0, 0).map(|t| NaiveDateTime::new(date, t))
+            })
         };
         let (od, p) = get_price(body, pos)?;
         pos = p;
@@ -308,15 +400,17 @@ fn parse_bars(body: &[u8], category: u16) -> Result<Vec<DailyBar>> {
         let h = o + hd;
         let l = o + ld;
         pre = c;
-        out.push(DailyBar {
-            date,
-            open: o as f64 / 1000.0,
-            high: h as f64 / 1000.0,
-            low: l as f64 / 1000.0,
-            close: c as f64 / 1000.0,
-            volume: vol,
-            amount: amt,
-        });
+        if let Some(dt) = dt {
+            out.push(NativeBar {
+                dt,
+                open: o as f64 / 1000.0,
+                high: h as f64 / 1000.0,
+                low: l as f64 / 1000.0,
+                close: c as f64 / 1000.0,
+                volume: vol,
+                amount: amt,
+            });
+        }
     }
     Ok(out)
 }
@@ -408,5 +502,45 @@ mod tests {
         // 单字节：负 5（0x45）
         let (v, _) = get_price(&[0x45], 0).unwrap();
         assert_eq!(v, -5);
+    }
+
+    #[test] // MARKET_PATCH_20261208
+    fn native_bars_decode_daily_and_minute_dates() {
+        // 日线：u32 YYYYMMDD；价格增量 open=5 close=+1 high=+2 low=+0（单位 0.001）
+        let mut body = vec![1u8, 0];
+        body.extend_from_slice(&20240102u32.to_le_bytes());
+        body.extend_from_slice(&[0x05, 0x01, 0x02, 0x00]);
+        body.extend_from_slice(&1000f32.to_le_bytes());
+        body.extend_from_slice(&2000f32.to_le_bytes());
+        let bars = parse_native_bars(&body, 9).unwrap();
+        assert_eq!(bars.len(), 1);
+        assert_eq!(
+            bars[0].dt,
+            NaiveDate::from_ymd_opt(2024, 1, 2)
+                .unwrap()
+                .and_hms_opt(15, 0, 0)
+                .unwrap()
+        );
+        assert!((bars[0].open - 0.005).abs() < 1e-9);
+        assert!((bars[0].close - 0.006).abs() < 1e-9);
+        assert!((bars[0].high - 0.007).abs() < 1e-9);
+
+        // 分钟线：低 16 位 = ((年-2004)<<11) | (月*100+日)，高 16 位 = 当日分钟数
+        let zip: u32 = (20u32 << 11) | 102;
+        let raw: u32 = zip | (571u32 << 16); // 09:31
+        let mut body = vec![1u8, 0];
+        body.extend_from_slice(&raw.to_le_bytes());
+        body.extend_from_slice(&[0x05, 0x01, 0x02, 0x00]);
+        body.extend_from_slice(&1000f32.to_le_bytes());
+        body.extend_from_slice(&2000f32.to_le_bytes());
+        let bars = parse_native_bars(&body, 8).unwrap();
+        assert_eq!(bars.len(), 1);
+        assert_eq!(
+            bars[0].dt,
+            NaiveDate::from_ymd_opt(2024, 1, 2)
+                .unwrap()
+                .and_hms_opt(9, 31, 0)
+                .unwrap()
+        );
     }
 }

@@ -168,6 +168,29 @@ class ChanBridge {
               )>>('chan_load_klines_ex')
       .asFunction();
 
+  // MARKET_PATCH_20261208：带行情选项（原生 K 线 / 上市日起前 N 笔）
+  late final Pointer<Utf8> Function(
+    Pointer<Utf8>,
+    Pointer<Utf8>,
+    Pointer<Utf8>,
+    Pointer<Utf8>,
+    Pointer<Utf8>,
+    Pointer<Utf8>,
+    Pointer<Utf8>,
+  ) _loadKlinesEx2 = _lib
+      .lookup<
+          NativeFunction<
+              Pointer<Utf8> Function(
+                Pointer<Utf8>,
+                Pointer<Utf8>,
+                Pointer<Utf8>,
+                Pointer<Utf8>,
+                Pointer<Utf8>,
+                Pointer<Utf8>,
+                Pointer<Utf8>,
+              )>>('chan_load_klines_ex2')
+      .asFunction();
+
   late final Pointer<Utf8> Function(Pointer<Utf8>) _saveTestOhlc = _lib
       .lookup<NativeFunction<Pointer<Utf8> Function(Pointer<Utf8>)>>(
         'chan_save_test_ohlc',
@@ -334,6 +357,9 @@ class ChanBridge {
     required String endDate,
     String period = 'day',
     String tickSource = 'file',
+    // MARKET_PATCH_20261208：行情获取模式 tick|native；firstNTicks>0 = 上市日起前 N 笔
+    String quoteMode = 'tick',
+    int firstNTicks = 0,
   }) {
     ensureInitialized();
     final pRoot = _toNative(dataRoot);
@@ -342,10 +368,19 @@ class ChanBridge {
     final pEnd = _toNative(endDate);
     final pPeriod = _toNative(period);
     final pSource = _toNative(tickSource);
+    final useOpts = quoteMode != 'tick' || firstNTicks > 0;
+    final Pointer<Utf8> pOpts = useOpts
+        ? _toNative(
+            jsonEncode({'mode': quoteMode, 'first_n_ticks': firstNTicks}),
+          )
+        : nullptr;
     try {
       final data = _decode(
         _takeJson(
-          _loadKlinesEx(pRoot, pCode, pBegin, pEnd, pPeriod, pSource),
+          useOpts
+              ? _loadKlinesEx2(
+                  pRoot, pCode, pBegin, pEnd, pPeriod, pSource, pOpts)
+              : _loadKlinesEx(pRoot, pCode, pBegin, pEnd, pPeriod, pSource),
         ),
       );
       final map = Map<String, dynamic>.from(data as Map);
@@ -361,7 +396,7 @@ class ChanBridge {
         ),
       );
     } finally {
-      for (final p in [pRoot, pCode, pBegin, pEnd, pPeriod, pSource]) {
+      for (final p in [pRoot, pCode, pBegin, pEnd, pPeriod, pSource, pOpts]) {
         if (p != nullptr) calloc.free(p);
       }
     }

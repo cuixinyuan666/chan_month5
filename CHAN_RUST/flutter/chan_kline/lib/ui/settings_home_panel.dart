@@ -96,6 +96,15 @@ class SettingsHomePanel extends StatelessWidget {
     required this.onProbe,
     required this.syncLine,
     required this.onSync,
+    // MARKET_PATCH_20261208：行情页新增项（全部可选，旧调用点不受影响）
+    this.onCodeSubmitted,
+    this.nativeQuote = false,
+    this.onNativeQuote,
+    this.firstNTicks = 0,
+    this.onFirstNTicks,
+    // 2026-12-08：配置改动待加载、显式「加载数据」按钮
+    this.marketDirty = false,
+    this.onLoadData,
   });
 
   final int deskIndex;
@@ -178,6 +187,21 @@ class SettingsHomePanel extends StatelessWidget {
   final String syncLine;
   final VoidCallback? onSync;
 
+  /// 标的栏手输代码（6 位 / test）；为空则不显示输入框。
+  final ValueChanged<String>? onCodeSubmitted;
+
+  /// 行情获取模式：true = 原生 K 线直拉。
+  final bool nativeQuote;
+  final ValueChanged<bool>? onNativeQuote;
+
+  /// 上市日起前 N 根分笔（0 = 关闭）。
+  final int firstNTicks;
+  final ValueChanged<String>? onFirstNTicks;
+
+  /// 行情配置改动后尚未加载：主图交互锁住，必须先点「加载数据」。
+  final bool marketDirty;
+  final VoidCallback? onLoadData;
+
   String get _periodLabel => periods[period] ?? period;
 
   String _unitShort(PreFirstFractalUnitMode mode) {
@@ -209,9 +233,10 @@ class SettingsHomePanel extends StatelessWidget {
           title: '行情',
           railLabel: '行情',
           icon: Icons.show_chart,
-          summary: '${selectedCode ?? "未选股票"} · $_periodLabel',
+          summary:
+              '${selectedCode ?? "未选股票"} · $_periodLabel${nativeQuote ? " · 原生" : ""}${firstNTicks > 0 ? " · 前$firstNTicks笔" : ""}',
           searchTerms:
-              '数据与加载 股票 周期 时间 加载 电报 Telegram 画板 OHLC 分笔 K线 上传',
+              '数据与加载 股票 代码 5位 6位 周期 时间 加载 电报 Telegram 画板 OHLC 分笔 K线 上传 行情获取模式 原生 日线 周线 上市日 前N笔',
           children: _marketChildren(),
         ),
         SettingsDeskSection(
@@ -289,6 +314,15 @@ class SettingsHomePanel extends StatelessWidget {
                   if (value != null) onStockSelected(value);
                 },
         ),
+      if (onCodeSubmitted != null)
+        SettingsCommitField(
+          label: '代码输入',
+          value: selectedCode ?? '',
+          hint: '6 位代码或 test，回车确认',
+          helper: '直接输入代码即可切换标的（不必在下拉列表里）',
+          enabled: !busy && !bootstrapping,
+          onSubmit: onCodeSubmitted!,
+        ),
       DropdownButtonFormField<String>(
         key: ValueKey(period),
         isExpanded: true,
@@ -314,9 +348,49 @@ class SettingsHomePanel extends StatelessWidget {
             ? null
             : (value) => onPeriodSelected(value ?? 'tick'),
       ),
+      const SettingsGroupLabel('行情获取模式'),
+      SettingsChoiceCards<bool>(
+        label: '数据模式',
+        helper: nativeQuote
+            ? '原生 K 线直拉：日/周/月等直接取通达信原生 K 线；分笔周期与 test 仍走分笔。前 N 笔与 Telegram 属分笔模式，已置灰。'
+            : '分笔聚合：除分笔外各周期均由分笔聚合（默认）。切换模式后需点「加载数据」才生效。',
+        value: nativeQuote,
+        onChanged: onNativeQuote,
+        layout: SettingsChoiceLayout.grid,
+        options: const [
+          SettingsChoiceOption(
+            value: false,
+            title: '分笔聚合',
+            tooltip: '各周期由分笔聚合；可用前 N 笔与 Telegram 数据源',
+          ),
+          SettingsChoiceOption(
+            value: true,
+            title: '原生 K 线直拉',
+            tooltip: '日/周/月等直接拉原生 K 线；分笔周期与 test 仍走分笔',
+          ),
+        ],
+      ),
       const SettingsGroupLabel('区间'),
       _dateField(label: '加载起始时间', value: beginText, onTap: onPickBegin),
       _dateField(label: '加载截止时间', value: endText, onTap: onPickEnd),
+      if (onFirstNTicks != null)
+        SettingsCommitField(
+          label: '上市日起前 N 根分笔',
+          value: '$firstNTicks',
+          helper: nativeQuote
+              ? '原生 K 线直拉模式下不可用；切回「分笔聚合」后可设置（0 = 关闭，大于 0 时忽略起止时间；test 不适用）'
+              : '0 = 关闭；大于 0 时忽略上面的起止时间，从标的上市日起只取前 N 根分笔（test 不适用）',
+          enabled: !nativeQuote && !busy && !bootstrapping,
+          keyboardType: TextInputType.number,
+          onSubmit: onFirstNTicks!,
+        ),
+      const SettingsGroupLabel('加载'),
+      if (onLoadData != null)
+        SettingsFilledButton(
+          label: marketDirty ? '加载数据（配置已改动）' : '加载数据',
+          icon: Icons.download,
+          onPressed: busy || bootstrapping ? null : onLoadData,
+        ),
       if (selectedCode == 'test') ...[
         const SettingsGroupLabel('自定义'),
         SettingsOutlinedButton(
@@ -343,9 +417,11 @@ class SettingsHomePanel extends StatelessWidget {
       ],
       const SettingsGroupLabel('数据源'),
       SettingsOutlinedButton(
-        label: telegramEnabled ? 'Telegram 数据源（已启用日线）' : 'Telegram 数据源',
+        label: nativeQuote
+            ? 'Telegram 数据源（原生模式下不可用）'
+            : (telegramEnabled ? 'Telegram 数据源（已启用日线）' : 'Telegram 数据源'),
         icon: Icons.cloud_download_outlined,
-        onPressed: onTelegram,
+        onPressed: nativeQuote ? null : onTelegram,
       ),
       SettingsReveal(
         title: '全市场分笔上传',
@@ -671,6 +747,87 @@ class _SettingsBucketFieldState extends State<SettingsBucketField> {
         border: OutlineInputBorder(),
       ),
       keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      onFieldSubmitted: (_) => _commit(),
+      onTapOutside: (_) => _commit(),
+    );
+  }
+}
+
+
+/// 通用「输入后提交」文本框：回车或点到外面提交；同一内容不重复提交。 // MARKET_PATCH_20261208
+class SettingsCommitField extends StatefulWidget {
+  const SettingsCommitField({
+    super.key,
+    required this.label,
+    required this.value,
+    required this.enabled,
+    required this.onSubmit,
+    this.helper,
+    this.hint,
+    this.keyboardType,
+  });
+
+  final String label;
+  final String value;
+  final bool enabled;
+  final ValueChanged<String> onSubmit;
+  final String? helper;
+  final String? hint;
+  final TextInputType? keyboardType;
+
+  @override
+  State<SettingsCommitField> createState() => _SettingsCommitFieldState();
+}
+
+class _SettingsCommitFieldState extends State<SettingsCommitField> {
+  late final TextEditingController _controller;
+  String _lastSubmitted = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.value);
+    _lastSubmitted = widget.value;
+  }
+
+  @override
+  void didUpdateWidget(SettingsCommitField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.value != widget.value && _controller.text != widget.value) {
+      _controller.text = widget.value;
+    }
+    if (oldWidget.value != widget.value) {
+      _lastSubmitted = widget.value;
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _commit() {
+    final next = _controller.text.trim();
+    if (next == _lastSubmitted) return;
+    _lastSubmitted = next;
+    widget.onSubmit(next);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return TextFormField(
+      controller: _controller,
+      enabled: widget.enabled,
+      decoration: InputDecoration(
+        labelText: widget.label,
+        hintText: widget.hint,
+        helperText: widget.helper,
+        helperMaxLines: 3,
+        isDense: true,
+        border: const OutlineInputBorder(),
+      ),
+      keyboardType: widget.keyboardType,
       onFieldSubmitted: (_) => _commit(),
       onTapOutside: (_) => _commit(),
     );

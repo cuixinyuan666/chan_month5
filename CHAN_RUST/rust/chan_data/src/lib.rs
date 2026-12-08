@@ -69,6 +69,7 @@ pub use offline::{
     test_default_data_path, test_minute_csv_path, test_ohlc_csv_path, write_test_default_data,
     LoadKlinesOut, TestDefaultData,
     TickSource,
+    load_klines_with_options, QuoteMode, QuoteOptions, // MARKET_PATCH_20261208
 };
 pub use pipeline::{
     run_pipeline, LevelBundleOut, LevelConfirm, LevelSegment, LevelSnap, LevelUnitBar,
@@ -80,7 +81,7 @@ pub use seg_eigen::{
 };
 pub use tdx::{load_protocol_ticks, tick_cache_path, write_tick_cache, TickFetcher};
 pub use tdx_daily::{
-    is_a_share, market_of_code as tdx_market_of_code, DailyBar, SecurityInfo, TdxSession,
+    is_a_share, market_of_code as tdx_market_of_code, DailyBar, NativeBar, SecurityInfo, TdxSession,
     BARS_PAGE, LIST_PAGE,
 };
 pub use tick::{TickQuality, TickRow};

@@ -358,6 +358,71 @@ impl TickFetcher {
     pub fn reconnect(&mut self) {
         self.session = None;
     }
+
+    /// 跑一个会话操作；失败换主机重连后重试一次。 // MARKET_PATCH_20261208
+    fn run<T>(
+        &mut self,
+        f: impl Fn(&mut crate::tdx_daily::TdxSession) -> Result<T>,
+    ) -> Result<T> {
+        if self.session.is_none() {
+            self.connect()?;
+        }
+        match f(self.session.as_mut().expect("刚连上")) {
+            Ok(v) => Ok(v),
+            Err(_) => {
+                self.session = None;
+                self.connect()?;
+                f(self.session.as_mut().expect("刚连上"))
+            }
+        }
+    }
+
+    /// 上市日 YYYYMMDD = 日线全历史第一根。目标市场无数据时按 深→沪 回退。
+    pub fn listing_date(&mut self, market: u16, code: &str) -> Result<i32> {
+        let attempt = |s: &mut crate::tdx_daily::TdxSession| -> Result<i32> {
+            let mut tried: Vec<u16> = Vec::new();
+            for m in [market, 0, 1] {
+                if tried.contains(&m) {
+                    continue;
+                }
+                tried.push(m);
+                let bars = s.daily_bars(m, code, 200_000)?;
+                if let Some(b) = bars.first() {
+                    return Ok(b.date);
+                }
+            }
+            Err(ChanDataError::msg(format!(
+                "通达信未返回 {code} 的日线，无法确定上市日"
+            )))
+        };
+        self.run(attempt)
+    }
+
+    /// 拉原生 K 线（升序；翻到 begin 之前即停）。目标市场无数据时按 深→沪 回退。
+    pub fn native_bars(
+        &mut self,
+        market: u16,
+        code: &str,
+        category: u16,
+        begin_dt: NaiveDateTime,
+    ) -> Result<Vec<crate::tdx_daily::NativeBar>> {
+        let attempt = |s: &mut crate::tdx_daily::TdxSession|
+         -> Result<Vec<crate::tdx_daily::NativeBar>> {
+            let mut tried: Vec<u16> = Vec::new();
+            for m in [market, 0, 1] {
+                if tried.contains(&m) {
+                    continue;
+                }
+                tried.push(m);
+                let bars = s.native_bars(m, code, category, begin_dt, 200_000)?;
+                if !bars.is_empty() {
+                    return Ok(bars);
+                }
+            }
+            Ok(Vec::new())
+        };
+        self.run(attempt)
+    }
 }
 
 /// 分笔缓存文件路径：`<data_root>/.tdx_protocol_cache/<code>/<date8>_<code>.txt`。
@@ -375,6 +440,87 @@ pub fn write_tick_cache(
     let path = cache_path(data_root, code, date8);
     write_cache(&path, date8, code, ticks)?;
     Ok(path)
+}
+
+/// 原生 K 线直拉（不经分笔聚合）。 // MARKET_PATCH_20261208
+pub fn fetch_native_bars(
+    code: &str,
+    category: u16,
+    begin_dt: NaiveDateTime,
+) -> Result<Vec<crate::tdx_daily::NativeBar>> {
+    let code = folder_code(code)?;
+    let mut f = TickFetcher::new();
+    let bars = f.native_bars(market_of_code(&code), &code, category, begin_dt)?;
+    if bars.is_empty() {
+        return Err(ChanDataError::msg(format!(
+            "通达信未返回 {code} 的原生 K 线（category={category}）"
+        )));
+    }
+    Ok(bars)
+}
+
+/// 只做扫描上界用：UTC 今天（不依赖 chrono 的 clock 特性）。
+fn today_utc() -> NaiveDate {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let days = (secs / 86_400) as i32;
+    NaiveDate::from_num_days_from_ce_opt(days + 719_163)
+        .unwrap_or_else(|| NaiveDate::from_ymd_opt(2100, 1, 1).expect("常量日期"))
+}
+
+/// 标的上市日（YYYYMMDD）：日线全历史第一根，落盘缓存在
+/// `<data_root>/.tdx_protocol_cache/<code>/_list_date.txt`。
+pub fn listing_date8(data_root: &Path, code: &str) -> Result<i32> {
+    let code = folder_code(code)?;
+    let dir = cache_dir(data_root, &code);
+    let file = dir.join("_list_date.txt");
+    if let Ok(s) = std::fs::read_to_string(&file) {
+        if let Ok(v) = s.trim().parse::<i32>() {
+            if v > 19_000_101 {
+                return Ok(v);
+            }
+        }
+    }
+    let mut f = TickFetcher::new();
+    let v = f.listing_date(market_of_code(&code), &code)?;
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(&file, v.to_string())?;
+    Ok(v)
+}
+
+/// 从上市日起按交易日往后拉，凑够 `n` 根分笔就停（逐日走缓存；整日已缓存不联网）。
+pub fn load_protocol_first_ticks(data_root: &Path, code: &str, n: usize) -> Result<Vec<TickRow>> {
+    let code = folder_code(code)?;
+    if n == 0 {
+        return Ok(Vec::new());
+    }
+    let list8 = listing_date8(data_root, &code)?;
+    let mut d = NaiveDate::from_ymd_opt(list8 / 10000, (list8 / 100 % 100) as u32, (list8 % 100) as u32)
+        .ok_or_else(|| ChanDataError::msg(format!("上市日非法 {list8}")))?;
+    let today = today_utc();
+    let mut client: Option<TdxClient> = None;
+    let mut rows: Vec<TickRow> = Vec::new();
+    let mut scanned = 0usize;
+    while d <= today && rows.len() < n {
+        if d.weekday() != Weekday::Sat && d.weekday() != Weekday::Sun {
+            let date8 = d.year() * 10000 + d.month() as i32 * 100 + d.day() as i32;
+            rows.extend(load_one_day(&mut client, data_root, &code, date8)?);
+            scanned += 1;
+            if rows.is_empty() && scanned >= 400 {
+                return Err(ChanDataError::msg(format!(
+                    "通达信未提供 {code} 上市初期的分笔：自上市日 {list8} 起连续 {scanned} 个工作日无数据"
+                )));
+            }
+        }
+        d = d
+            .succ_opt()
+            .ok_or_else(|| ChanDataError::msg("日期溢出"))?;
+    }
+    rows.sort_by_key(|r| r.dt);
+    rows.truncate(n);
+    Ok(rows)
 }
 
 /// 带笔数的历史分笔（命令 0x0fc6）。

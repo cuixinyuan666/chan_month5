@@ -10,7 +10,7 @@ use chan_data::{
     default_data_root, list_stock_codes, load_klines, load_klines_with_source, load_test_ohlc_csv,
     ml_predict_dense, read_test_default_data, resolve_data_root, save_test_minute, save_test_ohlc,
     test_minute_csv_path, test_ohlc_csv_path, write_test_default_data, KlineBar, KlinePeriod,
-    LoadKlinesOut, PipelineOptions,
+    LoadKlinesOut, PipelineOptions, load_klines_with_options, QuoteMode, QuoteOptions, // MARKET_PATCH_20261208
     PipelineState, TestDefaultData, TickSource, ZSConfig,
 };
 use serde::{Deserialize, Serialize};
@@ -54,7 +54,7 @@ fn cstr_to_str<'a>(ptr: *const c_char) -> Option<&'a str> {
 
 /// 动态库协议号：必须与 Flutter `kChanFfiAbiVersion` 相同。
 /// 改管道 JSON / 冻结语义时两边一起加一，禁止静默混用旧库。
-pub const CHAN_FFI_ABI_VERSION: u32 = 3;
+pub const CHAN_FFI_ABI_VERSION: u32 = 4; // MARKET_PATCH_20261208：新增 chan_load_klines_ex2
 
 /// 返回协议号（裸 u32，不走 JSON）。缺此符号=旧库，界面应停机。
 #[no_mangle]
@@ -169,6 +169,76 @@ pub extern "C" fn chan_load_klines_ex(
         end_date,
         period_enum,
         source,
+    ) {
+        Ok(LoadKlinesOut { bars, quality }) => to_json_ok(serde_json::json!({
+            "bars": bars,
+            "quality": quality,
+        })),
+        Err(e) => to_json_err(&e.to_string()),
+    }
+}
+
+/// 加载 K 线（带行情选项）。 // MARKET_PATCH_20261208
+/// options_json：`{"mode":"tick|native","first_n_ticks":N}`；
+/// mode=native → 非分笔周期直拉通达信原生 K 线；first_n_ticks>0 → 从上市日起只取前 N 根分笔。
+/// 返回 `{ bars, quality }`，与 `chan_load_klines_ex` 相同。
+#[no_mangle]
+pub extern "C" fn chan_load_klines_ex2(
+    data_root: *const c_char,
+    code: *const c_char,
+    begin_date: *const c_char,
+    end_date: *const c_char,
+    period: *const c_char,
+    tick_source: *const c_char,
+    options_json: *const c_char,
+) -> *mut c_char {
+    let Some(code) = cstr_to_str(code) else {
+        return to_json_err("code 不能为空");
+    };
+    let Some(begin_date) = cstr_to_str(begin_date) else {
+        return to_json_err("begin_date 不能为空");
+    };
+    let Some(end_date) = cstr_to_str(end_date) else {
+        return to_json_err("end_date 不能为空");
+    };
+    let period_s = cstr_to_str(period)
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| "day".to_string());
+    let Some(period_enum) = KlinePeriod::parse(&period_s) else {
+        return to_json_err(&format!("不支持的周期: {period_s}"));
+    };
+    let source = TickSource::parse(cstr_to_str(tick_source));
+
+    #[derive(Deserialize, Default)]
+    struct QuoteOptsReq {
+        #[serde(default)]
+        mode: String,
+        #[serde(default)]
+        first_n_ticks: u64,
+    }
+    let req: QuoteOptsReq = match cstr_to_str(options_json) {
+        Some(raw) if !raw.trim().is_empty() => match serde_json::from_str(raw) {
+            Ok(v) => v,
+            Err(e) => return to_json_err(&format!("行情选项解析失败: {e}")),
+        },
+        _ => QuoteOptsReq::default(),
+    };
+    let opts = QuoteOptions {
+        mode: QuoteMode::parse(Some(req.mode.as_str())),
+        first_n_ticks: req.first_n_ticks as usize,
+    };
+
+    let root_s = cstr_to_str(data_root).map(|s| s.to_string());
+    let root = resolve_data_root(root_s.as_deref());
+
+    match load_klines_with_options(
+        &root,
+        code,
+        begin_date,
+        end_date,
+        period_enum,
+        source,
+        opts,
     ) {
         Ok(LoadKlinesOut { bars, quality }) => to_json_ok(serde_json::json!({
             "bars": bars,
