@@ -102,9 +102,13 @@ class SettingsHomePanel extends StatelessWidget {
     this.onNativeQuote,
     this.firstNTicks = 0,
     this.onFirstNTicks,
-    // 2026-12-08：配置改动待加载、显式「加载数据」按钮
-    this.marketDirty = false,
+    this.firstNBars = 0,
+    this.onFirstNBars,
+    this.fullHistory = false,
+    this.onFullHistory,
+    // 2026-12-08：显式「加载数据」按钮
     this.onLoadData,
+    this.loading = false,
   });
 
   final int deskIndex;
@@ -198,9 +202,19 @@ class SettingsHomePanel extends StatelessWidget {
   final int firstNTicks;
   final ValueChanged<String>? onFirstNTicks;
 
-  /// 行情配置改动后尚未加载：主图交互锁住，必须先点「加载数据」。
-  final bool marketDirty;
+  /// 上市日起前 N 根原生 K 线（0 = 关闭）。
+  final int firstNBars;
+  final ValueChanged<String>? onFirstNBars;
+
+  /// 原生直拉 + 日线：一次性拉取上市日至最新的全部日 K。
+  final bool fullHistory;
+  final ValueChanged<bool>? onFullHistory;
+
+  /// 显式「加载数据」按钮。
   final VoidCallback? onLoadData;
+
+  /// 正在加载：按钮显示进度文案并禁用。
+  final bool loading;
 
   String get _periodLabel => periods[period] ?? period;
 
@@ -371,8 +385,20 @@ class SettingsHomePanel extends StatelessWidget {
         ],
       ),
       const SettingsGroupLabel('区间'),
-      _dateField(label: '加载起始时间', value: beginText, onTap: onPickBegin),
-      _dateField(label: '加载截止时间', value: endText, onTap: onPickEnd),
+      _dateField(
+        label: '加载起始时间',
+        value: nativeQuote && period == '1d' && fullHistory
+            ? '全量模式：自上市日起（忽略起止时间）'
+            : beginText,
+        onTap: nativeQuote && period == '1d' && fullHistory ? null : onPickBegin,
+      ),
+      _dateField(
+        label: '加载截止时间',
+        value: nativeQuote && period == '1d' && fullHistory
+            ? '全量模式：至最新（忽略起止时间）'
+            : endText,
+        onTap: nativeQuote && period == '1d' && fullHistory ? null : onPickEnd,
+      ),
       if (onFirstNTicks != null)
         SettingsCommitField(
           label: '上市日起前 N 根分笔',
@@ -384,13 +410,51 @@ class SettingsHomePanel extends StatelessWidget {
           keyboardType: TextInputType.number,
           onSubmit: onFirstNTicks!,
         ),
-      const SettingsGroupLabel('加载'),
-      if (onLoadData != null)
-        SettingsFilledButton(
-          label: marketDirty ? '加载数据（配置已改动）' : '加载数据',
-          icon: Icons.download,
-          onPressed: busy || bootstrapping ? null : onLoadData,
+      if (onFirstNBars != null)
+        SettingsCommitField(
+          label: '上市日起前 N 根 K 线',
+          value: '$firstNBars',
+          helper: !nativeQuote
+              ? '仅「原生 K 线直拉」模式下可用；切到原生模式后可设置（0 = 关闭，大于 0 时忽略起止时间；test 不适用）'
+              : (fullHistory
+                  ? '全量数据已开启，本项被忽略；关闭全量后生效（0 = 关闭；test 不适用）'
+                  : '0 = 关闭；大于 0 时忽略起止时间，从标的上市日起只取前 N 根原生 K（test 不适用）'),
+          enabled: nativeQuote && !fullHistory && !busy && !bootstrapping,
+          keyboardType: TextInputType.number,
+          onSubmit: onFirstNBars!,
         ),
+      if (onFullHistory != null)
+        SettingsSwitchRow(
+          label: '获取全量数据',
+          subtitle: !nativeQuote
+              ? '仅原生直拉 + 日线可用；请先切到原生模式'
+              : (period != '1d'
+                  ? '仅日线可用；当前周期 ${periods[period] ?? period} 不支持全量'
+                  : (fullHistory
+                      ? '已开启：一次性拉取上市日至最新全部日 K（忽略起止时间与前 N 根）'
+                      : '已关闭：按起止时间或前 N 根加载')),
+          value: nativeQuote && period == '1d' && fullHistory,
+          onChanged: (nativeQuote && period == '1d' && !busy && !bootstrapping)
+              ? onFullHistory
+              : null,
+        ),
+      const SettingsGroupLabel('加载'),
+      if (onLoadData != null) ...[
+        SettingsFilledButton(
+          label: loading ? '加载中…' : '加载数据',
+          icon: loading ? Icons.hourglass_top : Icons.download,
+          onPressed: loading || busy || bootstrapping ? null : onLoadData,
+        ),
+        if (loading)
+          const Padding(
+            padding: EdgeInsets.only(top: 6),
+            child: SizedBox(
+              height: 16,
+              width: 16,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+          ),
+      ],
       if (selectedCode == 'test') ...[
         const SettingsGroupLabel('自定义'),
         SettingsOutlinedButton(

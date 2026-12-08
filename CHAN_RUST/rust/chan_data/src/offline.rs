@@ -413,11 +413,16 @@ impl QuoteMode {
     }
 }
 
-/// 行情选项。`first_n_ticks > 0`：忽略起止区间，从上市日起只取前 N 根分笔（仅分笔聚合）。
+/// 行情选项。优先级：full_history > first_n_bars > first_n_ticks。
+/// - `first_n_ticks > 0`：忽略起止区间，从上市日起只取前 N 根分笔（仅分笔聚合）。
+/// - `first_n_bars > 0`：忽略起止区间，从上市日起只取前 N 根原生 K 线（仅原生直拉）。
+/// - `full_history`：从上市日拉到最新（仅原生直拉 + 日线）。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct QuoteOptions {
     pub mode: QuoteMode,
     pub first_n_ticks: usize,
+    pub first_n_bars: usize,
+    pub full_history: bool,
 }
 
 /// 原生 K 线拿到后的二次加工（只在通达信没有对应原生周期时用）。
@@ -500,6 +505,13 @@ pub fn load_klines_with_options(
     let code_key = folder_from_code(code);
     if code_key != TEST_STOCK_FOLDER {
         if opts.mode == QuoteMode::Native && !period.is_tick() {
+            // 优先级：全量 > 前 N 根 K > 按起止区间
+            if opts.full_history && period == KlinePeriod::Day {
+                return load_full_native_history(data_root, &code_key);
+            }
+            if opts.first_n_bars > 0 {
+                return load_first_n_bars(data_root, &code_key, period, opts.first_n_bars);
+            }
             return load_native_klines(&code_key, begin_date, end_date, period);
         }
         if opts.first_n_ticks > 0 {
@@ -507,6 +519,59 @@ pub fn load_klines_with_options(
         }
     }
     load_klines_with_source(data_root, code, begin_date, end_date, period, source)
+}
+
+/// 原生 K 线：从上市日起取前 N 根（忽略界面起止区间）。
+/// 先按日线拿到上市日，再从上市日开始拉目标周期的原生 K，按根数截断。
+fn load_first_n_bars(
+    data_root: &Path,
+    code_key: &str,
+    period: KlinePeriod,
+    n: usize,
+) -> Result<LoadKlinesOut> {
+    let list8 = crate::tdx::listing_date8(data_root, code_key)?;
+    let begin = NaiveDate::from_ymd_opt(list8 / 10000, (list8 / 100 % 100) as u32, (list8 % 100) as u32)
+        .ok_or_else(|| ChanDataError::msg(format!("上市日非法 {list8}")))?
+        .and_hms_opt(0, 0, 0)
+        .unwrap();
+    let (category, post) = native_plan(period)
+        .ok_or_else(|| ChanDataError::msg("分笔周期没有原生 K 线"))?;
+    let raw = crate::tdx::fetch_native_bars(code_key, category, begin)?;
+    let mut bars = native_to_klines(raw, post);
+    if bars.is_empty() {
+        return Err(ChanDataError::msg("上市日起没有取到原生 K 线"));
+    }
+    bars.truncate(n);
+    Ok(LoadKlinesOut {
+        bars,
+        quality: TickQuality {
+            source: "native".into(),
+            skip_prompts: true,
+            ..TickQuality::default()
+        },
+    })
+}
+
+/// 原生日线全量：上市日至最新一次性拉全（忽略界面起止区间）。
+fn load_full_native_history(data_root: &Path, code_key: &str) -> Result<LoadKlinesOut> {
+    let list8 = crate::tdx::listing_date8(data_root, code_key)?;
+    let begin = NaiveDate::from_ymd_opt(list8 / 10000, (list8 / 100 % 100) as u32, (list8 % 100) as u32)
+        .ok_or_else(|| ChanDataError::msg(format!("上市日非法 {list8}")))?
+        .and_hms_opt(0, 0, 0)
+        .unwrap();
+    let raw = crate::tdx::fetch_native_bars(code_key, 9, begin)?;
+    let bars = native_to_klines(raw, NativePost::Raw);
+    if bars.is_empty() {
+        return Err(ChanDataError::msg("上市日起没有取到原生日 K"));
+    }
+    Ok(LoadKlinesOut {
+        bars,
+        quality: TickQuality {
+            source: "native".into(),
+            skip_prompts: true,
+            ..TickQuality::default()
+        },
+    })
 }
 
 /// 通达信原生 K 线直拉（不依赖分笔聚合）。

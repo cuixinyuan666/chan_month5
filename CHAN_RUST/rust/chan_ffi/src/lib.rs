@@ -54,7 +54,7 @@ fn cstr_to_str<'a>(ptr: *const c_char) -> Option<&'a str> {
 
 /// 动态库协议号：必须与 Flutter `kChanFfiAbiVersion` 相同。
 /// 改管道 JSON / 冻结语义时两边一起加一，禁止静默混用旧库。
-pub const CHAN_FFI_ABI_VERSION: u32 = 4; // MARKET_PATCH_20261208：新增 chan_load_klines_ex2
+pub const CHAN_FFI_ABI_VERSION: u32 = 5; // 2026-12-08：行情选项新增 first_n_bars/full_history
 
 /// 返回协议号（裸 u32，不走 JSON）。缺此符号=旧库，界面应停机。
 #[no_mangle]
@@ -179,8 +179,10 @@ pub extern "C" fn chan_load_klines_ex(
 }
 
 /// 加载 K 线（带行情选项）。 // MARKET_PATCH_20261208
-/// options_json：`{"mode":"tick|native","first_n_ticks":N}`；
-/// mode=native → 非分笔周期直拉通达信原生 K 线；first_n_ticks>0 → 从上市日起只取前 N 根分笔。
+/// options_json：`{"mode":"tick|native","first_n_ticks":N,"first_n_bars":N,"full_history":bool}`；
+/// mode=native → 非分笔周期直拉通达信原生 K 线；first_n_ticks>0 → 从上市日起只取前 N 根分笔；
+/// first_n_bars>0 → 从上市日起只取前 N 根原生 K；full_history → 原生日线全量（上市日至最新）。
+/// 优先级：full_history > first_n_bars > first_n_ticks。
 /// 返回 `{ bars, quality }`，与 `chan_load_klines_ex` 相同。
 #[no_mangle]
 pub extern "C" fn chan_load_klines_ex2(
@@ -215,6 +217,10 @@ pub extern "C" fn chan_load_klines_ex2(
         mode: String,
         #[serde(default)]
         first_n_ticks: u64,
+        #[serde(default)]
+        first_n_bars: u64,
+        #[serde(default)]
+        full_history: bool,
     }
     let req: QuoteOptsReq = match cstr_to_str(options_json) {
         Some(raw) if !raw.trim().is_empty() => match serde_json::from_str(raw) {
@@ -226,6 +232,8 @@ pub extern "C" fn chan_load_klines_ex2(
     let opts = QuoteOptions {
         mode: QuoteMode::parse(Some(req.mode.as_str())),
         first_n_ticks: req.first_n_ticks as usize,
+        first_n_bars: req.first_n_bars as usize,
+        full_history: req.full_history,
     };
 
     let root_s = cstr_to_str(data_root).map(|s| s.to_string());

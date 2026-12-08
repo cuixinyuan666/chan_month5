@@ -445,7 +445,9 @@ class _KlineHomePageState extends State<KlineHomePage>
 
   List<String> _codes = [];
   String? _selectedCode;
-  String _period = '1m';
+  /// 2026-12-08：默认周期改为日线（配合全量数据加载）。
+  /// 注意周期键必须与 _periods 表一致：日线是 '1d'，不是 'day'。
+  String _period = '1d';
   String _dataRoot = '';
 
   /// test 股「默认数据」（2026-11-26 用户明确）：K线画板与分笔画板各用各的文件，
@@ -1269,52 +1271,6 @@ class _KlineHomePageState extends State<KlineHomePage>
           style: TextStyle(fontSize: 12, color: AppPalette.rgb(0xB3FFFFFF)),
         ),
       ],
-    );
-  }
-
-  /// 配置已改但未加载：盖一层提示，吞掉主图手势，直到点「加载数据」并成功。
-  Widget _buildMarketDirtyOverlay(BuildContext context) {
-    return Positioned.fill(
-      child: Listener(
-        behavior: HitTestBehavior.opaque,
-        onPointerDown: (_) {}, // 吞掉，不传给主图
-        child: Container(
-          color: AppPalette.rgb(0xB3000000),
-          child: Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.download_for_offline_outlined,
-                    size: 34, color: AppPalette.accent),
-                const SizedBox(height: 12),
-                Text(
-                  '行情配置已改动',
-                  style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w700,
-                      color: AppPalette.textPrimary),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  '主图操作已锁定，请到「设置 → 行情 → 加载」点「加载数据」',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 12, color: AppPalette.textSecondary),
-                ),
-                const SizedBox(height: 14),
-                FilledButton.icon(
-                  onPressed: _busy || _bootstrapping
-                      ? null
-                      : () async {
-                          await _loadKlines();
-                        },
-                  icon: const Icon(Icons.download, size: 16),
-                  label: const Text('加载数据'),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
     );
   }
 
@@ -3115,12 +3071,11 @@ class _KlineHomePageState extends State<KlineHomePage>
     );
   }
 
-  /// 默认加载的股票：002003（2026-12-03 用户明确要求启动即 002003 1m · 高高 · 子窗口）。
-  /// 取不到 `002003` 目录时回退到 `test`，再回退到列表第一个。
+  /// 默认加载的股票：002269（2026-12-08 用户明确）。
+  /// 不要求 a_Data 下有目录：原生直拉走网络协议；本地不存在时仍设为默认。
   String? _preferredCode(List<String> codes) {
-    if (codes.contains('002003')) return '002003';
-    if (codes.contains('test')) return 'test';
-    return codes.isEmpty ? null : codes.first;
+    if (codes.contains('002269')) return '002269';
+    return '002269';
   }
 
   String _fmtDateTime(DateTime d) {
@@ -3176,9 +3131,12 @@ class _KlineHomePageState extends State<KlineHomePage>
       if (codes.isEmpty) {
         throw StateError('a_Data 下未找到股票目录，请检查: $root');
       }
+      // 2026-12-08：默认标的 002269 可能不在 a_Data 目录，补进列表供下拉选择。
+      final allCodes = codes.toSet()..add('002269');
+      final shownCodes = allCodes.toList()..sort();
       setState(() {
         _dataRoot = root;
-        _codes = codes;
+        _codes = shownCodes;
         _selectedCode = _preferredCode(codes);
         _syncDateRangeForCode(_selectedCode!);
       });
@@ -3217,6 +3175,13 @@ class _KlineHomePageState extends State<KlineHomePage>
       _tickDistSessionAllowed = true;
     });
     _disposePipelineSession();
+    // 2026-12-08：显式「加载数据」需明确反馈——开始/成功/失败都写历史，
+    // 设置页按钮同步显示「加载中…」+ 转圈。
+    _msgHistory.append(
+      _effectiveFullHistory
+          ? '正在加载：$code 原生日线全量（上市日至最新），请稍候…'
+          : '正在加载：$code ${_periods[_period] ?? _period} …',
+    );
     TickQuality? quality;
     List<KlineBar> bars = const [];
     var srcHint = '';
@@ -3251,6 +3216,8 @@ class _KlineHomePageState extends State<KlineHomePage>
             tickSource: _tickSourceFor(code),
             quoteMode: _quoteModeArg,
             firstNTicks: _marketSettings.firstNTicks,
+            firstNBars: _effectiveFirstNBars,
+            fullHistory: _effectiveFullHistory,
           );
           quality = loaded.quality;
           bars = loaded.bars;
@@ -3261,12 +3228,12 @@ class _KlineHomePageState extends State<KlineHomePage>
                   : '（本地分笔文件）';
         }
       } else {
-        // MARKET_PATCH_20261208：原生直拉 / 上市日起前 N 笔不走 Telegram 分笔预取
+        // 原生直拉 / 上市日起前 N 笔 / 全量都不走 Telegram 分笔预取
         final nativeUsed =
             _nativeQuoteActive && _period != 'tick' && code != 'test';
         final firstN =
             (nativeUsed || code == 'test') ? 0 : _marketSettings.firstNTicks;
-        final tgTicks = (nativeUsed || firstN > 0)
+        final tgTicks = (nativeUsed || firstN > 0 || _effectiveFullHistory)
             ? false
             : await _prefetchTelegramTicks(code);
         final loaded = _bridge.loadKlinesEx(
@@ -3278,13 +3245,19 @@ class _KlineHomePageState extends State<KlineHomePage>
           tickSource: _tickSourceFor(code),
           quoteMode: _quoteModeArg,
           firstNTicks: _marketSettings.firstNTicks,
+          firstNBars: _effectiveFirstNBars,
+          fullHistory: _effectiveFullHistory,
         );
         quality = loaded.quality;
         bars = loaded.bars;
         final directOhlc = code == 'test' && _effectiveTestSource() == 'tick';
         srcHint = directOhlc
             ? '（直读custom.ohlc.csv，忽略周期聚合）'
-            : nativeUsed
+            : _effectiveFullHistory
+                ? '（原生日线全量：上市日至最新）'
+                : (_effectiveFirstNBars > 0 && nativeUsed)
+                    ? '（上市日起前${_effectiveFirstNBars}根原生K，忽略起止时间）'
+                    : nativeUsed
                 ? '（通达信原生K线直拉，不依赖分笔聚合）'
                 : firstN > 0
                     ? '（上市日起前$firstN笔分笔，忽略起止时间）'
@@ -3338,9 +3311,13 @@ class _KlineHomePageState extends State<KlineHomePage>
                 ? '（通达信协议分笔）'
                 : '（本地分笔文件）');
       }
+      // 全量/前N根会忽略界面区间，日志用数据实际首末时间，便于核对上市日。
+      final dataSpan = bars.isEmpty
+          ? ''
+          : '；数据首根 ${bars.first.timeText} 末根 ${bars.last.timeText}';
       _msgHistory.append(
-        '加载K0：$code ${_fmtDateTime(_beginDate)}~${_fmtDateTime(_endDate)} '
-        '${_periods[_period] ?? _period} 共${bars.length}根$srcHint',
+        '✅ 加载成功：$code ${_periods[_period] ?? _period} 共${bars.length}根'
+        '$srcHint$dataSpan',
       );
       if (_chipOnlyMode) {
         // 仅筹码分布：跳过缠论合并/线段/中枢/BS 计算，清空相关数据
@@ -3427,7 +3404,7 @@ class _KlineHomePageState extends State<KlineHomePage>
         _stepFreeze.knClockSeenUnits.clear();
         _clearBacktestSession();
       });
-      _msgHistory.append('加载K0失败：$e');
+      _msgHistory.append('❌ 加载失败：$code ${_periods[_period] ?? _period}：$e');
     } finally {
       if (mounted) setState(() => _loadingChart = false);
     }
@@ -4379,8 +4356,6 @@ class _KlineHomePageState extends State<KlineHomePage>
                 child: Center(child: _chartLoadingIndicator()),
               ),
             ),
-          if (_marketDirty && !_loadingChart && !_mlSession.isActive)
-            _buildMarketDirtyOverlay(context),
           if (_libHalt) _buildLibHaltOverlay(),
           if (_klineDrawBoardOpen && _klineDrawBoard != null)
             Positioned.fill(
@@ -4533,8 +4508,6 @@ class _KlineHomePageState extends State<KlineHomePage>
                 child: Center(child: _chartLoadingIndicator()),
               ),
             ),
-          if (_marketDirty && !_loadingChart && !_mlSession.isActive)
-            _buildMarketDirtyOverlay(context),
           if (_runningToEnd || _playing) _buildLongOpBanner(top: topInset + 48),
           if (_libHalt) _buildLibHaltOverlay(),
         ],
@@ -4579,6 +4552,14 @@ class _KlineHomePageState extends State<KlineHomePage>
 
   String get _quoteModeArg => _nativeQuoteActive ? 'native' : 'tick';
 
+  /// 全量数据只在原生直拉 + 日线生效；优先级高于前 N 根。
+  bool get _effectiveFullHistory =>
+      _nativeQuoteActive && _period == '1d' && _marketSettings.fullHistory;
+
+  /// 前 N 根 K 线只在原生直拉下生效；全量开启时不传（Rust 侧全量优先）。
+  int get _effectiveFirstNBars =>
+      _nativeQuoteActive ? _marketSettings.firstNBars : 0;
+
   /// 标的栏手输代码：6 位数字（或 test）。不要求在 a_Data 下已有目录。
   void _onCodeTyped(String raw, {StateSetter? sheetSetState}) {
     final text = raw.trim().toLowerCase();
@@ -4597,7 +4578,7 @@ class _KlineHomePageState extends State<KlineHomePage>
       _syncDateRangeForCode(text);
       _marketDirty = true;
     }, sheetSetState: sheetSetState);
-    _msgHistory.append('手输代码 $text（已标记待加载，请点「加载数据」）');
+    _msgHistory.append('手输代码 $text');
   }
 
   Future<void> _setQuoteNative(bool native, {StateSetter? sheetSetState}) async {
@@ -4631,6 +4612,37 @@ class _KlineHomePageState extends State<KlineHomePage>
     await MarketSettingsStore.save(next);
     _msgHistory.append(
       n > 0 ? '上市日起前 $n 根分笔：已开启（忽略起止时间）' : '上市日起前 N 根分笔：已关闭',
+    );
+  }
+
+  Future<void> _setFirstNBars(String raw, {StateSetter? sheetSetState}) async {
+    final text = raw.trim();
+    final n = text.isEmpty ? 0 : int.tryParse(text);
+    if (n == null || n < 0) {
+      _showSnack('N 需为非负整数（0 = 关闭）');
+      return;
+    }
+    final next = _marketSettings.copyWith(firstNBars: n);
+    _panelUi(() {
+      _marketSettings = next;
+      _marketDirty = true;
+    }, sheetSetState: sheetSetState);
+    await MarketSettingsStore.save(next);
+    _msgHistory.append(
+      n > 0 ? '上市日起前 $n 根原生K：已开启（忽略起止时间）' : '上市日起前 N 根原生K：已关闭',
+    );
+  }
+
+  Future<void> _setFullHistory(bool on, {StateSetter? sheetSetState}) async {
+    if (!_nativeQuoteActive || _period != '1d') return;
+    final next = _marketSettings.copyWith(fullHistory: on);
+    _panelUi(() {
+      _marketSettings = next;
+      _marketDirty = true;
+    }, sheetSetState: sheetSetState);
+    await MarketSettingsStore.save(next);
+    _msgHistory.append(
+      on ? '全量数据：已开启（原生日线上市日至最新）' : '全量数据：已关闭',
     );
   }
 
@@ -4969,13 +4981,36 @@ class _KlineHomePageState extends State<KlineHomePage>
           : (raw) {
               _setFirstNTicks(raw, sheetSetState: sheetSetState);
             },
-      marketDirty: _marketDirty,
+      firstNBars: _marketSettings.firstNBars,
+      onFirstNBars: _busy
+          ? null
+          : (raw) {
+              _setFirstNBars(raw, sheetSetState: sheetSetState);
+            },
+      fullHistory: _marketSettings.fullHistory,
+      onFullHistory: _busy
+          ? null
+          : (v) {
+              _setFullHistory(v, sheetSetState: sheetSetState);
+            },
       onLoadData: _busy || _bootstrapping
           ? null
           : () async {
               await _loadKlines();
               (sheetSetState ?? _settingsSheetSetState)?.call(() {});
+              // 设置面板可能盖住主图错误横幅，这里直接给可见反馈。
+              if (!mounted) return;
+              if (_error != null) {
+                _showSnack('加载失败：$_error');
+              } else if (_allBars.isNotEmpty) {
+                _showSnack(
+                  '加载成功：${_allBars.length} 根，首根 ${_allBars.first.timeText}',
+                );
+              } else {
+                _showSnack('加载完成但没有数据，请检查标的/周期/区间');
+              }
             },
+      loading: _loadingChart,
       periods: _periods,
       period: _period,
       onPeriodSelected: (next) {

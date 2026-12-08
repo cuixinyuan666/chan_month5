@@ -357,9 +357,12 @@ class ChanBridge {
     required String endDate,
     String period = 'day',
     String tickSource = 'file',
-    // MARKET_PATCH_20261208：行情获取模式 tick|native；firstNTicks>0 = 上市日起前 N 笔
+    // 行情获取模式 tick|native；firstNTicks>0 = 上市日起前 N 笔；
+    // firstNBars>0 = 上市日起前 N 根原生 K；fullHistory = 原生日线全量。
     String quoteMode = 'tick',
     int firstNTicks = 0,
+    int firstNBars = 0,
+    bool fullHistory = false,
   }) {
     ensureInitialized();
     final pRoot = _toNative(dataRoot);
@@ -368,11 +371,17 @@ class ChanBridge {
     final pEnd = _toNative(endDate);
     final pPeriod = _toNative(period);
     final pSource = _toNative(tickSource);
-    final useOpts = quoteMode != 'tick' || firstNTicks > 0;
+    final useOpts = quoteMode != 'tick' ||
+        firstNTicks > 0 ||
+        firstNBars > 0 ||
+        fullHistory;
     final Pointer<Utf8> pOpts = useOpts
-        ? _toNative(
-            jsonEncode({'mode': quoteMode, 'first_n_ticks': firstNTicks}),
-          )
+        ? _toNative(jsonEncode({
+            'mode': quoteMode,
+            'first_n_ticks': firstNTicks,
+            'first_n_bars': firstNBars,
+            'full_history': fullHistory,
+          }))
         : nullptr;
     try {
       final data = _decode(
