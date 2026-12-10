@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import '../models/kline_combine_bundle.dart';
@@ -167,6 +169,47 @@ class ChartSyncController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 滚轮缩放方向胶囊（2026-12-10）。
+  ///
+  /// 各窗方向独立：按 owner 各存一份；顶栏胶囊只跟随最后交互的那窗。
+  /// 平时不显示，任一窗滚轮时 [pulseZoomBadge] 亮出，2.4 秒后自动隐藏。
+  final Map<int, bool> _zoomHorizontalByOwner = <int, bool>{};
+  int? _zoomBadgeOwner;
+  bool _zoomBadgeVisible = false;
+  Timer? _zoomBadgeTimer;
+
+  /// 胶囊当前代表的窗（滚轮最近触发的那窗）。
+  int get zoomBadgeOwner => _zoomBadgeOwner ?? 0;
+
+  /// 胶囊当前是否可见（仅滚轮后短暂亮出）。
+  bool get zoomBadgeVisible => _zoomBadgeVisible;
+
+  /// 胶囊当前代表窗的缩放方向：true=横向，false=竖向。
+  bool get zoomBadgeHorizontal =>
+      _zoomHorizontalByOwner[_zoomBadgeOwner ?? 0] ?? true;
+
+  /// 取某窗的缩放方向（默认横向）。
+  bool zoomHorizontalFor(int owner) => _zoomHorizontalByOwner[owner] ?? true;
+
+  /// 滚轮触发：记下当前 owner、亮出胶囊并起自动隐藏计时。
+  void pulseZoomBadge(int owner) {
+    _zoomBadgeOwner = owner;
+    _zoomBadgeTimer?.cancel();
+    if (!_zoomBadgeVisible) _zoomBadgeVisible = true;
+    _zoomBadgeTimer = Timer(const Duration(milliseconds: 2400), () {
+      _zoomBadgeVisible = false;
+      notifyListeners();
+    });
+    notifyListeners();
+  }
+
+  /// 切换指定窗的横/竖方向；胶囊同时锚定到该窗。
+  void toggleZoomHorizontal(int owner) {
+    _zoomHorizontalByOwner[owner] = !zoomHorizontalFor(owner);
+    _zoomBadgeOwner = owner;
+    notifyListeners();
+  }
+
   /// 窗口数量/层级变了，胶囊条占位重新从默认值量起。
   void resetSubChipBand() {
     if ((subChipBand - KlineViewport.subIndicatorChipBand).abs() < 0.5) return;
@@ -299,5 +342,11 @@ class ChartSyncController extends ChangeNotifier {
       if (vp != null) e.value.applyTo(vp);
     }
     _savedViewports.clear();
+  }
+
+  @override
+  void dispose() {
+    _zoomBadgeTimer?.cancel();
+    super.dispose();
   }
 }

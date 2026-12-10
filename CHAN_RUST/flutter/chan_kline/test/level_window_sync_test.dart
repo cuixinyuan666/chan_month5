@@ -215,6 +215,28 @@ void main() {
     });
   });
 
+  group('缩放方向胶囊', () {
+    test('默认横向；点按翻竖向，再点回横向', () {
+      final sync = ChartSyncController();
+      expect(sync.zoomHorizontalFor(0), isTrue);
+      sync.toggleZoomHorizontal(0);
+      expect(sync.zoomHorizontalFor(0), isFalse);
+      expect(sync.zoomBadgeHorizontal, isFalse);
+      sync.toggleZoomHorizontal(0);
+      expect(sync.zoomHorizontalFor(0), isTrue);
+    });
+
+    test('各窗方向独立；pulse 记录 owner 并亮出', () {
+      final sync = ChartSyncController();
+      sync.toggleZoomHorizontal(0);
+      sync.pulseZoomBadge(1);
+      expect(sync.zoomBadgeOwner, 1);
+      expect(sync.zoomBadgeVisible, isTrue);
+      expect(sync.zoomBadgeHorizontal, isTrue, reason: 'owner=1 仍是默认横向');
+      expect(sync.zoomHorizontalFor(0), isFalse, reason: 'owner=0 保持竖向');
+    });
+  });
+
   group('价格 ↔ 像素（十字横线按价格广播）', () {
     test('priceFromY 与 yOf 互逆', () {
       const range = PriceRange(95, 140);

@@ -447,6 +447,7 @@ class KlineDrawBoard extends StatefulWidget {
     required this.onChanged,
     required this.onMainIndicatorsChanged,
     required this.onSubIndicatorsChanged,
+    this.externalSync,
   });
 
   final KlineDrawBoardModel model;
@@ -470,13 +471,15 @@ class KlineDrawBoard extends StatefulWidget {
   final ValueChanged<KlineDrawBoardModel> onChanged;
   final ValueChanged<Set<MainChartIndicator>> onMainIndicatorsChanged;
   final ValueChanged<Set<SubChartIndicator>> onSubIndicatorsChanged;
+  /// 外部联动控制器（顶栏方向胶囊与画板 K 线共用）；null 时画板自建。
+  final ChartSyncController? externalSync;
 
   @override
-  State<KlineDrawBoard> createState() => _KlineDrawBoardState();
+  State<KlineDrawBoard> createState() => KlineDrawBoardState();
 }
 
-class _KlineDrawBoardState extends State<KlineDrawBoard> {
-  final ChartSyncController _sync = ChartSyncController();
+class KlineDrawBoardState extends State<KlineDrawBoard> {
+  late final ChartSyncController _sync = widget.externalSync ?? ChartSyncController();
   final CrosshairTooltipBridge _tooltipBridge = CrosshairTooltipBridge();
   final ScrollController _tooltipScroll = ScrollController();
   KlineDrawDraft? _draft;
@@ -488,6 +491,7 @@ class _KlineDrawBoardState extends State<KlineDrawBoard> {
 
   KlineDrawBoardModel get model => widget.model;
   KlineCombineBundle get bundle => widget.bundle;
+
   /// 草稿 K 落在光标所在的 K 下标（null=落在末尾）。
   int? _draftBarIdx;
   /// 画板自己算出来的 K0 视口几何（与图表绘制同源）。
@@ -514,7 +518,7 @@ class _KlineDrawBoardState extends State<KlineDrawBoard> {
   @override
   void dispose() {
     _tooltipScroll.dispose();
-    _sync.dispose();
+    if (widget.externalSync == null) _sync.dispose();
     _tooltipBridge.dispose();
     super.dispose();
   }

@@ -209,6 +209,7 @@ class TickDrawBoard extends StatefulWidget {
     required this.onChanged,
     required this.onMainIndicatorsChanged,
     required this.onSubIndicatorsChanged,
+    this.externalSync,
   });
 
   final TickDrawBoardModel model;
@@ -224,16 +225,18 @@ class TickDrawBoard extends StatefulWidget {
   final ValueChanged<TickDrawBoardModel> onChanged;
   final ValueChanged<Set<MainChartIndicator>> onMainIndicatorsChanged;
   final ValueChanged<Set<SubChartIndicator>> onSubIndicatorsChanged;
+  /// 外部联动控制器（顶栏方向胶囊与画板 K 线共用）；null 时画板自建。
+  final ChartSyncController? externalSync;
 
   @override
-  State<TickDrawBoard> createState() => _TickDrawBoardState();
+  State<TickDrawBoard> createState() => TickDrawBoardState();
 }
 
-class _TickDrawBoardState extends State<TickDrawBoard>
+class TickDrawBoardState extends State<TickDrawBoard>
     with SingleTickerProviderStateMixin {
   /// 画板内各窗口与主图分窗同口径：每窗一份视口，缩放/平移互不联动；
   /// 十字线仍按原分窗规则由「主窗」接管并广播。
-  final ChartSyncController _sync = ChartSyncController();
+  late final ChartSyncController _sync = widget.externalSync ?? ChartSyncController();
   final CrosshairTooltipBridge _tooltipBridge = CrosshairTooltipBridge();
 
   /// 同价闪烁：只在两/多根同价瞬间亮一下，不限制上下移动。
@@ -256,7 +259,7 @@ class _TickDrawBoardState extends State<TickDrawBoard>
   @override
   void dispose() {
     _flash.dispose();
-    _sync.dispose();
+    if (widget.externalSync == null) _sync.dispose();
     _tooltipBridge.dispose();
     super.dispose();
   }

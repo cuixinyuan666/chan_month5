@@ -562,10 +562,20 @@ class _KlineChartState extends State<KlineChart> {
   bool _legendOpen = true;
 
   /// 滚轮缩放轴（2026-12-03 用户要求）：默认横向。滚轮时顶边栏出现方向标志，
-  /// 点一下切换横/竖；每个窗口实例各自记，互不影响。
-  bool _zoomHorizontal = true;
+  /// 点一下切换横/竖。分窗/画板方向按 owner 记在 [ChartSyncController]；
+  /// 单图（sync=null）用本地兜底，各窗互不影响。
+  bool _localZoomHorizontal = true;
   bool _zoomBadgeVisible = false;
   Timer? _zoomBadgeTimer;
+
+  /// 胶囊方向状态在联动控制器里的归属窗：画板用 slot，层级窗用层号。
+  int get _zoomAxisOwner => widget.crosshairOwnerKey ?? widget.displayLevel ?? 0;
+
+  /// 当前窗的缩放方向：true=横向，false=竖向。
+  bool get _zoomHorizontal {
+    final s = widget.sync;
+    return s == null ? _localZoomHorizontal : s.zoomHorizontalFor(_zoomAxisOwner);
+  }
   final _mainChipBarKey = GlobalKey();
   final _subChipBarKey = GlobalKey();
   double _mainChipBarHeight = 0;
@@ -1694,8 +1704,14 @@ class _KlineChartState extends State<KlineChart> {
     if (mounted) setState(() {});
   }
 
-  /// 滚轮缩放时让顶边的「缩放方向」标志亮一下；2.4 秒后自动隐藏。
+  /// 滚轮缩放时亮出「缩放方向」标志；2.4 秒后自动隐藏。
+  /// 分窗/画板可见性归联动控制器（顶栏胶囊读它）；单图用本地状态。
   void _pulseZoomBadge() {
+    final s = widget.sync;
+    if (s != null) {
+      s.pulseZoomBadge(_zoomAxisOwner);
+      return;
+    }
     _zoomBadgeTimer?.cancel();
     if (!_zoomBadgeVisible) {
       setState(() => _zoomBadgeVisible = true);
@@ -2803,39 +2819,17 @@ class _KlineChartState extends State<KlineChart> {
   /// 滚轮缩放方向胶囊：横向 ↔ / 竖向 ↕，点一下切换。
   Widget _buildZoomAxisBadge() {
     final horizontal = _zoomHorizontal;
-    return Tooltip(
-      message: horizontal ? '滚轮缩放：横向（点一下切竖向）' : '滚轮缩放：竖向（点一下切横向）',
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: () {
-          setState(() => _zoomHorizontal = !_zoomHorizontal);
-          _pulseZoomBadge();
-        },
-        child: Container(
-          height: 22,
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          decoration: BoxDecoration(
-            color: AppPalette.canvasBg.withValues(alpha: 0.92),
-            border: Border.all(color: AppPalette.accent.withValues(alpha: 0.55)),
-            borderRadius: BorderRadius.circular(11),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                horizontal ? Icons.swap_horiz : Icons.swap_vert,
-                size: 13,
-                color: AppPalette.accent,
-              ),
-              const SizedBox(width: 4),
-              Text(
-                horizontal ? '横向' : '竖向',
-                style: TextStyle(fontSize: 10, color: AppPalette.accent),
-              ),
-            ],
-          ),
-        ),
-      ),
+    return ZoomAxisBadge(
+      horizontal: horizontal,
+      onTap: () {
+        final s = widget.sync;
+        if (s != null) {
+          s.toggleZoomHorizontal(_zoomAxisOwner);
+        } else {
+          setState(() => _localZoomHorizontal = !_localZoomHorizontal);
+        }
+        _pulseZoomBadge();
+      },
     );
   }
 
@@ -3739,9 +3733,9 @@ class _KlineChartState extends State<KlineChart> {
                   ),
                 ),
               ),
-            // 滚轮缩放方向标志：滚轮时出现，点一下切换横/竖。
-            // 滚轮缩放方向标志：常驻在顶边栏，滚轮时高亮一下，点它切换横/竖。
-            if (widget.interactive)
+            // 滚轮缩放方向标志：分窗/画板由顶栏胶囊承载（见 main.dart），
+            // 单图（sync=null）在内部右上角兜底显示；滚轮时亮出、2.4 秒后回落。
+            if (widget.interactive && widget.sync == null)
               Positioned(
                 right: widget.mobileLayout ? 88 : 176,
                 top: overlayTop,
@@ -11780,4 +11774,56 @@ class _LevelLineGate {
   /// 端点天然就是盖章框极点，故此处不再加顶点判定。
   bool acceptBuilding(int a, int b, {bool openTip = false}) =>
       _firstTime(a, b);
+}
+
+/// 滚轮缩放方向胶囊：横向 ↔ / 竖向 ↕，点一下切换。
+///
+/// 分窗/画板由顶栏胶囊承载；单图在内部右上角兜底使用。
+class ZoomAxisBadge extends StatelessWidget {
+  const ZoomAxisBadge({
+    super.key,
+    required this.horizontal,
+    required this.onTap,
+  });
+
+  /// true=横向，false=竖向。
+  final bool horizontal;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: horizontal
+          ? '滚轮缩放：横向（点一下切竖向）'
+          : '滚轮缩放：竖向（点一下切横向）',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Container(
+          height: 22,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          decoration: BoxDecoration(
+            color: AppPalette.canvasBg.withValues(alpha: 0.92),
+            border: Border.all(color: AppPalette.accent.withValues(alpha: 0.55)),
+            borderRadius: BorderRadius.circular(11),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                horizontal ? Icons.swap_horiz : Icons.swap_vert,
+                size: 13,
+                color: AppPalette.accent,
+              ),
+              const SizedBox(width: 4),
+              Text(
+                horizontal ? '横向' : '竖向',
+                style: TextStyle(fontSize: 10, color: AppPalette.accent),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

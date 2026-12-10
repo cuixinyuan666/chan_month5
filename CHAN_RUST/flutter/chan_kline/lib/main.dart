@@ -430,6 +430,9 @@ class _KlineHomePageState extends State<KlineHomePage>
   /// 层级分窗联动：所有窗共用同一份视口 / 主副比例 / 十字线 / as-of 缓存。
   /// 单图模式下不传给 KlineChart，行为与分窗上线前完全一致。
   final _chartSync = ChartSyncController();
+  /// 画板联动控制器：K线画板 / 分笔画板与顶栏方向胶囊共用；父 build 阶段
+  /// 子画板 State 尚未挂载，不能用 GlobalKey 取控制器。
+  final _boardSync = ChartSyncController();
   /// 步进序号：每次 `_stepIdx` 变化 +1，随 KlineChart 传入。
   /// 图表据此区分「步进」与「换股/换周期/重载」——只有步进才走
   /// 「保持最新 K 屏幕位置」的新口径（且需用户手动缩放/平移过）。
@@ -1691,6 +1694,7 @@ class _KlineHomePageState extends State<KlineHomePage>
     unawaited(_runToEndYinYang.dispose());
     _tooltipBridge.dispose();
     _chartSync.dispose();
+    _boardSync.dispose();
     _agentApiServer?.stop();
     super.dispose();
   }
@@ -4360,6 +4364,7 @@ class _KlineHomePageState extends State<KlineHomePage>
           if (_klineDrawBoardOpen && _klineDrawBoard != null)
             Positioned.fill(
               child: KlineDrawBoard(
+                externalSync: _boardSync,
                 model: _klineDrawBoard!,
                 bundle: _klineDrawBundle,
                 // 5m/15m 周期窗按本窗聚合 bars 重算缠论结构，
@@ -4394,6 +4399,7 @@ class _KlineHomePageState extends State<KlineHomePage>
               _tickDrawBundle != null)
             Positioned.fill(
               child: TickDrawBoard(
+                externalSync: _boardSync,
                 model: _tickDrawBoard!,
                 bundle: _tickDrawBundle!,
                 mainIndicators: _splitMainIndicators,
@@ -4663,6 +4669,29 @@ class _KlineHomePageState extends State<KlineHomePage>
     });
   }
 
+  /// 顶栏滚轮缩放方向胶囊：平时隐藏，任一窗滚轮后短暂亮出；点一下切横/竖。
+  /// 各窗方向独立，胶囊跟随最后交互的那窗。[sync] 取当前模式对应的联动控制器。
+  Widget _buildCaptionZoomAxisBadge(ChartSyncController? sync) {
+    if (sync == null) return const SizedBox.shrink();
+    return ListenableBuilder(
+      listenable: sync,
+      builder: (context, _) {
+        if (!sync.zoomBadgeVisible) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: ZoomAxisBadge(
+            horizontal: sync.zoomBadgeHorizontal,
+            onTap: () {
+              sync.toggleZoomHorizontal(sync.zoomBadgeOwner);
+              // 点按后重新亮一段时间，方向变化立即可见。
+              sync.pulseZoomBadge(sync.zoomBadgeOwner);
+            },
+          ),
+        );
+      },
+    );
+  }
+
   /// 标题条：左侧空白拖拽区 + 右侧 [恢复布局][设置][最小化][最大化][关闭]。
   ///
   /// 工具条化：整条作为 Column 第一行占位（不再叠在图表上），图表整体下移。
@@ -4685,6 +4714,7 @@ class _KlineHomePageState extends State<KlineHomePage>
               ),
             ),
           ),
+          _buildCaptionZoomAxisBadge(_boardSync),
           _buildDefaultDataButton('minute'),
           _buildDataSetDropdown('minute'),
           _CaptionBarButton(
@@ -4729,6 +4759,8 @@ class _KlineHomePageState extends State<KlineHomePage>
             ),
           ),
         ),
+        // 滚轮缩放方向胶囊：滚轮时亮出，点一下切横/竖（步退钮左侧）。
+        _buildCaptionZoomAxisBadge(_chartSync),
         // 步退至开始：回到首根 K（双向左箭头），与「步进至最后」成对。
         _CaptionBarButton(
           tooltip: '步退至开始',
@@ -4871,6 +4903,7 @@ class _KlineHomePageState extends State<KlineHomePage>
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
+        _buildCaptionZoomAxisBadge(_boardSync),
         _buildDefaultDataButton('tick'),
         _buildDataSetDropdown('tick'),
         _CaptionBarButton(
