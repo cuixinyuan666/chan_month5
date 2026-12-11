@@ -501,6 +501,8 @@ class _KlineHomePageState extends State<KlineHomePage>
   /// 静默播放：右边界长按触发的播放不弹「自动播放」胶囊；中间区域播放仍弹。
   bool _silentPlay = false;
   Timer? _playTimer;
+  /// 播放间隔（毫秒/根），落盘到 InteractionModeStore。
+  double _playIntervalMs = InteractionModeStore.playIntervalMs;
   /// 左边界长按：按住连续步退、松开即停。
   bool _stepBackHolding = false;
   Timer? _stepBackTimer;
@@ -1517,6 +1519,7 @@ class _KlineHomePageState extends State<KlineHomePage>
     setState(() {
       _interactionManualOverride = InteractionModeStore.manualOverride;
       _useAndroidInteraction = InteractionModeStore.resolveUseAndroidLogic();
+      _playIntervalMs = InteractionModeStore.playIntervalMs;
     });
   }
 
@@ -3931,7 +3934,7 @@ class _KlineHomePageState extends State<KlineHomePage>
     _rebuildCombine();
     if (!mounted || !_playing) return;
     final elapsed = sw.elapsedMilliseconds;
-    final wait = math.max(16, 120 - elapsed);
+    final wait = math.max(16, (_playIntervalMs - elapsed).round());
     _playTimer = Timer(Duration(milliseconds: wait), () {
       unawaited(_playNextTick());
     });
@@ -4669,6 +4672,48 @@ class _KlineHomePageState extends State<KlineHomePage>
     });
   }
 
+  /// 播放速度拉条：仅播放中显示在方向胶囊左边，拖动即改每根间隔并落盘。
+  Widget _buildPlaySpeedSlider() {
+    if (!_playing) return const SizedBox.shrink();
+    final seconds = (_playIntervalMs / 1000).toStringAsFixed(1);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.speed, size: 14, color: AppPalette.accent),
+          SizedBox(
+            width: 104,
+            child: SliderTheme(
+              data: SliderThemeData(
+                overlayShape: SliderComponentShape.noOverlay,
+                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+                trackHeight: 2,
+              ),
+              child: Slider(
+                value: _playIntervalMs,
+                min: InteractionModeStore.playIntervalMsMin,
+                max: InteractionModeStore.playIntervalMsMax,
+                label: '$seconds 秒/根',
+                onChanged: (v) {
+                  setState(() => _playIntervalMs = v);
+                  unawaited(InteractionModeStore.savePlayIntervalMs(v));
+                },
+              ),
+            ),
+          ),
+          SizedBox(
+            width: 44,
+            child: Text(
+              '$seconds 秒/根',
+              style: TextStyle(fontSize: 10, color: AppPalette.accent),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   /// 顶栏滚轮缩放方向胶囊：平时隐藏，任一窗滚轮后短暂亮出；点一下切横/竖。
   /// 各窗方向独立，胶囊跟随最后交互的那窗。[sync] 取当前模式对应的联动控制器。
   Widget _buildCaptionZoomAxisBadge(ChartSyncController? sync) {
@@ -4759,6 +4804,8 @@ class _KlineHomePageState extends State<KlineHomePage>
             ),
           ),
         ),
+        // 播放速度拉条：仅播放中显示，位于方向胶囊左边。
+        _buildPlaySpeedSlider(),
         // 滚轮缩放方向胶囊：滚轮时亮出，点一下切横/竖（步退钮左侧）。
         _buildCaptionZoomAxisBadge(_chartSync),
         // 步退至开始：回到首根 K（双向左箭头），与「步进至最后」成对。

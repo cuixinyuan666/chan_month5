@@ -10,7 +10,19 @@ abstract final class InteractionModeStore {
   /// null = 自动（Android 用安卓逻辑，其它用桌面逻辑）
   static bool? _manualAndroidLogic;
 
+  /// 播放间隔（毫秒/根）：越小越快、越大越慢。
+  /// 最快 240ms/根（即旧版 0.5× 那档），最慢 10000ms/根（约 10 秒一根）。
+  static double _playIntervalMs = 1000;
+
+  static const double playIntervalMsMin = 240;
+  static const double playIntervalMsMax = 10000;
+
   static bool? get manualOverride => _manualAndroidLogic;
+
+  static double get playIntervalMs => _playIntervalMs;
+
+  static double clampPlayIntervalMs(double v) =>
+      v.clamp(playIntervalMsMin, playIntervalMsMax).toDouble();
 
   static Future<void> load() async {
     try {
@@ -24,6 +36,24 @@ abstract final class InteractionModeStore {
       } else {
         _manualAndroidLogic = v == true;
       }
+      final iv = obj['play_interval_ms'];
+      if (iv is num) {
+        _playIntervalMs = clampPlayIntervalMs(iv.toDouble());
+      }
+    } catch (_) {}
+  }
+
+  static Future<void> savePlayIntervalMs(double intervalMs) async {
+    _playIntervalMs = clampPlayIntervalMs(intervalMs);
+    try {
+      final f = await _file();
+      final map = <String, dynamic>{
+        if (_manualAndroidLogic != null) 'useAndroidLogic': _manualAndroidLogic,
+        'play_interval_ms': _playIntervalMs,
+      };
+      await f.writeAsString(
+        const JsonEncoder.withIndent('  ').convert(map),
+      );
     } catch (_) {}
   }
 
@@ -31,10 +61,10 @@ abstract final class InteractionModeStore {
     _manualAndroidLogic = useAndroidLogic;
     try {
       final f = await _file();
-      final map = <String, dynamic>{};
-      if (useAndroidLogic != null) {
-        map['useAndroidLogic'] = useAndroidLogic;
-      }
+      final map = <String, dynamic>{
+        if (useAndroidLogic != null) 'useAndroidLogic': useAndroidLogic,
+        'play_interval_ms': _playIntervalMs,
+      };
       await f.writeAsString(
         const JsonEncoder.withIndent('  ').convert(map),
       );
