@@ -6534,6 +6534,10 @@ class _KlineCompositePainter extends CustomPainter {
   }
 
   /// 未盖章腿的开口动态 K：锚定极点 → [poleIdx..asOf] 内方向极值（首次）。
+  ///
+  /// 价位取方向极值，**右端取当前根 asOf**（2026-12-11 用户确认）：
+  /// 这根是末根进行中 K，跨度停在极值那根会让本层末框、末根落在过去的日期，
+  /// K2 / K3 时间线与 K0 / K1 错开（002269 日线 K0 idx=20：K2 停在 19）。
   K1Bar? _openEndedDynamicLeg({
     required int idx,
     required int dir,
@@ -6565,11 +6569,12 @@ class _KlineCompositePainter extends CustomPainter {
     if (extremeIdx == null || extremePrice == null || extremeIdx <= poleIdx) {
       return null;
     }
+    final endX = extremeIdx > asOf ? extremeIdx : asOf;
     return K1Bar(
       idx: idx,
       dir: dir,
       x1: poleIdx,
-      x2: extremeIdx,
+      x2: endX,
       open: polePrice,
       high: polePrice > extremePrice ? polePrice : extremePrice,
       low: polePrice < extremePrice ? polePrice : extremePrice,

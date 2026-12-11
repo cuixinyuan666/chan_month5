@@ -913,13 +913,16 @@ List<K1Bar> buildPreFirstDynamicK1Bars({
   }
   if (extremeIdx == null || extremePrice == null) return [head];
 
+  // 末根进行中 K 的右端必须跟到当前根（2026-12-11 用户确认）：
+  // 跨度停在「极值所在 K」会让本层末根落在过去的日期，与 K0 / K1 的时间线错开。
+  final endX = extremeIdx > asOf ? extremeIdx : asOf;
   return [
     head,
     K1Bar(
       idx: 1,
       dir: fx == 'TOP' ? -1 : 1,
       x1: x2,
-      x2: extremeIdx,
+      x2: endX,
       open: fx == 'TOP' ? first.high : first.low,
       high: fx == 'TOP' ? first.high : extremePrice,
       low: fx == 'TOP' ? extremePrice : first.low,
@@ -1015,11 +1018,13 @@ K1Bar? buildPreFirstSingleHeadBar({
   final hi = begin.price > end.price ? begin.price : end.price;
   final lo = begin.price < end.price ? begin.price : end.price;
   final tail = close ?? bars[asOf < bars.length ? asOf : bars.length - 1].close;
+  // 末根进行中 K 的右端必须跟到当前根（2026-12-11 用户确认），不能停在极值那根。
+  final endX = end.idx > asOf ? end.idx : asOf;
   return K1Bar(
     idx: 0,
     dir: top ? -1 : 1,
     x1: begin.idx,
-    x2: end.idx,
+    x2: endX,
     open: begin.price,
     high: hi,
     low: lo,

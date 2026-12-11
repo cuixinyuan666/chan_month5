@@ -241,11 +241,13 @@ class LevelProbe {
     if (extremeIdx == null || extremePrice == null || extremeIdx <= poleIdx) {
       return null;
     }
+    // 末根进行中 K 的右端跟到当前根（2026-12-11 用户确认），与 painter 同口径。
+    final endX = extremeIdx > asOfX ? extremeIdx : asOfX;
     return K1Bar(
       idx: idx,
       dir: dir,
       x1: poleIdx,
-      x2: extremeIdx,
+      x2: endX,
       open: polePrice,
       high: polePrice > extremePrice ? polePrice : extremePrice,
       low: polePrice < extremePrice ? polePrice : extremePrice,
