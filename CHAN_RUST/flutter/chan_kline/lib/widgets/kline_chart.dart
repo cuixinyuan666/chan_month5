@@ -1044,9 +1044,6 @@ class _KlineChartState extends State<KlineChart> {
   /// 在 build 期间直接 notify 会撞「setState during build」）。
   void _scheduleCrosshairBroadcast() {
     if (widget.sync == null) return;
-    // Ctrl 冻结：本窗只移线不换数据，其余窗保持冻结那一刻的位置与数据，
-    // 不发广播（否则别的窗会跟着新 barIdx 重算 as-of，冻结就失效了）。
-    if (_crosshairFrozen) return;
     if (_crosshairBroadcastScheduled) return;
     _crosshairBroadcastScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1064,8 +1061,6 @@ class _KlineChartState extends State<KlineChart> {
   void _publishCrosshairNow() {
     final s = widget.sync;
     if (s == null || !_iAmCrosshairOwner) return;
-    // 冻结期间只动本窗的线，不把新位置广播出去，避免其余窗重算 as-of。
-    if (_crosshairFrozen) return;
     final on = _crosshairEnabled && _crosshairBarIdx != null;
     if (!on) {
       _iAmCrosshairOwner = false;
@@ -1087,7 +1082,17 @@ class _KlineChartState extends State<KlineChart> {
       tooltip: (s.crosshairTooltip ||
               _crosshairMode == CrosshairMode.withTooltip) &&
           !(widget.tooltipBridge?.tooltipSuppressed ?? false),
+      // Ctrl 冻结：线照常广播给其余窗（各窗同步跟手），数据与面板由各窗自己冻住。
+      dataFrozen: _crosshairFrozen,
+      frozenTimeMs: _frozenBarTimeMs(),
     );
+  }
+
+  /// 冻结那根 K 的时间戳：被动窗按时刻对齐各自的 as-of 与面板行。
+  int? _frozenBarTimeMs() {
+    final i = _frozenBarIdx;
+    if (i == null || widget.bars.isEmpty) return null;
+    return widget.bars[i.clamp(0, widget.bars.length - 1)].timeMs;
   }
 
   double? _crosshairPriceNow() {
@@ -1127,6 +1132,9 @@ class _KlineChartState extends State<KlineChart> {
       _crosshairBarIdx = null;
       return;
     }
+    // Ctrl 冻结要跟着联动走：主窗冻结那一刻广播出来，本窗自己拍一份
+    // as-of 与面板行快照；线仍然跟主窗实时移动（下面照常写 barIdx/X/Y）。
+    _applySyncedDataFreeze();
     final plotH = math.max(1.0, contentBottom - plotTop);
     // 信息开关跟着共用状态走：鼠标还没进本窗时，本窗也要知道信息开着，
     // 否则鼠标一进来就按「只有十字线」广播，把面板关掉。
@@ -1154,6 +1162,33 @@ class _KlineChartState extends State<KlineChart> {
         ? plotTop + plotH / 2
         : priceRange.yOf(price, plotTop, plotH);
     _crosshairY = y.clamp(plotTop, contentBottom).toDouble();
+  }
+
+  /// 被动窗按联动广播同步 Ctrl 冻结开关（只在 build 里直接写字段，不 setState）。
+  ///
+  /// 冻结点按时刻对齐：各窗 bars 同源同长，时刻一定对得上；拍快照的顺序是
+  /// 「先置位 → 再算行」，否则 [_tooltipRowsForBar] 会用旧 as-of 算面板。
+  void _applySyncedDataFreeze() {
+    final s = widget.sync;
+    if (s == null) return;
+    final frozenTimeMs = s.crosshairFrozenTimeMs;
+    if (!s.crosshairDataFrozen || frozenTimeMs == null) {
+      if (_crosshairFrozen) {
+        _crosshairFrozen = false;
+        _frozenBarIdx = null;
+        _frozenAsOf = null;
+        _frozenRows = null;
+        _crosshairCtrlDrag = false;
+      }
+      return;
+    }
+    if (_crosshairFrozen && _frozenAsOf != null) return;
+    final fi = barIndexAtTimeMs(widget.bars, frozenTimeMs);
+    final bar = widget.bars[fi.clamp(0, widget.bars.length - 1)];
+    _crosshairFrozen = true;
+    _frozenBarIdx = fi;
+    _frozenAsOf = bar.idx;
+    _frozenRows = _tooltipRowsForBar(fi);
   }
 
   @override
@@ -1684,6 +1719,8 @@ class _KlineChartState extends State<KlineChart> {
     if (rebuild) {
       _publishTooltipToBridge();
       _scheduleRedraw();
+      // 立刻把「已冻结」广播出去，其余窗当下就冻住，不等下一次移线。
+      _scheduleCrosshairBroadcast();
     }
   }
 
@@ -2479,6 +2516,8 @@ class _KlineChartState extends State<KlineChart> {
           matchMode: widget.crosshairMatchMode,
           barTimeMs: _crosshairTimeMsNow(),
           tooltip: showTip,
+          dataFrozen: _crosshairFrozen,
+          frozenTimeMs: _frozenBarTimeMs(),
         );
       }
     }
