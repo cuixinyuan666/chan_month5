@@ -1164,13 +1164,48 @@ List<K1Bar> appendDynamicLegs({
     if (l.x2 > chainEnd) chainEnd = l.x2;
     chainIdx.add(l.idx);
   }
-  return <K1Bar>[
+  final merged = <K1Bar>[
     for (final u in units)
       if (u.idx < 2) u,
     ...chain,
     for (final u in units)
       if (u.idx >= 2 && u.x1 >= chainEnd && !chainIdx.contains(u.idx)) u,
   ];
+  return clampUnitSpans(merged);
+}
+
+/// 单元序列「时间不相交」收口（2026-12-11 根除 K3 idx=1/2 时间错位）。
+///
+/// 展示轨由三种来源拼成（引擎单元、父层首框重算的 idx=0/1、续接腿 idx≥2），
+/// 拼接处若不校验，后一根的起点可能落在前一根内部——最典型的是某层只有 2 根引擎
+/// 单元、第 2 根还在进行中：它的跨度盖到 asOf，而续接腿从右组极点起，直接插进它里面，
+/// 画出来就是「idx=1 时间被拉长 + idx=2 与之重叠」。
+///
+/// 这里统一按 x1 升序逐对收口：`前一根.x2` 不得大于 `后一根.x1`，越界就把前一根右端
+/// 收到后一根起点（只改时间跨度，不动开高低收）。全层同构，合并框轨与蜡烛轨共用。
+List<K1Bar> clampUnitSpans(List<K1Bar> units) {
+  if (units.length < 2) return units;
+  final out = <K1Bar>[...units];
+  var changed = false;
+  for (var i = 0; i + 1 < out.length; i++) {
+    final cur = out[i];
+    final next = out[i + 1];
+    if (cur.x2 <= next.x1) continue;
+    final x2 = next.x1 > cur.x1 ? next.x1 : cur.x1;
+    out[i] = K1Bar(
+      idx: cur.idx,
+      dir: cur.dir,
+      x1: cur.x1,
+      x2: x2,
+      open: cur.open,
+      high: cur.high,
+      low: cur.low,
+      close: cur.close,
+      confirmX: cur.confirmX,
+    );
+    changed = true;
+  }
+  return changed ? out : units;
 }
 
 /// 末根动态腿（idx≥2 且 confirmX > asOf）的收盘随上一窗口最新一根 K 的收盘变

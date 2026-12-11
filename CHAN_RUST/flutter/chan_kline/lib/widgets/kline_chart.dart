@@ -5192,10 +5192,12 @@ class _KlineCompositePainter extends CustomPainter {
       return null;
     }
     final parent = _displayCombineFrames(kn - 1);
-    if (_dropDegenerateSeed(engineUnits).length > 1 &&
-        !_preFirstParentStampRevoked(parent)) {
-      return null;
-    }
+    if (parent.isEmpty) return null;
+    // 首分型前一律走统一取轨（父层首框 → 右组 → 续接腿）；引擎已有 3 根及以上才交回
+    // 引擎单元（标准三元素分型至少需要 3 个合并组，≤2 根不可能已正式成立分型）。
+    // 2026-12-11 根除 K3 idx=1/2 时间错位：原先按「>1 根」分叉，2 根时走「rebase 首根 +
+    // 追加腿」，腿插进进行中的 idx=1（25..177）里，出现 25..177 与 114..177 重叠。
+    if (_dropDegenerateSeed(engineUnits).length > 2) return null;
     // 首根开/收：上一层框内第一根 K 的开、最后一根 K 的收（K1 的上一层是 K0 原始 K，不必另取）。
     double? headOpen;
     double? headClose;
@@ -5229,18 +5231,6 @@ class _KlineCompositePainter extends CustomPainter {
     );
   }
 
-  /// 上一层展示首框的二元素章是否已被否定（2026-12-06 用户明确 · 全层同构）。
-  ///
-  /// 判据：首框仍处首分型前（`beforeFirstStandardFx=true`）且当前无 TOP/BOTTOM 章
-  /// （二元素章被顶后创新高 / 底后创新低否定，首框并回一大框、章消失）。
-  /// 此时内核冻结的本层第 2 个单元属「已否定章的残留」，本层应回到统一取轨。
-  bool _preFirstParentStampRevoked(List<KlineCombineFrame> parent) {
-    if (parent.isEmpty) return false;
-    final head = parent.first;
-    if (!head.beforeFirstStandardFx) return false;
-    return fxIsUnknownCodeUnit(head.fx);
-  }
-
   /// 本层首根 K（idx=0）按**父层展示轨首框**重算跨度与高/低
   /// （2026-12-06 用户明确 · 全层同构）。
   ///
@@ -5253,9 +5243,8 @@ class _KlineCompositePainter extends CustomPainter {
   /// 002003 1m K0 idx=105 复现：父层 K1 首框已并成 `0..104`（h=12.33）并盖 TOP 章，
   /// 但 K2 引擎首单元仍是 idx=58 时冻结的 `0..44`（h=11.97）→ 首根 K 最高价错误。
   ///
-  /// 重算 idx=0 的跨度与高/开/低/收，以及 idx=1（首框真实极值 → 右组真实反向极值，
-  /// 与 [buildPreFirstSecondBar] 同一口径，2026-12-07 用户明确 · 全层同构）；
-  /// idx=2 及以后（续接腿）不动。
+  /// 重算 idx=0 的跨度与高/开/低/收；idx=1 及以后不动（2026-12-11 起首分型前的
+  /// idx=1/续接腿统一由 [buildPreFirstUnifiedUnits] 生成，这里不再重写，避免两套写法打架）。
   List<K1Bar> _rebaseHeadOnParentFrame(
     List<K1Bar> units, {
     required int unitLevel,
@@ -5296,14 +5285,10 @@ class _KlineCompositePainter extends CustomPainter {
       headOpen ??= c.open;
       headClose = c.close;
     }
-    // idx=1 同样按当前父层首框重算（2026-12-07 用户明确）：引擎冻结的旧 idx=1 的
-    // 右组起点仍是旧段（002003 1m K0 idx=105：K2 idx=1 low 显示 11.94 = 第 55 根），
-    // 与父层首框当前形态脱节。重算不出（右组未成形等）时沿用引擎值，不抛。
+    // idx=1 不再在这里重写（2026-12-11 根除 K3 时间错位）：首分型前本层一律走
+    // [buildPreFirstUnifiedUnits]，idx=1 由父层首框 + 右组口径直接生成；首分型后
+    // idx=1 是引擎正式单元，不能被父层首框覆盖。两套写法同时存在会互相打架。
     final rest = units.skip(1).toList();
-    if (rest.isNotEmpty && rest.first.idx == 1) {
-      final second = _k2SecondDynamicBar(unitLevel, asOf ?? bars.last.idx, tail: true);
-      if (second != null) rest[0] = second;
-    }
     final u = units.first;
     return <K1Bar>[
       K1Bar(
