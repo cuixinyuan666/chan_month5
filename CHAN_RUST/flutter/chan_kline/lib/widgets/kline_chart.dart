@@ -1710,12 +1710,21 @@ class _KlineChartState extends State<KlineChart> {
     }
     if (_crosshairFrozen) return;
     if (!_crosshairEnabled || _crosshairBarIdx == null) return;
-    // 先拍行快照再置位，否则 _tooltipRowsForBar 会读回空快照。
-    final rows = _tooltipRowsForBar(_crosshairBarIdx!);
+    // 联动里已经有冻结点：跨窗进来（或本窗还没冻上）必须对齐那个时刻，
+    // 不能按鼠标当前所在根另起一份，否则跨窗读取会「回到当下」。
+    final s = widget.sync;
+    final remoteMs = s != null && s.crosshairDataFrozen
+        ? s.crosshairFrozenTimeMs
+        : null;
+    final int frozenIdx = remoteMs != null
+        ? barIndexAtTimeMs(widget.bars, remoteMs)
+        : _crosshairBarIdx!;
+    // 先置位再算行：_tooltipRowsForBar 内部按冻结 as-of 取数。
     _crosshairFrozen = true;
-    _frozenBarIdx = _crosshairBarIdx;
-    _frozenAsOf = _crosshairBarIdx == null ? null : _crosshairAsOfIdx();
-    _frozenRows = rows;
+    _frozenBarIdx = frozenIdx;
+    _frozenAsOf =
+        widget.bars[frozenIdx.clamp(0, widget.bars.length - 1)].idx;
+    _frozenRows = _tooltipRowsForBar(frozenIdx);
     if (rebuild) {
       _publishTooltipToBridge();
       _scheduleRedraw();
@@ -1956,7 +1965,21 @@ class _KlineChartState extends State<KlineChart> {
   /// 单图（displayLevel 为空）仍聚合全部层级。
   List<CrosshairTooltipRow> _tooltipRowsForBar(int barIdx) {
     // Ctrl 冻结：面板内容整体停在冻结那一刻，竖线移动也不重算。
-    if (_crosshairFrozen && _frozenRows != null) return _frozenRows!;
+    if (_crosshairFrozen) {
+      if (_frozenRows != null) return _frozenRows!;
+      // 快照还没拍（被动窗刚接手）：按冻结点补算一次并缓存，
+      // 保证跨窗读取拿到的始终是那个历史时刻的行，而不是鼠标当前根。
+      final fi = _frozenBarIdx;
+      if (fi != null) {
+        _frozenRows = _tooltipRowsAt(fi);
+        return _frozenRows!;
+      }
+    }
+    return _tooltipRowsAt(barIdx);
+  }
+
+  /// 某一根的完整行（含层过滤）：单图聚合全部层级，分窗只留本层。
+  List<CrosshairTooltipRow> _tooltipRowsAt(int barIdx) {
     final rows = _tooltipRowsAllLevels(barIdx);
     final lv = widget.displayLevel;
     if (lv != null) return crosshairRowsForLevel(rows, lv);
