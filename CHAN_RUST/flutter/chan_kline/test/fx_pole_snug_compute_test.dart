@@ -498,6 +498,31 @@ void main() {
       expect(groupIds, isNotEmpty);
       expect(groupIds.every((g) => g == 0 || g == 1), isTrue);
 
+      // 主图绘图入口（slot）与轨迹同源：价一致、span == 该柱轨迹 groupId
+      for (var i = 0; i < bars.length; i++) {
+        final x = bars[i].idx;
+        final slot = bottomSnugSlot(
+          calcBottomSnugGroupsForLevel(
+            displayKn: 0,
+            bars: bars,
+            k0Confirms: k0,
+            levels: levels,
+            asOf: x,
+          ),
+          atX: x,
+          focusX: x,
+        );
+        final sample = traj[i];
+        if (sample == null) {
+          expect(slot.price, isNull, reason: 'bar $x 轨迹空，slot 价也必须空');
+          expect(slot.span, -1, reason: 'bar $x 轨迹空，slot span 必须为 -1');
+        } else {
+          expect(slot.price, isNotNull, reason: 'bar $x 有轨迹值，slot 必须出价');
+          expect(slot.price!, closeTo(sample.price, 1e-12), reason: 'bar $x 价不一致');
+          expect(slot.span, sample.groupId, reason: 'bar $x span 与 groupId 不一致');
+        }
+      }
+
       // asOf 截断：右侧必须为 null
       final trajAsOf = calcBottomSnugTrajectorySeries(
         displayKn: 0,

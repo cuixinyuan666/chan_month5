@@ -22,6 +22,9 @@ const List<int> _dknList = [0, 1, 2, 3];
 const List<String> _snugKeys = [
   'fx_bottom_snug_price',
   'fx_top_snug_price',
+  // span = 父段标记，主图断线判据；必须与价同源写入
+  'fx_bottom_snug_span',
+  'fx_top_snug_span',
 ];
 
 /// 把 [base] 的父层（level==1 = K1连线）替换为按 [kSegLen] 首尾相接的合成段
