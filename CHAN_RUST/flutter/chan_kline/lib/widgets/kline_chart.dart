@@ -6939,11 +6939,34 @@ class _KlineCompositePainter extends CustomPainter {
     required List<int> spans,
     required int displayKn,
   }) {
+    _paintSlotTrajectory(
+      canvas,
+      w,
+      plotTop,
+      plotH,
+      slotW,
+      prices: prices,
+      spans: spans,
+      color: ChartLevelLineStyle.forDisplayKn(displayKn).color,
+    );
+  }
+
+  /// 通用槽位轨迹：逐柱取「同一数据入口」的价，span 变即断线。
+  void _paintSlotTrajectory(
+    Canvas canvas,
+    double w,
+    double plotTop,
+    double plotH,
+    double slotW, {
+    required List<double?> prices,
+    required List<int> spans,
+    required Color color,
+    double strokeWidth = 1.2,
+  }) {
     if (bars.isEmpty || prices.isEmpty) return;
-    final style = ChartLevelLineStyle.forDisplayKn(displayKn);
     final paint = Paint()
-      ..color = style.color
-      ..strokeWidth = 1.2
+      ..color = color
+      ..strokeWidth = strokeWidth
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
@@ -7099,6 +7122,8 @@ class _KlineCompositePainter extends CustomPainter {
   }
 
   /// 主图 K{n}顶底对弦线（两顶线 + 两底线）。方案B：kn==displayKn。
+  /// 历史轨迹直接读十字信息同一入口（featureLookup 槽位），换版断开；
+  /// 当前组仍画点虚线延长射线。
   void _drawFxQuadPair(
     Canvas canvas,
     double w,
@@ -7116,6 +7141,46 @@ class _KlineCompositePainter extends CustomPainter {
     final k0 = asOf != null
         ? (zsAsOfBundle?.k0Confirms ?? const <K0ConfirmSignal>[])
         : k0ConfirmSignals;
+    final base = ChartLevelLineStyle.forDisplayKn(displayKn).color;
+
+    // 1) 历史轨迹：顶弦、底弦各一条，逐柱读同一入口，跨版断开
+    final topPrices = <double?>[];
+    final topSpans = <int>[];
+    final botPrices = <double?>[];
+    final botSpans = <int>[];
+    for (final b in bars) {
+      final sub = featureLookup.at(b.idx)?['sub'];
+      final tp = sub is Map ? sub['fx_quad_top_price_$displayKn'] : null;
+      final ts = sub is Map ? sub['fx_quad_top_span_$displayKn'] : null;
+      final bp = sub is Map ? sub['fx_quad_bottom_price_$displayKn'] : null;
+      final bs = sub is Map ? sub['fx_quad_bottom_span_$displayKn'] : null;
+      topPrices.add(tp is num ? tp.toDouble() : null);
+      topSpans.add(ts is int ? ts : -1);
+      botPrices.add(bp is num ? bp.toDouble() : null);
+      botSpans.add(bs is int ? bs : -1);
+    }
+    _paintSlotTrajectory(
+      canvas,
+      w,
+      plotTop,
+      plotH,
+      slotW,
+      prices: topPrices,
+      spans: topSpans,
+      color: base,
+    );
+    _paintSlotTrajectory(
+      canvas,
+      w,
+      plotTop,
+      plotH,
+      slotW,
+      prices: botPrices,
+      spans: botSpans,
+      color: base.withValues(alpha: 0.6),
+    );
+
+    // 2) 当前组：顶线/底线向右延长（点虚线）
     final poles = collectLevelFxPoles(
       displayKn: displayKn,
       bars: bars,
@@ -7123,10 +7188,9 @@ class _KlineCompositePainter extends CustomPainter {
       levels: lv,
       asOf: asOf,
     );
-    final focusX = asOf;
     final rays = selectFxExtendRays(
       calcAllQuadGroups(poles),
-      focusX: focusX,
+      focusX: asOf,
     );
     for (final ray in rays) {
       _paintFxExtendRay(

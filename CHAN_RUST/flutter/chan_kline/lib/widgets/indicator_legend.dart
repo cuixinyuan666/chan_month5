@@ -242,9 +242,19 @@ List<IndicatorLegendGroup> buildIndicatorLegends({
         ]));
       case MainIndicatorKind.fxQuadPair:
         final c = ChartLevelLineStyle.forDisplayKn(m.kn).color;
+        final qStyle = ChartLevelLineStyle.forDisplayKn(m.kn);
         out.add(IndicatorLegendGroup(m.label, [
-          LegendLine('顶线', color: c, dashPattern: LegendDash.dash),
-          LegendLine('底线', color: c, dashPattern: LegendDash.dash),
+          LegendLine('顶弦轨迹', color: c, dashPattern: LegendDash.solid),
+          LegendLine(
+            '底弦轨迹',
+            color: c.withValues(alpha: 0.6),
+            dashPattern: LegendDash.solid,
+          ),
+          LegendLine(
+            '动态线',
+            color: c.withValues(alpha: qStyle.buildingAlpha),
+            dashPattern: LegendDash.extendDot,
+          ),
         ]));
       case MainIndicatorKind.stepRhythm:
         final pts = stepRhythmByKn[m.kn] ?? const <StepRhythmLinePoint>[];
