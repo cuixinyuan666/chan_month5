@@ -5,7 +5,7 @@ import '../models/kline_bar.dart';
 import '../models/level_models.dart';
 import 'chart_view_compute.dart';
 
-/// Kn三型平移线 / Kn四型对线：确认分型极点几何（纯 Flutter）。
+/// K{n}三极平行线 / K{n}顶底对弦线：确认分型极点几何（纯 Flutter）。
 ///
 /// 方案B全层同构：displayKn → K0=`k0Confirms`；Kn≥1 → `levels[level==displayKn].confirms`
 /// 确认序滑动窗（三型3 / 四型4）；绘制默认只显最新窗，十字则显近邻窗；tip 同口径。
@@ -51,12 +51,16 @@ class FxExtendGroup {
   final int poleMaxX;
   final int confirmMax;
   final List<FxExtendRay> rays;
+  /// 归属标记（贴合线用父段 idx；其它指标默认 -1）：
+  /// 绘制侧据此判断「相邻两柱是否同一段」，跨段不连线。
+  final int tag;
 
   const FxExtendGroup({
     required this.poleMinX,
     required this.poleMaxX,
     required this.confirmMax,
     required this.rays,
+    this.tag = -1,
   });
 
   int get midX => (poleMinX + poleMaxX) ~/ 2;
@@ -137,7 +141,57 @@ List<FxPole> collectLevelFxPoles({
   return out;
 }
 
-/// 三型平移：取 [poles] 前三极点须两同+一异；两同定斜率，过异型向右。
+/// 对弦平移线：取 [poles] 前三极点须交替（T-B-T 或 B-T-B）；ab斜率平移到c点。
+FxExtendRay? calcChordTranslatedRay(List<FxPole> poles) {
+  if (poles.length < 3) return null;
+  final win = poles.sublist(0, 3);
+  // 必须交替：T-B-T 或 B-T-B
+  if (win[0].fx == win[1].fx || win[1].fx == win[2].fx) return null;
+  
+  // a = win[0], b = win[1], c = win[2]
+  final a = win[0];
+  final b = win[1];
+  final c = win[2];
+  
+  final dx = (b.x - a.x).toDouble();
+  if (dx.abs() < 1) return null;
+  final slope = (b.price - a.price) / dx;
+  
+  return FxExtendRay(
+    x0: c.x.toDouble(),
+    y0: c.price,
+    slope: slope,
+    kind: 'chordTranslated',
+  );
+}
+
+/// 对弦平移线：滑动窗长 3 → 窗组列表。
+List<FxExtendGroup> calcAllChordTranslatedGroups(List<FxPole> poles) {
+  if (poles.length < 3) return const [];
+  final out = <FxExtendGroup>[];
+  for (var i = 0; i + 3 <= poles.length; i++) {
+    final win = poles.sublist(i, i + 3);
+    final r = calcChordTranslatedRay(win);
+    if (r == null) continue;
+    var lo = win.first.x;
+    var hi = win.first.x;
+    var cMax = win.first.confirmX;
+    for (final p in win) {
+      lo = math.min(lo, p.x);
+      hi = math.max(hi, p.x);
+      cMax = math.max(cMax, p.confirmX);
+    }
+    out.add(FxExtendGroup(
+      poleMinX: lo,
+      poleMaxX: hi,
+      confirmMax: cMax,
+      rays: [r],
+    ));
+  }
+  return out;
+}
+
+/// 三极平行：取 [poles] 前三极点须两同+一异；两同定斜率，过异型向右。
 FxExtendRay? calcTripleParallelRay(List<FxPole> poles) {
   if (poles.length < 3) return null;
   final win = poles.sublist(0, 3);
@@ -166,7 +220,7 @@ FxExtendRay? calcTripleParallelRay(List<FxPole> poles) {
   );
 }
 
-/// 三型：滑动窗长 3 → 窗组列表。
+/// 三极平行：滑动窗长 3 → 窗组列表。
 List<FxExtendGroup> calcAllTripleGroups(List<FxPole> poles) {
   if (poles.length < 3) return const [];
   final out = <FxExtendGroup>[];
@@ -198,7 +252,7 @@ List<FxExtendRay> calcAllTripleParallelRays(List<FxPole> poles) {
   ];
 }
 
-/// 四型对线：取 [poles] 前四中两顶、两底。
+/// 顶底对弦：取 [poles] 前四中两顶、两底。
 List<FxExtendRay> calcQuadPairRays(List<FxPole> poles) {
   if (poles.length < 4) return const [];
   final win = poles.sublist(0, 4);
@@ -232,7 +286,7 @@ List<FxExtendRay> calcQuadPairRays(List<FxPole> poles) {
   return out;
 }
 
-/// 四型：滑动窗长 4 → 窗组列表。
+/// 顶底对弦：滑动窗长 4 → 窗组列表（tag = 窗起点下标）。
 List<FxExtendGroup> calcAllQuadGroups(List<FxPole> poles) {
   if (poles.length < 4) return const [];
   final out = <FxExtendGroup>[];
@@ -253,6 +307,7 @@ List<FxExtendGroup> calcAllQuadGroups(List<FxPole> poles) {
       poleMaxX: hi,
       confirmMax: cMax,
       rays: rays,
+      tag: i,
     ));
   }
   return out;
@@ -343,7 +398,7 @@ double rayPriceAt(FxExtendRay ray, int atX) {
   return ray.y0 + ray.slope * (atX - ray.x0);
 }
 
-/// tip：三型延长线在 [atX] 的价格（近邻窗）；无则 null。
+/// tip：三极平行延长线在 [atX] 的价格（近邻窗）；无则 null。
 double? triplePriceReadout(
   List<FxExtendGroup> groups, {
   required int atX,
@@ -354,21 +409,210 @@ double? triplePriceReadout(
   return rayPriceAt(sel.first.rays.first, atX);
 }
 
-/// tip：四型顶/底延长线在 [atX] 的价格。
+/// 十字信息同源的三极平行线历史轨迹点（对齐 [bars] 下标）。
+/// [groupId] 标识当步选中的三极窗组，相邻柱切窗时用于断开伪斜线。
+class TripleTrajectoryPoint {
+  final double price;
+  final int groupId;
+
+  const TripleTrajectoryPoint({
+    required this.price,
+    required this.groupId,
+  });
+}
+
+/// 按 bar 下标计算与十字信息 `fx_triple_price_$displayKn` 完全同源的历史轨迹序列。
+/// 返回列表长度等于 `bars.length`；无三极窗组或 `bar.idx > asOf` 时对应位为 `null`。
+List<TripleTrajectoryPoint?> calcTripleTrajectorySeries({
+  required int displayKn,
+  required List<KlineBar> bars,
+  List<K0ConfirmSignal> k0Confirms = const [],
+  List<LevelBundle> levels = const [],
+  int? asOf,
+}) {
+  if (bars.isEmpty) return const [];
+  final allPoles = collectLevelFxPoles(
+    displayKn: displayKn,
+    bars: bars,
+    k0Confirms: k0Confirms,
+    levels: levels,
+    asOf: asOf,
+  );
+  if (allPoles.length < 3) {
+    return List<TripleTrajectoryPoint?>.filled(bars.length, null);
+  }
+
+  final out = List<TripleTrajectoryPoint?>.filled(bars.length, null);
+  var poleEnd = 0;
+  var scannedWindows = 0;
+  final groups = <FxExtendGroup>[];
+  var maxPoleMaxX = -1;
+  var bestAfterMaxIdx = -1;
+  int? prevBarIdx;
+
+  void resetState() {
+    poleEnd = 0;
+    scannedWindows = 0;
+    groups.clear();
+    maxPoleMaxX = -1;
+    bestAfterMaxIdx = -1;
+  }
+
+  void appendWindow(int wStart) {
+    final win = allPoles.sublist(wStart, wStart + 3);
+    final r = calcTripleParallelRay(win);
+    if (r == null) return;
+    var lo = win.first.x;
+    var hi = win.first.x;
+    var cMax = win.first.confirmX;
+    for (final p in win) {
+      lo = math.min(lo, p.x);
+      hi = math.max(hi, p.x);
+      cMax = math.max(cMax, p.confirmX);
+    }
+    final g = FxExtendGroup(
+      poleMinX: lo,
+      poleMaxX: hi,
+      confirmMax: cMax,
+      rays: [r],
+    );
+    final idx = groups.length;
+    groups.add(g);
+    if (g.poleMaxX > maxPoleMaxX) maxPoleMaxX = g.poleMaxX;
+    if (bestAfterMaxIdx < 0) {
+      bestAfterMaxIdx = idx;
+    } else {
+      final prevBest = groups[bestAfterMaxIdx];
+      if (g.poleMaxX > prevBest.poleMaxX ||
+          (g.poleMaxX == prevBest.poleMaxX &&
+              g.confirmMax >= prevBest.confirmMax)) {
+        bestAfterMaxIdx = idx;
+      }
+    }
+  }
+
+  int selectIndexAt(int focusX) {
+    if (focusX > maxPoleMaxX) return bestAfterMaxIdx;
+    var bestInIdx = -1;
+    for (var i = 0; i < groups.length; i++) {
+      if (groups[i].distTo(focusX) == 0) bestInIdx = i;
+    }
+    if (bestInIdx >= 0) return bestInIdx;
+
+    var bestIdx = 0;
+    var bestD = groups[0].distTo(focusX);
+    for (var i = 1; i < groups.length; i++) {
+      final g = groups[i];
+      final d = g.distTo(focusX);
+      if (d < bestD ||
+          (d == bestD && g.confirmMax >= groups[bestIdx].confirmMax)) {
+        bestIdx = i;
+        bestD = d;
+      }
+    }
+    return bestIdx;
+  }
+
+  for (var i = 0; i < bars.length; i++) {
+    final x = bars[i].idx;
+    if (asOf != null && x > asOf) continue;
+    if (prevBarIdx != null && x < prevBarIdx) {
+      resetState();
+    }
+    prevBarIdx = x;
+
+    while (poleEnd < allPoles.length && allPoles[poleEnd].confirmX <= x) {
+      poleEnd++;
+    }
+    while (scannedWindows + 3 <= poleEnd) {
+      appendWindow(scannedWindows);
+      scannedWindows++;
+    }
+    if (groups.isEmpty) continue;
+
+    final chosenIdx = selectIndexAt(x);
+    final ray = groups[chosenIdx].rays.first;
+    out[i] = TripleTrajectoryPoint(
+      price: rayPriceAt(ray, x),
+      groupId: chosenIdx,
+    );
+  }
+  return out;
+}
+
+/// 顶底对弦槽位（价 + 窗组标记）：
+/// **限定该版四极点区间**——`atX` 早于该版最小极点坐标时不回溯出值，
+/// 越过最大极点后继续向右外推。十字信息、主图轨迹、回测共用此入口。
+({double? price, int span}) _quadSlot(
+  List<FxExtendGroup> groups, {
+  required int atX,
+  int? focusX,
+  required String kind,
+}) {
+  final sel = selectFxExtendGroups(groups, focusX: focusX ?? atX);
+  if (sel.isEmpty) return (price: null, span: -1);
+  final g = sel.first;
+  if (atX < g.poleMinX) return (price: null, span: g.tag);
+  for (final r in g.rays) {
+    if (r.kind == kind) return (price: rayPriceAt(r, atX), span: g.tag);
+  }
+  return (price: null, span: g.tag);
+}
+
+({double? price, int span}) quadTopSlot(
+  List<FxExtendGroup> groups, {
+  required int atX,
+  int? focusX,
+}) =>
+    _quadSlot(groups, atX: atX, focusX: focusX, kind: 'topPair');
+
+({double? price, int span}) quadBottomSlot(
+  List<FxExtendGroup> groups, {
+  required int atX,
+  int? focusX,
+}) =>
+    _quadSlot(groups, atX: atX, focusX: focusX, kind: 'bottomPair');
+
+/// tip：顶底对弦顶/底延长线在 [atX] 的价格（内部走 slot，与绘制同口径）。
 ({double? top, double? bottom}) quadPriceReadout(
   List<FxExtendGroup> groups, {
   required int atX,
   int? focusX,
 }) {
+  return (
+    top: quadTopSlot(groups, atX: atX, focusX: focusX).price,
+    bottom: quadBottomSlot(groups, atX: atX, focusX: focusX).price,
+  );
+}
+
+/// 对弦平移线：便捷函数
+List<FxExtendGroup> calcChordTranslatedGroupsForLevel({
+  required int displayKn,
+  required List<KlineBar> bars,
+  List<K0ConfirmSignal> k0Confirms = const [],
+  List<LevelBundle> levels = const [],
+  int? asOf,
+}) {
+  return calcAllChordTranslatedGroups(
+    collectLevelFxPoles(
+      displayKn: displayKn,
+      bars: bars,
+      k0Confirms: k0Confirms,
+      levels: levels,
+      asOf: asOf,
+    ),
+  );
+}
+
+/// 对弦平移线：tooltip 价格读取
+double? chordTranslatedPriceReadout(
+  List<FxExtendGroup> groups, {
+  required int atX,
+  int? focusX,
+}) {
   final sel = selectFxExtendGroups(groups, focusX: focusX ?? atX);
-  if (sel.isEmpty) return (top: null, bottom: null);
-  double? top;
-  double? bottom;
-  for (final r in sel.first.rays) {
-    if (r.kind == 'topPair') top = rayPriceAt(r, atX);
-    if (r.kind == 'bottomPair') bottom = rayPriceAt(r, atX);
-  }
-  return (top: top, bottom: bottom);
+  if (sel.isEmpty || sel.first.rays.isEmpty) return null;
+  return rayPriceAt(sel.first.rays.first, atX);
 }
 
 /// 兼容旧 ForLevel 名：返回筛选前全量射线（测试用）。
