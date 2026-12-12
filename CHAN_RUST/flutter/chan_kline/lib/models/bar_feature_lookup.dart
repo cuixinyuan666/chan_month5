@@ -819,17 +819,22 @@ class BarFeatureLookup {
             atX: b.idx,
             focusX: b.idx,
           );
-          final q = quadPriceReadout(
-            calcAllQuadGroups(poles),
-            atX: b.idx,
-            focusX: b.idx,
-          );
+          // 顶底对弦：与十字信息、主图轨迹同一入口（价 + 窗组标记）
+          final quadGroups = calcAllQuadGroups(poles);
+          final qTop = quadTopSlot(quadGroups, atX: b.idx, focusX: b.idx);
+          final qBot = quadBottomSlot(quadGroups, atX: b.idx, focusX: b.idx);
           final row = byIdx.putIfAbsent(b.idx, () => {'idx': b.idx});
           final sub = row.putIfAbsent('sub', () => <String, dynamic>{})
               as Map<String, dynamic>;
           if (tPx != null) sub['fx_triple_price_$dkn'] = tPx;
-          if (q.top != null) sub['fx_quad_top_price_$dkn'] = q.top;
-          if (q.bottom != null) sub['fx_quad_bottom_price_$dkn'] = q.bottom;
+          if (qTop.price != null) {
+            sub['fx_quad_top_price_$dkn'] = qTop.price;
+            sub['fx_quad_top_span_$dkn'] = qTop.span;
+          }
+          if (qBot.price != null) {
+            sub['fx_quad_bottom_price_$dkn'] = qBot.price;
+            sub['fx_quad_bottom_span_$dkn'] = qBot.span;
+          }
           final cPx = chordTranslatedPriceReadout(
             calcAllChordTranslatedGroups(poles),
             atX: b.idx,

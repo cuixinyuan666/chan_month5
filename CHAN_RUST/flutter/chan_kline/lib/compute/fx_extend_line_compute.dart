@@ -286,7 +286,7 @@ List<FxExtendRay> calcQuadPairRays(List<FxPole> poles) {
   return out;
 }
 
-/// 顶底对弦：滑动窗长 4 → 窗组列表。
+/// 顶底对弦：滑动窗长 4 → 窗组列表（tag = 窗起点下标）。
 List<FxExtendGroup> calcAllQuadGroups(List<FxPole> poles) {
   if (poles.length < 4) return const [];
   final out = <FxExtendGroup>[];
@@ -307,6 +307,7 @@ List<FxExtendGroup> calcAllQuadGroups(List<FxPole> poles) {
       poleMaxX: hi,
       confirmMax: cMax,
       rays: rays,
+      tag: i,
     ));
   }
   return out;
@@ -539,21 +540,49 @@ List<TripleTrajectoryPoint?> calcTripleTrajectorySeries({
   return out;
 }
 
-/// tip：顶底对弦顶/底延长线在 [atX] 的价格。
+/// 顶底对弦槽位（价 + 窗组标记）：
+/// **限定该版四极点区间**——`atX` 早于该版最小极点坐标时不回溯出值，
+/// 越过最大极点后继续向右外推。十字信息、主图轨迹、回测共用此入口。
+({double? price, int span}) _quadSlot(
+  List<FxExtendGroup> groups, {
+  required int atX,
+  int? focusX,
+  required String kind,
+}) {
+  final sel = selectFxExtendGroups(groups, focusX: focusX ?? atX);
+  if (sel.isEmpty) return (price: null, span: -1);
+  final g = sel.first;
+  if (atX < g.poleMinX) return (price: null, span: g.tag);
+  for (final r in g.rays) {
+    if (r.kind == kind) return (price: rayPriceAt(r, atX), span: g.tag);
+  }
+  return (price: null, span: g.tag);
+}
+
+({double? price, int span}) quadTopSlot(
+  List<FxExtendGroup> groups, {
+  required int atX,
+  int? focusX,
+}) =>
+    _quadSlot(groups, atX: atX, focusX: focusX, kind: 'topPair');
+
+({double? price, int span}) quadBottomSlot(
+  List<FxExtendGroup> groups, {
+  required int atX,
+  int? focusX,
+}) =>
+    _quadSlot(groups, atX: atX, focusX: focusX, kind: 'bottomPair');
+
+/// tip：顶底对弦顶/底延长线在 [atX] 的价格（内部走 slot，与绘制同口径）。
 ({double? top, double? bottom}) quadPriceReadout(
   List<FxExtendGroup> groups, {
   required int atX,
   int? focusX,
 }) {
-  final sel = selectFxExtendGroups(groups, focusX: focusX ?? atX);
-  if (sel.isEmpty) return (top: null, bottom: null);
-  double? top;
-  double? bottom;
-  for (final r in sel.first.rays) {
-    if (r.kind == 'topPair') top = rayPriceAt(r, atX);
-    if (r.kind == 'bottomPair') bottom = rayPriceAt(r, atX);
-  }
-  return (top: top, bottom: bottom);
+  return (
+    top: quadTopSlot(groups, atX: atX, focusX: focusX).price,
+    bottom: quadBottomSlot(groups, atX: atX, focusX: focusX).price,
+  );
 }
 
 /// 对弦平移线：便捷函数
