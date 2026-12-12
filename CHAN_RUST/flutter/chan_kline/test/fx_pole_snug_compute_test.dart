@@ -511,6 +511,92 @@ void main() {
       expect(trajAsOf[20], isNull);
     });
 
+    test('同父段内逐个确认 → 版本化：同版直线、历史不回填、换版断开', () {
+      // 上升活跃父段 [0,20]；底极点 x=2/6/10，分别 confirm 于 3/7/11。
+      final bars = [
+        for (var i = 0; i <= 20; i++)
+          _bar(
+            i,
+            high: 30.0 + i,
+            low: i == 2
+                ? 8.0
+                : i == 6
+                    ? 10.0
+                    : i == 10
+                        ? 14.0
+                        : 5.0 + i * 0.3,
+          ),
+      ];
+      final levels = [
+        LevelBundle(
+          level: 1,
+          segments: const [],
+          activeUnit: const LevelUnitBar(idx: 0, dir: 1, x1: 0, x2: 20),
+        ),
+      ];
+      final k0 = [
+        _k0Conf(confirmX: 3, fx: 'BOTTOM', pole: 2),
+        _k0Conf(confirmX: 7, fx: 'BOTTOM', pole: 6),
+        _k0Conf(confirmX: 11, fx: 'BOTTOM', pole: 10),
+      ];
+
+      final groups = calcBottomSnugGroupsForLevel(
+        displayKn: 0,
+        bars: bars,
+        k0Confirms: k0,
+        levels: levels,
+      );
+      expect(groups.length, 2, reason: '2 点版 + 3 点版两个版本');
+      expect(groups[0].confirmMax, 7, reason: '第 1 版在第 2 个底极点确认时可用');
+      expect(groups[1].confirmMax, 11, reason: '第 2 版在第 3 个底极点确认时可用');
+
+      final trajAll = calcBottomSnugTrajectorySeries(
+        displayKn: 0,
+        bars: bars,
+        k0Confirms: k0,
+        levels: levels,
+      );
+      // 同版本内必须是同一条直线：x=7..10 相邻差分相等。
+      for (var x = 8; x <= 9; x++) {
+        final dPrev = trajAll[x]!.price - trajAll[x - 1]!.price;
+        final dNow = trajAll[x + 1]!.price - trajAll[x]!.price;
+        expect(
+          dNow,
+          closeTo(dPrev, 1e-12),
+          reason: 'x=$x 同版本内价格不是直线（斜率变了）',
+        );
+      }
+      // 历史不回填：第 3 个极点确认前（asOf=10）与全量下 x=7..10 完全一致。
+      final trajAsOf10 = calcBottomSnugTrajectorySeries(
+        displayKn: 0,
+        bars: bars,
+        k0Confirms: k0,
+        levels: levels,
+        asOf: 10,
+      );
+      for (var x = 7; x <= 10; x++) {
+        expect(trajAsOf10[x], isNotNull, reason: 'x=$x 当时应已有贴合线');
+        expect(
+          trajAsOf10[x]!.price,
+          closeTo(trajAll[x]!.price, 1e-12),
+          reason: 'x=$x 历史被后来确认的极点回填了',
+        );
+      }
+      // 换版断开：x=10 与 x=11 必须落在不同 groupId，且斜率发生变化。
+      expect(
+        trajAll[10]!.groupId,
+        isNot(trajAll[11]!.groupId),
+        reason: '第 3 个极点确认后应换到新版本',
+      );
+      final dOld = trajAll[8]!.price - trajAll[7]!.price;
+      final dNew = trajAll[12]!.price - trajAll[11]!.price;
+      expect(
+        dNew,
+        isNot(closeTo(dOld, 1e-9)),
+        reason: '新版本斜率应与旧版本不同（否则测不出换版）',
+      );
+    });
+
     test('顶极贴合：逐柱与 topSnugPriceReadout 完全同源', () {
       final bars = [
         for (var i = 0; i <= 10; i++)
