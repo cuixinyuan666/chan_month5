@@ -123,6 +123,8 @@ import 'indicator_search/indicator_search_job.dart';
 import 'indicator_search/search_core.dart';
 import 'package:chan_kline/theme/app_palette.dart';
 import 'package:chan_kline/theme/theme_settings_store.dart';
+import 'settings/default_quote_store.dart';
+import 'data/kline_cache_store.dart';
 import 'package:chan_kline/theme/theme_rebuild_scope.dart';
 
 const _robotVerifyDefine = bool.fromEnvironment('ROBOT_VERIFY');
@@ -574,6 +576,8 @@ class _KlineHomePageState extends State<KlineHomePage>
   TelegramSettings _telegramSettings = const TelegramSettings();
   // MARKET_PATCH_20261208：行情获取模式 / 上市日起前 N 笔 / 手输过的代码
   MarketSettings _marketSettings = const MarketSettings();
+  /// 最近一次成功加载的 股票+周期+区间（= 默认数据；落盘 a_Data/.default_quote.json）。
+  DefaultQuote? _defaultQuote;
   final Set<String> _extraCodes = <String>{};
   /// 本会话是否允许筹码/笔数依赖（弹窗选「不继续」后关掉，不改落盘）
   bool _chipTickDepsAllowed = true;
@@ -3140,12 +3144,42 @@ class _KlineHomePageState extends State<KlineHomePage>
       }
       // 2026-12-08：默认标的 002269 可能不在 a_Data 目录，补进列表供下拉选择。
       final allCodes = codes.toSet()..add('002269');
+      // 2026-12-12：默认数据 = 上次成功加载的 股票+周期+区间，落盘在 a_Data。
+      final defQuote = await DefaultQuoteStore.load(root);
+      if (defQuote != null) allCodes.add(defQuote.code);
       final shownCodes = allCodes.toList()..sort();
       setState(() {
         _dataRoot = root;
         _codes = shownCodes;
-        _selectedCode = _preferredCode(codes);
-        _syncDateRangeForCode(_selectedCode!);
+        _defaultQuote = defQuote;
+        if (defQuote != null) {
+          // 优先按默认数据恢复全部行情配置。
+          _selectedCode = defQuote.code;
+          if (_periods.containsKey(defQuote.period)) {
+            _period = defQuote.period;
+          } else {
+            _syncDateRangeForCode(defQuote.code);
+          }
+          final begin = _tryParseBarTime(defQuote.begin);
+          final end = _tryParseBarTime(defQuote.end);
+          if (begin != null && end != null && !end.isBefore(begin)) {
+            _beginDate = begin;
+            _endDate = end;
+          } else {
+            _syncDateRangeForCode(defQuote.code);
+          }
+          _marketSettings = _marketSettings.copyWith(
+            mode: defQuote.mode == 'native'
+                ? QuoteFetchMode.native
+                : QuoteFetchMode.tick,
+            firstNTicks: defQuote.firstNTicks,
+            firstNBars: defQuote.firstNBars,
+            fullHistory: defQuote.fullHistory,
+          );
+        } else {
+          _selectedCode = _preferredCode(codes);
+          _syncDateRangeForCode(_selectedCode!);
+        }
       });
       await _loadKlines();
       _msgHistory.append(
@@ -3164,6 +3198,82 @@ class _KlineHomePageState extends State<KlineHomePage>
       _msgHistory.append('启动失败：$e');
     } finally {
       if (mounted) setState(() => _bootstrapping = false);
+    }
+  }
+
+  /// 2026-12-12：把本次成功加载的 股票+周期+区间 落盘为「默认数据」，
+  /// 并写一份 CSV 缓存副本（`a_Data/.kline_cache/<code>/<period>_<起>_<止>.csv`）。
+  /// test 的数据源就是 a_Data/test 下的用户文件，不另写缓存（默认数据保护）。
+  Future<void> _persistLoadedQuoteAsDefault({
+    required List<KlineBar> bars,
+  }) async {
+    final code = _selectedCode;
+    if (code == null || code.isEmpty || bars.isEmpty || _dataRoot.isEmpty) {
+      return;
+    }
+    final begin = _fmtDateTime(_beginDate);
+    final end = _fmtDateTime(_endDate);
+    String? cachePath;
+    if (code != 'test') {
+      cachePath = await KlineCacheStore.write(
+        dataRoot: _dataRoot,
+        code: code,
+        period: _period,
+        begin: begin,
+        end: end,
+        bars: bars,
+      );
+    }
+    final q = DefaultQuote(
+      code: code,
+      period: _period,
+      begin: begin,
+      end: end,
+      mode: _marketSettings.mode == QuoteFetchMode.native ? 'native' : 'tick',
+      firstNTicks: _marketSettings.firstNTicks,
+      firstNBars: _marketSettings.firstNBars,
+      fullHistory: _effectiveFullHistory,
+      cachePath: cachePath,
+      updatedAt: DateTime.now().toIso8601String(),
+    );
+    final ok = await DefaultQuoteStore.save(_dataRoot, q);
+    if (!mounted) return;
+    if (ok) setState(() => _defaultQuote = q);
+    _msgHistory.append(
+      '默认数据已更新：$code ${_periods[_period] ?? _period} $begin ~ $end'
+      '${cachePath == null ? '（test 不写缓存）' : '；缓存副本 $cachePath'}',
+    );
+  }
+
+  /// 设置页展示用：把缓存绝对路径压成相对 `a_Data` 的短路径。
+  String _shortCachePath(String abs) {
+    final root = _dataRoot;
+    if (root.isEmpty) return abs;
+    final sep = Platform.pathSeparator;
+    final prefix = root.endsWith(sep) ? root : '$root$sep';
+    if (abs.startsWith(prefix)) {
+      return 'a_Data${sep}${abs.substring(prefix.length)}';
+    }
+    return abs;
+  }
+
+  /// 打开缓存目录（桌面端）；Android 无系统文件管理器入口时返回不可用。
+  void _openCacheDir() {
+    final path = _defaultQuote?.cachePath;
+    if (path == null || path.isEmpty) return;
+    final dir = File(path).parent.path;
+    if (!Directory(dir).existsSync()) {
+      _showSnack('缓存目录不存在：$dir');
+      return;
+    }
+    if (Platform.isWindows) {
+      unawaited(Process.run('explorer.exe', [dir]));
+    } else if (Platform.isMacOS) {
+      unawaited(Process.run('open', [dir]));
+    } else if (Platform.isLinux) {
+      unawaited(Process.run('xdg-open', [dir]));
+    } else {
+      _showSnack('缓存目录：$dir');
     }
   }
 
@@ -3326,6 +3436,8 @@ class _KlineHomePageState extends State<KlineHomePage>
         '✅ 加载成功：$code ${_periods[_period] ?? _period} 共${bars.length}根'
         '$srcHint$dataSpan',
       );
+      // 2026-12-12：成功加载即把本次 股票+周期+区间 定为默认数据 + 写缓存副本。
+      unawaited(_persistLoadedQuoteAsDefault(bars: bars));
       if (_chipOnlyMode) {
         // 仅筹码分布：跳过缠论合并/线段/中枢/BS 计算，清空相关数据
         ChipProfileCompute.clearCache();
@@ -5091,6 +5203,16 @@ class _KlineHomePageState extends State<KlineHomePage>
               }
             },
       loading: _loadingChart,
+      defaultQuoteText: _defaultQuote == null
+          ? null
+          : '${_defaultQuote!.code} · '
+              '${_periods[_defaultQuote!.period] ?? _defaultQuote!.period} · '
+              '${_defaultQuote!.begin} ~ ${_defaultQuote!.end}',
+      cachePathText: _defaultQuote?.cachePath == null
+          ? null
+          : _shortCachePath(_defaultQuote!.cachePath!),
+      onOpenCacheDir:
+          _defaultQuote?.cachePath == null ? null : _openCacheDir,
       periods: _periods,
       period: _period,
       onPeriodSelected: (next) {

@@ -109,6 +109,10 @@ class SettingsHomePanel extends StatelessWidget {
     // 2026-12-08：显式「加载数据」按钮
     this.onLoadData,
     this.loading = false,
+    // 2026-12-12：默认数据（上次成功加载的 股票+周期+区间）与缓存副本
+    this.defaultQuoteText,
+    this.cachePathText,
+    this.onOpenCacheDir,
   });
 
   final int deskIndex;
@@ -215,6 +219,15 @@ class SettingsHomePanel extends StatelessWidget {
 
   /// 正在加载：按钮显示进度文案并禁用。
   final bool loading;
+
+  /// 默认数据摘要（上次成功加载的 股票+周期+区间）；null = 尚无记录。
+  final String? defaultQuoteText;
+
+  /// 缓存副本路径（绝对路径）；null = 该标的没有缓存副本（如 test）。
+  final String? cachePathText;
+
+  /// 打开缓存所在目录。
+  final VoidCallback? onOpenCacheDir;
 
   String get _periodLabel => periods[period] ?? period;
 
@@ -455,6 +468,19 @@ class SettingsHomePanel extends StatelessWidget {
             ),
           ),
       ],
+      _QuoteInfoRow(
+        title: '默认数据（加载成功自动记录，下次启动按它加载）',
+        value: defaultQuoteText ?? '尚无记录；首次加载成功后写入 a_Data/.default_quote.json',
+        icon: Icons.bookmark_added_outlined,
+      ),
+      _QuoteInfoRow(
+        title: '数据缓存文件（a_Data/.kline_cache，只作可查副本）',
+        value: cachePathText ?? (selectedCode == 'test'
+            ? 'test 直接使用 a_Data/test 下的自定义数据，不另写缓存'
+            : '尚未生成；加载成功后写入 CSV 副本'),
+        icon: Icons.folder_open,
+        onOpen: onOpenCacheDir,
+      ),
       if (selectedCode == 'test') ...[
         const SettingsGroupLabel('自定义'),
         SettingsOutlinedButton(
@@ -894,6 +920,74 @@ class _SettingsCommitFieldState extends State<SettingsCommitField> {
       keyboardType: widget.keyboardType,
       onFieldSubmitted: (_) => _commit(),
       onTapOutside: (_) => _commit(),
+    );
+  }
+}
+
+/// 只读信息行：标题 + 值（可多行）+ 可选「打开目录」按钮。
+/// 2026-12-12：用于展示「默认数据」与「数据缓存文件」。
+class _QuoteInfoRow extends StatelessWidget {
+  const _QuoteInfoRow({
+    required this.title,
+    required this.value,
+    required this.icon,
+    this.onOpen,
+  });
+
+  final String title;
+  final String value;
+  final IconData icon;
+  final VoidCallback? onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: AppPalette.surfaceAlt
+            .withValues(alpha: AppPalette.isDark ? 0.4 : 1),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: AppPalette.border),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 16, color: AppPalette.accent),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: AppPalette.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  value,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: AppPalette.textPrimary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (onOpen != null)
+            IconButton(
+              icon: const Icon(Icons.folder_open, size: 16),
+              tooltip: '打开缓存目录',
+              visualDensity: VisualDensity.compact,
+              onPressed: onOpen,
+            ),
+        ],
+      ),
     );
   }
 }
