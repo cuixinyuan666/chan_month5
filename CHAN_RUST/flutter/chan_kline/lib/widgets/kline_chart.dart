@@ -6928,6 +6928,68 @@ class _KlineCompositePainter extends CustomPainter {
     canvas.restore();
   }
 
+  /// 绘制极贴合线历史轨迹（与十字信息 `fx_bottom/top_snug_price` 同源；切段断开）。
+  void _paintSnugTrajectory(
+    Canvas canvas,
+    double w,
+    double plotTop,
+    double plotH,
+    double slotW, {
+    required List<SnugTrajectoryPoint?> trajectory,
+    required int displayKn,
+  }) {
+    if (bars.isEmpty || trajectory.isEmpty) return;
+    final style = ChartLevelLineStyle.forDisplayKn(displayKn);
+    final paint = Paint()
+      ..color = style.color
+      ..strokeWidth = 1.2
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    final maxX = segAsOf ?? bars.last.idx;
+
+    canvas.save();
+    canvas.clipRect(
+      Rect.fromLTWH(
+        KlineViewport.padL,
+        plotTop,
+        math.max(1, w - KlineViewport.padL - KlineViewport.padR),
+        math.max(1, plotH),
+      ),
+    );
+    Offset? prev;
+    int? prevGroupId;
+    for (var i = 0; i < bars.length && i < trajectory.length; i++) {
+      final idx = bars[i].idx;
+      if (idx > maxX) {
+        prev = null;
+        prevGroupId = null;
+        continue;
+      }
+      final sample = trajectory[i];
+      if (sample == null) {
+        prev = null;
+        prevGroupId = null;
+        continue;
+      }
+      if (idx < viewport.viewXMin - 2 || idx > viewport.viewXMax + 2) {
+        prev = null;
+        prevGroupId = null;
+        continue;
+      }
+      final pt = Offset(
+        _barCenterX(idx, w, slotW),
+        priceRange.yOf(sample.price, plotTop, plotH),
+      );
+      if (prev != null && prevGroupId == sample.groupId) {
+        canvas.drawLine(prev, pt, paint);
+      }
+      prev = pt;
+      prevGroupId = sample.groupId;
+    }
+    canvas.restore();
+  }
+
   /// 主图 K{n}对弦平移线（ab斜率平移至c点）。方案B：kn==displayKn。
   void _drawFxChordTranslated(
     Canvas canvas,
@@ -7665,6 +7727,26 @@ class _KlineCompositePainter extends CustomPainter {
     final k0 = asOf != null
         ? (zsAsOfBundle?.k0Confirms ?? const <K0ConfirmSignal>[])
         : k0ConfirmSignals;
+
+    // 1) 十字信息值历史轨迹线：同层主色 + 实线，切段断开
+    final trajectory = calcBottomSnugTrajectorySeries(
+      displayKn: displayKn,
+      bars: bars,
+      k0Confirms: k0,
+      levels: lv,
+      asOf: asOf,
+    );
+    _paintSnugTrajectory(
+      canvas,
+      w,
+      plotTop,
+      plotH,
+      slotW,
+      trajectory: trajectory,
+      displayKn: displayKn,
+    );
+
+    // 2) 当前动态贴合线：点虚线
     final rays = selectFxExtendRays(
       calcBottomSnugGroupsForLevel(
         displayKn: displayKn,
@@ -7706,6 +7788,26 @@ class _KlineCompositePainter extends CustomPainter {
     final k0 = asOf != null
         ? (zsAsOfBundle?.k0Confirms ?? const <K0ConfirmSignal>[])
         : k0ConfirmSignals;
+
+    // 1) 十字信息值历史轨迹线：同层主色 + 实线，切段断开
+    final trajectory = calcTopSnugTrajectorySeries(
+      displayKn: displayKn,
+      bars: bars,
+      k0Confirms: k0,
+      levels: lv,
+      asOf: asOf,
+    );
+    _paintSnugTrajectory(
+      canvas,
+      w,
+      plotTop,
+      plotH,
+      slotW,
+      trajectory: trajectory,
+      displayKn: displayKn,
+    );
+
+    // 2) 当前动态贴合线：点虚线
     final rays = selectFxExtendRays(
       calcTopSnugGroupsForLevel(
         displayKn: displayKn,
