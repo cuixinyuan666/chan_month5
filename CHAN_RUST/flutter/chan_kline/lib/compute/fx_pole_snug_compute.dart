@@ -143,6 +143,100 @@ List<FxExtendGroup> calcTopSnugGroupsForLevel({
   );
 }
 
+/// 十字信息同源的极贴合线历史轨迹点（对齐 [bars] 下标）。
+/// [groupId] 标识当步选中的父段组，切段时用于断开伪斜线。
+class SnugTrajectoryPoint {
+  final double price;
+  final int groupId;
+
+  const SnugTrajectoryPoint({
+    required this.price,
+    required this.groupId,
+  });
+}
+
+List<SnugTrajectoryPoint?> _calcSnugTrajectorySeries({
+  required int displayKn,
+  required List<KlineBar> bars,
+  required String fx,
+  required String rayKind,
+  required TrendLineSide side,
+  List<K0ConfirmSignal> k0Confirms = const [],
+  List<LevelBundle> levels = const [],
+  int? asOf,
+}) {
+  if (bars.isEmpty) return const [];
+  final out = List<SnugTrajectoryPoint?>.filled(bars.length, null);
+
+  for (var i = 0; i < bars.length; i++) {
+    final x = bars[i].idx;
+    if (asOf != null && x > asOf) continue;
+
+    final groups = _calcSnugGroupsForLevel(
+      displayKn: displayKn,
+      bars: bars,
+      fx: fx,
+      rayKind: rayKind,
+      side: side,
+      k0Confirms: k0Confirms,
+      levels: levels,
+      asOf: x,
+    );
+    final sel = selectFxExtendGroups(groups, focusX: x);
+    if (sel.isEmpty || sel.first.rays.isEmpty) continue;
+    final ray = sel.first.rays.first;
+    if (ray.kind != rayKind) continue;
+
+    out[i] = SnugTrajectoryPoint(
+      price: rayPriceAt(ray, x),
+      groupId: groups.indexOf(sel.first),
+    );
+  }
+  return out;
+}
+
+/// 逐柱与十字信息 `fx_bottom_snug_price_$displayKn` 同源的底极贴合线轨迹序列。
+/// 返回长度等于 `bars.length`；无贴合组或 `bar.idx > asOf` 时对应位为 `null`。
+List<SnugTrajectoryPoint?> calcBottomSnugTrajectorySeries({
+  required int displayKn,
+  required List<KlineBar> bars,
+  List<K0ConfirmSignal> k0Confirms = const [],
+  List<LevelBundle> levels = const [],
+  int? asOf,
+}) {
+  return _calcSnugTrajectorySeries(
+    displayKn: displayKn,
+    bars: bars,
+    fx: 'BOTTOM',
+    rayKind: 'bottomSnug',
+    side: TrendLineSide.inside,
+    k0Confirms: k0Confirms,
+    levels: levels,
+    asOf: asOf,
+  );
+}
+
+/// 逐柱与十字信息 `fx_top_snug_price_$displayKn` 同源的顶极贴合线轨迹序列。
+/// 返回长度等于 `bars.length`；无贴合组或 `bar.idx > asOf` 时对应位为 `null`。
+List<SnugTrajectoryPoint?> calcTopSnugTrajectorySeries({
+  required int displayKn,
+  required List<KlineBar> bars,
+  List<K0ConfirmSignal> k0Confirms = const [],
+  List<LevelBundle> levels = const [],
+  int? asOf,
+}) {
+  return _calcSnugTrajectorySeries(
+    displayKn: displayKn,
+    bars: bars,
+    fx: 'TOP',
+    rayKind: 'topSnug',
+    side: TrendLineSide.outside,
+    k0Confirms: k0Confirms,
+    levels: levels,
+    asOf: asOf,
+  );
+}
+
 double? bottomSnugPriceReadout(
   List<FxExtendGroup> groups, {
   required int atX,

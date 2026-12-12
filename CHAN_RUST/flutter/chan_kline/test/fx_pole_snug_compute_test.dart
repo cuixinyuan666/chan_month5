@@ -415,6 +415,166 @@ void main() {
     });
   });
 
+  group('calcSnugTrajectorySeries', () {
+    test('底极贴合：逐柱与 bottomSnugPriceReadout 完全同源，切段换 groupId', () {
+      final bars = [
+        for (var i = 0; i <= 20; i++)
+          _bar(
+            i,
+            high: 30.0 + i,
+            low: i == 2
+                ? 8.0
+                : i == 6
+                    ? 10.0
+                    : i == 10
+                        ? 12.0
+                        : i == 14
+                            ? 14.0
+                            : 5.0 + i * 0.3,
+          ),
+      ];
+      final levels = [
+        LevelBundle(
+          level: 1,
+          segments: [
+            _seg(
+              idx: 0,
+              dir: 1,
+              beginPoleX: 0,
+              endPoleX: 8,
+              beginVal: 10,
+              endVal: 14,
+              endConfirmX: 8,
+            ),
+            _seg(
+              idx: 1,
+              dir: 1,
+              beginPoleX: 8,
+              endPoleX: 18,
+              beginVal: 14,
+              endVal: 20,
+              endConfirmX: 18,
+            ),
+          ],
+        ),
+      ];
+      final k0 = [
+        _k0Conf(confirmX: 3, fx: 'BOTTOM', pole: 2),
+        _k0Conf(confirmX: 7, fx: 'BOTTOM', pole: 6),
+        _k0Conf(confirmX: 11, fx: 'BOTTOM', pole: 10),
+        _k0Conf(confirmX: 15, fx: 'BOTTOM', pole: 14),
+      ];
+
+      final traj = calcBottomSnugTrajectorySeries(
+        displayKn: 0,
+        bars: bars,
+        k0Confirms: k0,
+        levels: levels,
+      );
+      expect(traj.length, bars.length);
+
+      // 逐柱对拍：每根柱必须与按 asOf=b.idx 现算的 readout 一致
+      for (var i = 0; i < bars.length; i++) {
+        final x = bars[i].idx;
+        final groups = calcBottomSnugGroupsForLevel(
+          displayKn: 0,
+          bars: bars,
+          k0Confirms: k0,
+          levels: levels,
+          asOf: x,
+        );
+        final want = bottomSnugPriceReadout(groups, atX: x, focusX: x);
+        if (want == null) {
+          expect(traj[i], isNull, reason: 'bar $x 尚无贴合组，应为 null');
+        } else {
+          expect(traj[i], isNotNull, reason: 'bar $x 应有轨迹值');
+          expect(traj[i]!.price, closeTo(want, 1e-12), reason: 'bar $x 价位不一致');
+        }
+      }
+
+      // 两段父段各占一个 groupId：出现过的轨迹点 groupId 必须落在 {0,1}
+      final groupIds =
+          traj.where((e) => e != null).map((e) => e!.groupId).toSet();
+      expect(groupIds, isNotEmpty);
+      expect(groupIds.every((g) => g == 0 || g == 1), isTrue);
+
+      // asOf 截断：右侧必须为 null
+      final trajAsOf = calcBottomSnugTrajectorySeries(
+        displayKn: 0,
+        bars: bars,
+        k0Confirms: k0,
+        levels: levels,
+        asOf: 8,
+      );
+      expect(trajAsOf[8], isNotNull);
+      expect(trajAsOf[9], isNull);
+      expect(trajAsOf[20], isNull);
+    });
+
+    test('顶极贴合：逐柱与 topSnugPriceReadout 完全同源', () {
+      final bars = [
+        for (var i = 0; i <= 10; i++)
+          _bar(
+            i,
+            high: i == 2
+                ? 18.0
+                : i == 6
+                    ? 16.0
+                    : 20.0 + i,
+            low: 5.0 + i * 0.5,
+          ),
+      ];
+      final levels = [
+        LevelBundle(
+          level: 1,
+          confirms: [
+            _lvConf(confirmX: 3, fx: 'TOP', pole: 2, price: 18),
+            _lvConf(confirmX: 7, fx: 'TOP', pole: 6, price: 16),
+          ],
+          segments: [],
+        ),
+        LevelBundle(
+          level: 2,
+          segments: [
+            _seg(
+              idx: 0,
+              dir: -1,
+              beginPoleX: 0,
+              endPoleX: 10,
+              beginVal: 20,
+              endVal: 12,
+              endConfirmX: 10,
+            ),
+          ],
+        ),
+      ];
+
+      final traj = calcTopSnugTrajectorySeries(
+        displayKn: 1,
+        bars: bars,
+        levels: levels,
+      );
+      expect(traj.length, bars.length);
+
+      for (var i = 0; i < bars.length; i++) {
+        final x = bars[i].idx;
+        final groups = calcTopSnugGroupsForLevel(
+          displayKn: 1,
+          bars: bars,
+          levels: levels,
+          asOf: x,
+        );
+        final want = topSnugPriceReadout(groups, atX: x, focusX: x);
+        if (want == null) {
+          expect(traj[i], isNull, reason: 'bar $x 尚无贴合组，应为 null');
+        } else {
+          expect(traj[i], isNotNull, reason: 'bar $x 应有轨迹值');
+          expect(traj[i]!.price, closeTo(want, 1e-12), reason: 'bar $x 价位不一致');
+        }
+      }
+    });
+  });
+
   group('selectFxExtendGroups', () {
     test('无焦点=最新组', () {
       final groups = [
