@@ -6928,17 +6928,18 @@ class _KlineCompositePainter extends CustomPainter {
     canvas.restore();
   }
 
-  /// 绘制极贴合线历史轨迹（与十字信息 `fx_bottom/top_snug_price` 同源；切段断开）。
+  /// 绘制极贴合线历史轨迹（与十字信息同一数据入口；跨父段断开）。
   void _paintSnugTrajectory(
     Canvas canvas,
     double w,
     double plotTop,
     double plotH,
     double slotW, {
-    required List<SnugTrajectoryPoint?> trajectory,
+    required List<double?> prices,
+    required List<int> spans,
     required int displayKn,
   }) {
-    if (bars.isEmpty || trajectory.isEmpty) return;
+    if (bars.isEmpty || prices.isEmpty) return;
     final style = ChartLevelLineStyle.forDisplayKn(displayKn);
     final paint = Paint()
       ..color = style.color
@@ -6958,34 +6959,35 @@ class _KlineCompositePainter extends CustomPainter {
       ),
     );
     Offset? prev;
-    int? prevGroupId;
-    for (var i = 0; i < bars.length && i < trajectory.length; i++) {
+    int? prevSpan;
+    for (var i = 0; i < bars.length && i < prices.length; i++) {
       final idx = bars[i].idx;
       if (idx > maxX) {
         prev = null;
-        prevGroupId = null;
+        prevSpan = null;
         continue;
       }
-      final sample = trajectory[i];
-      if (sample == null) {
+      final price = prices[i];
+      if (price == null) {
         prev = null;
-        prevGroupId = null;
+        prevSpan = null;
         continue;
       }
       if (idx < viewport.viewXMin - 2 || idx > viewport.viewXMax + 2) {
         prev = null;
-        prevGroupId = null;
+        prevSpan = null;
         continue;
       }
+      final span = i < spans.length ? spans[i] : -1;
       final pt = Offset(
         _barCenterX(idx, w, slotW),
-        priceRange.yOf(sample.price, plotTop, plotH),
+        priceRange.yOf(price, plotTop, plotH),
       );
-      if (prev != null && prevGroupId == sample.groupId) {
+      if (prev != null && prevSpan == span) {
         canvas.drawLine(prev, pt, paint);
       }
       prev = pt;
-      prevGroupId = sample.groupId;
+      prevSpan = span;
     }
     canvas.restore();
   }
@@ -7728,21 +7730,24 @@ class _KlineCompositePainter extends CustomPainter {
         ? (zsAsOfBundle?.k0Confirms ?? const <K0ConfirmSignal>[])
         : k0ConfirmSignals;
 
-    // 1) 十字信息值历史轨迹线：同层主色 + 实线，切段断开
-    final trajectory = calcBottomSnugTrajectorySeries(
-      displayKn: displayKn,
-      bars: bars,
-      k0Confirms: k0,
-      levels: lv,
-      asOf: asOf,
-    );
+    // 1) 历史轨迹：直接读十字信息同一入口（featureLookup）的贴合线槽位，有值必画
+    final prices = <double?>[];
+    final spans = <int>[];
+    for (final b in bars) {
+      final sub = featureLookup.at(b.idx)?['sub'];
+      final p = sub is Map ? sub['fx_bottom_snug_price_$displayKn'] : null;
+      final sp = sub is Map ? sub['fx_bottom_snug_span_$displayKn'] : null;
+      prices.add(p is num ? p.toDouble() : null);
+      spans.add(sp is int ? sp : -1);
+    }
     _paintSnugTrajectory(
       canvas,
       w,
       plotTop,
       plotH,
       slotW,
-      trajectory: trajectory,
+      prices: prices,
+      spans: spans,
       displayKn: displayKn,
     );
 
@@ -7789,21 +7794,24 @@ class _KlineCompositePainter extends CustomPainter {
         ? (zsAsOfBundle?.k0Confirms ?? const <K0ConfirmSignal>[])
         : k0ConfirmSignals;
 
-    // 1) 十字信息值历史轨迹线：同层主色 + 实线，切段断开
-    final trajectory = calcTopSnugTrajectorySeries(
-      displayKn: displayKn,
-      bars: bars,
-      k0Confirms: k0,
-      levels: lv,
-      asOf: asOf,
-    );
+    // 1) 历史轨迹：直接读十字信息同一入口（featureLookup）的贴合线槽位，有值必画
+    final prices = <double?>[];
+    final spans = <int>[];
+    for (final b in bars) {
+      final sub = featureLookup.at(b.idx)?['sub'];
+      final p = sub is Map ? sub['fx_top_snug_price_$displayKn'] : null;
+      final sp = sub is Map ? sub['fx_top_snug_span_$displayKn'] : null;
+      prices.add(p is num ? p.toDouble() : null);
+      spans.add(sp is int ? sp : -1);
+    }
     _paintSnugTrajectory(
       canvas,
       w,
       plotTop,
       plotH,
       slotW,
-      trajectory: trajectory,
+      prices: prices,
+      spans: spans,
       displayKn: displayKn,
     );
 
