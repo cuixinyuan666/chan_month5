@@ -54,6 +54,7 @@ class LegendDash {
   static const List<double> dash = [4, 3];
   static const List<double> longDash = [7, 4];
   static const List<double> dotDash = [2, 3];
+  static const List<double> extendDot = [1, 3];
 }
 
 class IndicatorLegendGroup {
@@ -255,12 +256,25 @@ List<IndicatorLegendGroup> buildIndicatorLegends({
         }
         if (lines.isEmpty) break;
         out.add(IndicatorLegendGroup(m.label, lines));
-      // 单线/非线指标不进图例：连线、合并、中枢、Demark 文字标记、三极平行线、
+      case MainIndicatorKind.fxTripleParallel:
+        final style = ChartLevelLineStyle.forDisplayKn(m.kn);
+        out.add(IndicatorLegendGroup(m.label, [
+          LegendLine(
+            '轨迹线',
+            color: style.color,
+            dashPattern: LegendDash.solid,
+          ),
+          LegendLine(
+            '动态线',
+            color: style.color.withValues(alpha: style.buildingAlpha),
+            dashPattern: LegendDash.extendDot,
+          ),
+        ]));
+      // 单线/非线指标不进图例：连线、合并、中枢、Demark 文字标记、
       // 对弦平移线、顶/底极贴合线、筹码峰。
       case MainIndicatorKind.line:
       case MainIndicatorKind.combine:
       case MainIndicatorKind.zs:
-      case MainIndicatorKind.fxTripleParallel:
       case MainIndicatorKind.fxChordTranslated:
       case MainIndicatorKind.wnmrSegment:
       case MainIndicatorKind.fxBottomSnug:

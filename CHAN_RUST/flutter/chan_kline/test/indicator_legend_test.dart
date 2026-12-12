@@ -163,5 +163,10 @@ void main() {
     expect(tl.lines.map((l) => l.label).toList(), ['支撑', '压力']);
     final qp = _one(MainChartIndicator.fxQuadPair(0));
     expect(qp.lines.map((l) => l.label).toList(), ['顶线', '底线']);
+    final tp = _one(MainChartIndicator.fxTripleParallel(0));
+    expect(tp.title, 'K0三极平行线');
+    expect(tp.lines.map((l) => l.label).toList(), ['轨迹线', '动态线']);
+    expect(tp.lines[0].dashPattern, isNull);
+    expect(tp.lines[1].dashPattern, LegendDash.extendDot);
   });
 }

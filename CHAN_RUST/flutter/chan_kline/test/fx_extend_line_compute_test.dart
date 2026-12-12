@@ -202,6 +202,86 @@ void main() {
       );
       expect(rayPriceAt(ray, 8), closeTo(16, 1e-9));
     });
+
+    test('calcTripleTrajectorySeries 与逐柱 triplePriceReadout 完全同源且切窗换 groupId', () {
+      final bars = [
+        for (var i = 0; i < 20; i++)
+          _bar(
+            i,
+            high: i == 0
+                ? 12
+                : i == 4
+                    ? 14
+                    : i == 8
+                        ? 15
+                        : i == 12
+                            ? 18
+                            : 11,
+            low: i == 2
+                ? 8
+                : i == 6
+                    ? 7
+                    : i == 10
+                        ? 9
+                        : 10,
+          ),
+      ];
+      final confirms = [
+        _conf(confirmX: 1, fx: 'TOP', pole: 0),
+        _conf(confirmX: 3, fx: 'BOTTOM', pole: 2),
+        _conf(confirmX: 5, fx: 'TOP', pole: 4),
+        _conf(confirmX: 7, fx: 'BOTTOM', pole: 6),
+        _conf(confirmX: 9, fx: 'TOP', pole: 8),
+        _conf(confirmX: 11, fx: 'BOTTOM', pole: 10),
+      ];
+
+      final traj = calcTripleTrajectorySeries(
+        displayKn: 0,
+        bars: bars,
+        k0Confirms: confirms,
+      );
+      expect(traj.length, bars.length);
+
+      // 逐柱对拍：每根柱必须与按 asOf=b.idx 现算的 triplePriceReadout 完全一致
+      for (var i = 0; i < bars.length; i++) {
+        final polesAtX = collectLevelFxPoles(
+          displayKn: 0,
+          bars: bars,
+          k0Confirms: confirms,
+          asOf: i,
+        );
+        final want = triplePriceReadout(
+          calcAllTripleGroups(polesAtX),
+          atX: i,
+          focusX: i,
+        );
+        if (want == null) {
+          expect(traj[i], isNull, reason: 'bar $i 尚未成立三极窗，应为 null');
+        } else {
+          expect(traj[i], isNotNull, reason: 'bar $i 应有轨迹值');
+          expect(traj[i]!.price, closeTo(want, 1e-12), reason: 'bar $i 价位不一致');
+        }
+      }
+
+      // 窗切换处（x=7 确认新底、x=9 确认新顶）groupId 必须递增变化，确保画线断开
+      expect(traj[4], isNull);
+      expect(traj[5]!.groupId, 0);
+      expect(traj[6]!.groupId, 0);
+      expect(traj[7]!.groupId, 1);
+      expect(traj[8]!.groupId, 1);
+      expect(traj[9]!.groupId, 2);
+
+      // asOf 截断：右侧必须为 null
+      final trajAsOf = calcTripleTrajectorySeries(
+        displayKn: 0,
+        bars: bars,
+        k0Confirms: confirms,
+        asOf: 7,
+      );
+      expect(trajAsOf[7], isNotNull);
+      expect(trajAsOf[8], isNull);
+      expect(trajAsOf[19], isNull);
+    });
   });
 
   group('catalog', () {

@@ -6802,6 +6802,7 @@ class _KlineCompositePainter extends CustomPainter {
   }
 
   /// 主图 K{n}三极平行线（方案B：kn==displayKn）。
+  /// 同时绘制「十字信息值轨迹线（实线，切窗断开）」与「当前动态延长线（点虚线）」。
   void _drawFxTripleParallel(
     Canvas canvas,
     double w,
@@ -6820,6 +6821,26 @@ class _KlineCompositePainter extends CustomPainter {
     final k0 = asOf != null
         ? (zsAsOfBundle?.k0Confirms ?? const <K0ConfirmSignal>[])
         : k0ConfirmSignals;
+
+    // 1) 十字信息值（fx_triple_price_$displayKn）历史轨迹线：同层主色 + 实线，切窗断开
+    final trajectory = calcTripleTrajectorySeries(
+      displayKn: displayKn,
+      bars: bars,
+      k0Confirms: k0,
+      levels: lv,
+      asOf: asOf,
+    );
+    _paintTripleTrajectory(
+      canvas,
+      w,
+      plotTop,
+      plotH,
+      slotW,
+      trajectory: trajectory,
+      displayKn: displayKn,
+    );
+
+    // 2) 当前动态延长线：无十字→仅最新窗；有十字→近邻窗（与 tip 同口径）
     final poles = collectLevelFxPoles(
       displayKn: displayKn,
       bars: bars,
@@ -6827,7 +6848,6 @@ class _KlineCompositePainter extends CustomPainter {
       levels: lv,
       asOf: asOf,
     );
-    // 无十字：仅最新窗；有十字：近邻窗（与 tip 同口径）
     final focusX = asOf;
     final rays = selectFxExtendRays(
       calcAllTripleGroups(poles),
@@ -6844,6 +6864,68 @@ class _KlineCompositePainter extends CustomPainter {
         displayKn: displayKn,
       );
     }
+  }
+
+  /// 绘制三极平行线历史轨迹（与十字信息 `fx_triple_price` 同源；切窗断开）。
+  void _paintTripleTrajectory(
+    Canvas canvas,
+    double w,
+    double plotTop,
+    double plotH,
+    double slotW, {
+    required List<TripleTrajectoryPoint?> trajectory,
+    required int displayKn,
+  }) {
+    if (bars.isEmpty || trajectory.isEmpty) return;
+    final style = ChartLevelLineStyle.forDisplayKn(displayKn);
+    final paint = Paint()
+      ..color = style.color
+      ..strokeWidth = 1.2
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    final maxX = segAsOf ?? bars.last.idx;
+
+    canvas.save();
+    canvas.clipRect(
+      Rect.fromLTWH(
+        KlineViewport.padL,
+        plotTop,
+        math.max(1, w - KlineViewport.padL - KlineViewport.padR),
+        math.max(1, plotH),
+      ),
+    );
+    Offset? prev;
+    int? prevGroupId;
+    for (var i = 0; i < bars.length && i < trajectory.length; i++) {
+      final idx = bars[i].idx;
+      if (idx > maxX) {
+        prev = null;
+        prevGroupId = null;
+        continue;
+      }
+      final sample = trajectory[i];
+      if (sample == null) {
+        prev = null;
+        prevGroupId = null;
+        continue;
+      }
+      if (idx < viewport.viewXMin - 2 || idx > viewport.viewXMax + 2) {
+        prev = null;
+        prevGroupId = null;
+        continue;
+      }
+      final pt = Offset(
+        _barCenterX(idx, w, slotW),
+        priceRange.yOf(sample.price, plotTop, plotH),
+      );
+      if (prev != null && prevGroupId == sample.groupId) {
+        canvas.drawLine(prev, pt, paint);
+      }
+      prev = pt;
+      prevGroupId = sample.groupId;
+    }
+    canvas.restore();
   }
 
   /// 主图 K{n}对弦平移线（ab斜率平移至c点）。方案B：kn==displayKn。
@@ -7706,8 +7788,8 @@ class _KlineCompositePainter extends CustomPainter {
     // 锚点已在 asOf 右侧：整条不画
     if (asOf != null && ray.x0 > asOf) return;
 
-    // 延伸组统一点线：与虚拟连线（短虚线）区分
-    const dotDash = <double>[1, 3];
+    // 延伸组统一点线：与虚拟连线（短虚线）区分，与图例共用 LegendDash.extendDot
+    const dotDash = LegendDash.extendDot;
 
     // 弦：左锚 → 右锚（左锚若越过 asOf 则跳过弦，只画开口）
     if (ray.x1 != null &&

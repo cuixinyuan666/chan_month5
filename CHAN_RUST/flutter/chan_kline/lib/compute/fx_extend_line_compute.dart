@@ -404,6 +404,137 @@ double? triplePriceReadout(
   return rayPriceAt(sel.first.rays.first, atX);
 }
 
+/// 十字信息同源的三极平行线历史轨迹点（对齐 [bars] 下标）。
+/// [groupId] 标识当步选中的三极窗组，相邻柱切窗时用于断开伪斜线。
+class TripleTrajectoryPoint {
+  final double price;
+  final int groupId;
+
+  const TripleTrajectoryPoint({
+    required this.price,
+    required this.groupId,
+  });
+}
+
+/// 按 bar 下标计算与十字信息 `fx_triple_price_$displayKn` 完全同源的历史轨迹序列。
+/// 返回列表长度等于 `bars.length`；无三极窗组或 `bar.idx > asOf` 时对应位为 `null`。
+List<TripleTrajectoryPoint?> calcTripleTrajectorySeries({
+  required int displayKn,
+  required List<KlineBar> bars,
+  List<K0ConfirmSignal> k0Confirms = const [],
+  List<LevelBundle> levels = const [],
+  int? asOf,
+}) {
+  if (bars.isEmpty) return const [];
+  final allPoles = collectLevelFxPoles(
+    displayKn: displayKn,
+    bars: bars,
+    k0Confirms: k0Confirms,
+    levels: levels,
+    asOf: asOf,
+  );
+  if (allPoles.length < 3) {
+    return List<TripleTrajectoryPoint?>.filled(bars.length, null);
+  }
+
+  final out = List<TripleTrajectoryPoint?>.filled(bars.length, null);
+  var poleEnd = 0;
+  var scannedWindows = 0;
+  final groups = <FxExtendGroup>[];
+  var maxPoleMaxX = -1;
+  var bestAfterMaxIdx = -1;
+  int? prevBarIdx;
+
+  void resetState() {
+    poleEnd = 0;
+    scannedWindows = 0;
+    groups.clear();
+    maxPoleMaxX = -1;
+    bestAfterMaxIdx = -1;
+  }
+
+  void appendWindow(int wStart) {
+    final win = allPoles.sublist(wStart, wStart + 3);
+    final r = calcTripleParallelRay(win);
+    if (r == null) return;
+    var lo = win.first.x;
+    var hi = win.first.x;
+    var cMax = win.first.confirmX;
+    for (final p in win) {
+      lo = math.min(lo, p.x);
+      hi = math.max(hi, p.x);
+      cMax = math.max(cMax, p.confirmX);
+    }
+    final g = FxExtendGroup(
+      poleMinX: lo,
+      poleMaxX: hi,
+      confirmMax: cMax,
+      rays: [r],
+    );
+    final idx = groups.length;
+    groups.add(g);
+    if (g.poleMaxX > maxPoleMaxX) maxPoleMaxX = g.poleMaxX;
+    if (bestAfterMaxIdx < 0) {
+      bestAfterMaxIdx = idx;
+    } else {
+      final prevBest = groups[bestAfterMaxIdx];
+      if (g.poleMaxX > prevBest.poleMaxX ||
+          (g.poleMaxX == prevBest.poleMaxX &&
+              g.confirmMax >= prevBest.confirmMax)) {
+        bestAfterMaxIdx = idx;
+      }
+    }
+  }
+
+  int selectIndexAt(int focusX) {
+    if (focusX > maxPoleMaxX) return bestAfterMaxIdx;
+    var bestInIdx = -1;
+    for (var i = 0; i < groups.length; i++) {
+      if (groups[i].distTo(focusX) == 0) bestInIdx = i;
+    }
+    if (bestInIdx >= 0) return bestInIdx;
+
+    var bestIdx = 0;
+    var bestD = groups[0].distTo(focusX);
+    for (var i = 1; i < groups.length; i++) {
+      final g = groups[i];
+      final d = g.distTo(focusX);
+      if (d < bestD ||
+          (d == bestD && g.confirmMax >= groups[bestIdx].confirmMax)) {
+        bestIdx = i;
+        bestD = d;
+      }
+    }
+    return bestIdx;
+  }
+
+  for (var i = 0; i < bars.length; i++) {
+    final x = bars[i].idx;
+    if (asOf != null && x > asOf) continue;
+    if (prevBarIdx != null && x < prevBarIdx) {
+      resetState();
+    }
+    prevBarIdx = x;
+
+    while (poleEnd < allPoles.length && allPoles[poleEnd].confirmX <= x) {
+      poleEnd++;
+    }
+    while (scannedWindows + 3 <= poleEnd) {
+      appendWindow(scannedWindows);
+      scannedWindows++;
+    }
+    if (groups.isEmpty) continue;
+
+    final chosenIdx = selectIndexAt(x);
+    final ray = groups[chosenIdx].rays.first;
+    out[i] = TripleTrajectoryPoint(
+      price: rayPriceAt(ray, x),
+      groupId: chosenIdx,
+    );
+  }
+  return out;
+}
+
 /// tip：顶底对弦顶/底延长线在 [atX] 的价格。
 ({double? top, double? bottom}) quadPriceReadout(
   List<FxExtendGroup> groups, {
