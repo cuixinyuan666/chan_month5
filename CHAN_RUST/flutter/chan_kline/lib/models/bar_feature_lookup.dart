@@ -891,11 +891,11 @@ class BarFeatureLookup {
           }
         }
       }
-      // 底/顶极贴合线：父层=displayKn+1（structure），dkn 最大 structureMax-1
+      // 底/顶极贴合线：与十字信息、主图绘制同一入口（价格 + 父段标记）
       for (var dkn = 0; dkn <= trendMaxD; dkn++) {
         for (final b in bars) {
           if (asOf != null && b.idx > asOf) continue;
-          final bottomSnug = bottomSnugPriceReadout(
+          final bottom = bottomSnugSlot(
             calcBottomSnugGroupsForLevel(
               displayKn: dkn,
               bars: bars,
@@ -906,7 +906,7 @@ class BarFeatureLookup {
             atX: b.idx,
             focusX: b.idx,
           );
-          final topSnug = topSnugPriceReadout(
+          final top = topSnugSlot(
             calcTopSnugGroupsForLevel(
               displayKn: dkn,
               bars: bars,
@@ -920,11 +920,13 @@ class BarFeatureLookup {
           final row = byIdx.putIfAbsent(b.idx, () => {'idx': b.idx});
           final sub = row.putIfAbsent('sub', () => <String, dynamic>{})
               as Map<String, dynamic>;
-          if (bottomSnug != null) {
-            sub['fx_bottom_snug_price_$dkn'] = bottomSnug;
+          if (bottom.price != null) {
+            sub['fx_bottom_snug_price_$dkn'] = bottom.price;
+            sub['fx_bottom_snug_span_$dkn'] = bottom.span;
           }
-          if (topSnug != null) {
-            sub['fx_top_snug_price_$dkn'] = topSnug;
+          if (top.price != null) {
+            sub['fx_top_snug_price_$dkn'] = top.price;
+            sub['fx_top_snug_span_$dkn'] = top.span;
           }
         }
       }

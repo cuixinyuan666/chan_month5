@@ -51,12 +51,16 @@ class FxExtendGroup {
   final int poleMaxX;
   final int confirmMax;
   final List<FxExtendRay> rays;
+  /// 归属标记（贴合线用父段 idx；其它指标默认 -1）：
+  /// 绘制侧据此判断「相邻两柱是否同一段」，跨段不连线。
+  final int tag;
 
   const FxExtendGroup({
     required this.poleMinX,
     required this.poleMaxX,
     required this.confirmMax,
     required this.rays,
+    this.tag = -1,
   });
 
   int get midX => (poleMinX + poleMaxX) ~/ 2;

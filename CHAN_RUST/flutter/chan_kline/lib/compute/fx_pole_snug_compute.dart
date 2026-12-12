@@ -120,6 +120,7 @@ List<FxExtendGroup> _calcSnugVersionsForLevel({
         poleMaxX: hi,
         confirmMax: availAt,
         rays: [ray],
+        tag: parent.idx,
       ));
     }
   }
@@ -300,16 +301,37 @@ List<SnugTrajectoryPoint?> calcTopSnugTrajectorySeries({
   );
 }
 
-double? bottomSnugPriceReadout(
+/// 贴合线槽位（价格 + 父段标记）：十字信息、主图绘制、回测共用同一入口。
+({double? price, int span}) bottomSnugSlot(
   List<FxExtendGroup> groups, {
   required int atX,
   int? focusX,
 }) {
   final sel = selectFxExtendGroups(groups, focusX: focusX ?? atX);
-  if (sel.isEmpty || sel.first.rays.isEmpty) return null;
+  if (sel.isEmpty || sel.first.rays.isEmpty) return (price: null, span: -1);
   final r = sel.first.rays.first;
-  if (r.kind != 'bottomSnug') return null;
-  return rayPriceAt(r, atX);
+  if (r.kind != 'bottomSnug') return (price: null, span: -1);
+  return (price: rayPriceAt(r, atX), span: sel.first.tag);
+}
+
+({double? price, int span}) topSnugSlot(
+  List<FxExtendGroup> groups, {
+  required int atX,
+  int? focusX,
+}) {
+  final sel = selectFxExtendGroups(groups, focusX: focusX ?? atX);
+  if (sel.isEmpty || sel.first.rays.isEmpty) return (price: null, span: -1);
+  final r = sel.first.rays.first;
+  if (r.kind != 'topSnug') return (price: null, span: -1);
+  return (price: rayPriceAt(r, atX), span: sel.first.tag);
+}
+
+double? bottomSnugPriceReadout(
+  List<FxExtendGroup> groups, {
+  required int atX,
+  int? focusX,
+}) {
+  return bottomSnugSlot(groups, atX: atX, focusX: focusX).price;
 }
 
 double? topSnugPriceReadout(
@@ -317,9 +339,5 @@ double? topSnugPriceReadout(
   required int atX,
   int? focusX,
 }) {
-  final sel = selectFxExtendGroups(groups, focusX: focusX ?? atX);
-  if (sel.isEmpty || sel.first.rays.isEmpty) return null;
-  final r = sel.first.rays.first;
-  if (r.kind != 'topSnug') return null;
-  return rayPriceAt(r, atX);
+  return topSnugSlot(groups, atX: atX, focusX: focusX).price;
 }

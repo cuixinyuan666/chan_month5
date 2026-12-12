@@ -1157,10 +1157,9 @@ class IncrementalBarFeatureLookup {
       if (tl.support != null) sub['trend_support_price_$dkn'] = tl.support;
       if (tl.resistance != null) sub['trend_resist_price_$dkn'] = tl.resistance;
     }
-    // 底/顶极贴合线：父层=displayKn+1（structure），dkn 上界 structureMax-1。
-    // 与 Full build 同源；增量/十字视图缺了这段，十字面板这两行会一直是 0。
+    // 底/顶极贴合线：与 Full build、十字信息、主图绘制同一入口（价格 + 父段标记）。
     for (var dkn = 0; dkn <= trendMaxD; dkn++) {
-      final bottomSnug = bottomSnugPriceReadout(
+      final bottom = bottomSnugSlot(
         calcBottomSnugGroupsForLevel(
           displayKn: dkn,
           bars: bars,
@@ -1171,7 +1170,7 @@ class IncrementalBarFeatureLookup {
         atX: x,
         focusX: x,
       );
-      final topSnug = topSnugPriceReadout(
+      final top = topSnugSlot(
         calcTopSnugGroupsForLevel(
           displayKn: dkn,
           bars: bars,
@@ -1182,8 +1181,14 @@ class IncrementalBarFeatureLookup {
         atX: x,
         focusX: x,
       );
-      if (bottomSnug != null) sub['fx_bottom_snug_price_$dkn'] = bottomSnug;
-      if (topSnug != null) sub['fx_top_snug_price_$dkn'] = topSnug;
+      if (bottom.price != null) {
+        sub['fx_bottom_snug_price_$dkn'] = bottom.price;
+        sub['fx_bottom_snug_span_$dkn'] = bottom.span;
+      }
+      if (top.price != null) {
+        sub['fx_top_snug_price_$dkn'] = top.price;
+        sub['fx_top_snug_span_$dkn'] = top.span;
+      }
     }
   }
 
