@@ -9,6 +9,9 @@ class ParentSpan {
   final int confirmMax;
   final int idx;
   final int dir; // +1 up / -1 down
+  /// 是否为父层正在构建中的活跃段（未确认）：该段在 beginX 之后即可用，
+  /// 不要求等到 endConfirmX；已确认段必须等 endConfirmX 才可用于当下性判定。
+  final bool isActive;
 
   const ParentSpan({
     required this.beginX,
@@ -16,6 +19,7 @@ class ParentSpan {
     required this.confirmMax,
     required this.idx,
     required this.dir,
+    this.isActive = false,
   });
 }
 
@@ -56,6 +60,7 @@ List<ParentSpan> collectParentSpans(LevelBundle parentLv, int? asOf) {
           confirmMax: asOf ?? act.x2,
           idx: act.idx,
           dir: act.dir,
+          isActive: true,
         );
         if (i >= 0) {
           out[i] = span;

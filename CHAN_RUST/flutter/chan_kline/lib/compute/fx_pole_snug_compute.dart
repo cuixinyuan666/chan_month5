@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import '../models/k0_confirm_signal.dart';
 import '../models/kline_bar.dart';
 import '../models/level_models.dart';
@@ -55,7 +57,12 @@ FxExtendRay? _lineToSnugRay(
   );
 }
 
-List<FxExtendGroup> _calcSnugGroupsForLevel({
+/// 贴合线组版本：父段内同型极点逐个确认 → 每多确认一个就固化一版射线。
+///
+/// 与三极平行线同范式：组一经生成，斜率不再重算；每个新极点只**追加**新版本，
+/// 旧版本原样保留。版本区间 = 该版所用极点的 [minX, maxX]，可用时刻 = 其中
+/// 最后一个极点的 confirmX（当下性：确认之后才对后续柱可见）。
+List<FxExtendGroup> _calcSnugVersionsForLevel({
   required int displayKn,
   required List<KlineBar> bars,
   required String fx,
@@ -88,18 +95,41 @@ List<FxExtendGroup> _calcSnugGroupsForLevel({
     );
     if (poles.length < 2) continue;
 
-    final line = _fitSnugLine(poles, parent.dir, side);
-    if (line == null) continue;
-    final ray = _lineToSnugRay(line, poles, rayKind);
-    if (ray == null) continue;
-
-    out.add(FxExtendGroup(
-      poleMinX: parent.beginX,
-      poleMaxX: parent.endX,
-      confirmMax: parent.confirmMax,
-      rays: [ray],
-    ));
+    // 第 2 个同型极点确认 → 第 1 版；之后每多一个极点 → 再加一版。
+    for (var k = 2; k <= poles.length; k++) {
+      final win = poles.sublist(0, k);
+      final line = _fitSnugLine(win, parent.dir, side);
+      if (line == null) continue;
+      final ray = _lineToSnugRay(line, win, rayKind);
+      if (ray == null) continue;
+      var lo = win.first.x;
+      var hi = win.first.x;
+      var cMax = win.first.confirmX;
+      for (final p in win) {
+        lo = math.min(lo, p.x);
+        hi = math.max(hi, p.x);
+        cMax = math.max(cMax, p.confirmX);
+      }
+      // 可用时刻：已确认父段要等它自己的确认（endConfirmX）才能用；
+      // 构建中的活跃段自其起点即可用（用户口径：未确认父段也先画，新极点再加版）。
+      final availAt = parent.isActive
+          ? math.max(cMax, parent.beginX)
+          : math.max(cMax, parent.confirmMax);
+      out.add(FxExtendGroup(
+        poleMinX: lo,
+        poleMaxX: hi,
+        confirmMax: availAt,
+        rays: [ray],
+      ));
+    }
   }
+  // 按可用时刻排序：轨迹逐柱取「confirmMax ≤ 当柱」的前缀，越后越新。
+  out.sort((a, b) {
+    final c = a.confirmMax.compareTo(b.confirmMax);
+    if (c != 0) return c;
+    final d = a.poleMaxX.compareTo(b.poleMaxX);
+    return d != 0 ? d : a.poleMinX.compareTo(b.poleMinX);
+  });
   return out;
 }
 
@@ -111,7 +141,7 @@ List<FxExtendGroup> calcBottomSnugGroupsForLevel({
   List<LevelBundle> levels = const [],
   int? asOf,
 }) {
-  return _calcSnugGroupsForLevel(
+  return _calcSnugVersionsForLevel(
     displayKn: displayKn,
     bars: bars,
     fx: 'BOTTOM',
@@ -131,7 +161,7 @@ List<FxExtendGroup> calcTopSnugGroupsForLevel({
   List<LevelBundle> levels = const [],
   int? asOf,
 }) {
-  return _calcSnugGroupsForLevel(
+  return _calcSnugVersionsForLevel(
     displayKn: displayKn,
     bars: bars,
     fx: 'TOP',
@@ -155,6 +185,33 @@ class SnugTrajectoryPoint {
   });
 }
 
+/// 与 [selectFxExtendGroups] 的焦点选组同规则，只看前 [end] 个版本。
+/// 返回版本下标；无可用版本返回 -1。
+int _pickSnugVersionIndex(List<FxExtendGroup> groups, int end, int focusX) {
+  if (end <= 0) return -1;
+  var bestIn = -1;
+  for (var i = 0; i < end; i++) {
+    if (groups[i].distTo(focusX) == 0) bestIn = i; // 同含取更后（更新）
+  }
+  if (bestIn >= 0) return bestIn;
+
+  var best = 0;
+  var bestD = groups[0].distTo(focusX);
+  for (var i = 1; i < end; i++) {
+    final d = groups[i].distTo(focusX);
+    if (d < bestD ||
+        (d == bestD && groups[i].confirmMax >= groups[best].confirmMax)) {
+      best = i;
+      bestD = d;
+    }
+  }
+  return best;
+}
+
+/// 逐柱轨迹：只在「当时已可用」的版本里选组，沿该版固定斜率取价。
+///
+/// 与三极平行线 `calcTripleTrajectorySeries` 同范式：组固定、换组断开，
+/// 因此同一版本持续期间画出来是直线段，不会因后续极点再确认而抖动/回填。
 List<SnugTrajectoryPoint?> _calcSnugTrajectorySeries({
   required int displayKn,
   required List<KlineBar> bars,
@@ -168,28 +225,34 @@ List<SnugTrajectoryPoint?> _calcSnugTrajectorySeries({
   if (bars.isEmpty) return const [];
   final out = List<SnugTrajectoryPoint?>.filled(bars.length, null);
 
+  final versions = _calcSnugVersionsForLevel(
+    displayKn: displayKn,
+    bars: bars,
+    fx: fx,
+    rayKind: rayKind,
+    side: side,
+    k0Confirms: k0Confirms,
+    levels: levels,
+    asOf: asOf,
+  );
+  if (versions.isEmpty) return out;
+
+  var availEnd = 0;
   for (var i = 0; i < bars.length; i++) {
     final x = bars[i].idx;
     if (asOf != null && x > asOf) continue;
-
-    final groups = _calcSnugGroupsForLevel(
-      displayKn: displayKn,
-      bars: bars,
-      fx: fx,
-      rayKind: rayKind,
-      side: side,
-      k0Confirms: k0Confirms,
-      levels: levels,
-      asOf: x,
-    );
-    final sel = selectFxExtendGroups(groups, focusX: x);
-    if (sel.isEmpty || sel.first.rays.isEmpty) continue;
-    final ray = sel.first.rays.first;
+    // 当下性：只放行「最后一枚极点已确认」的版本；更晚的版本对这根柱不存在。
+    while (availEnd < versions.length && versions[availEnd].confirmMax <= x) {
+      availEnd++;
+    }
+    if (availEnd == 0) continue;
+    final chosen = _pickSnugVersionIndex(versions, availEnd, x);
+    if (chosen < 0) continue;
+    final ray = versions[chosen].rays.first;
     if (ray.kind != rayKind) continue;
-
     out[i] = SnugTrajectoryPoint(
       price: rayPriceAt(ray, x),
-      groupId: groups.indexOf(sel.first),
+      groupId: chosen,
     );
   }
   return out;
