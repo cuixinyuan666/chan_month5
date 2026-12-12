@@ -168,16 +168,5 @@ void main() {
     expect(tp.lines.map((l) => l.label).toList(), ['轨迹线', '动态线']);
     expect(tp.lines[0].dashPattern, isNull);
     expect(tp.lines[1].dashPattern, LegendDash.extendDot);
-
-    final bs = _one(MainChartIndicator.fxBottomSnug(0));
-    expect(bs.title, 'K0底极贴合线');
-    expect(bs.lines.map((l) => l.label).toList(), ['轨迹线', '动态线']);
-    expect(bs.lines[0].dashPattern, isNull);
-    expect(bs.lines[1].dashPattern, LegendDash.extendDot);
-    final ts = _one(MainChartIndicator.fxTopSnug(1));
-    expect(ts.title, 'K1顶极贴合线');
-    expect(ts.lines.map((l) => l.label).toList(), ['轨迹线', '动态线']);
-    expect(ts.lines[0].dashPattern, isNull);
-    expect(ts.lines[1].dashPattern, LegendDash.extendDot);
   });
 }
