@@ -89,6 +89,11 @@ enum ChenhaoField {
   shape,
   cyqkLen,
   cyqkZone,
+  cyqkOpen,
+  cyqkHigh,
+  cyqkLow,
+  cyqkClose,
+  lockFactor,
   asr,
   ckdp,
   ckdw,
@@ -117,6 +122,11 @@ class ChenhaoSnap {
     this.shape,
     this.cyqkLen,
     this.cyqkZone,
+    this.cyqkOpen,
+    this.cyqkHigh,
+    this.cyqkLow,
+    this.cyqkClose,
+    this.lockFactor,
     this.asr,
     this.ckdp,
     this.ckdw,
@@ -142,6 +152,13 @@ class ChenhaoSnap {
   final int? shape;
   final double? cyqkLen;
   final int? cyqkZone;
+  /// 博弈K线本体的四个价：[0,1] 区间的「该价位下方筹码占比」。按前一根的筹码分布算。
+  final double? cyqkOpen;
+  final double? cyqkHigh;
+  final double? cyqkLow;
+  final double? cyqkClose;
+  /// 锁定因子近似值，0～100（换手替身的倒数，换手等于近 20 根均值时为 50）。
+  final double? lockFactor;
   final double? asr;
   final double? ckdp;
   final double? ckdw;
@@ -182,6 +199,16 @@ class ChenhaoSnap {
         return cyqkLen;
       case ChenhaoField.cyqkZone:
         return cyqkZone?.toDouble();
+      case ChenhaoField.cyqkOpen:
+        return cyqkOpen;
+      case ChenhaoField.cyqkHigh:
+        return cyqkHigh;
+      case ChenhaoField.cyqkLow:
+        return cyqkLow;
+      case ChenhaoField.cyqkClose:
+        return cyqkClose;
+      case ChenhaoField.lockFactor:
+        return lockFactor;
       case ChenhaoField.asr:
         return asr;
       case ChenhaoField.ckdp:
@@ -325,8 +352,23 @@ ChenhaoField? chenhaoFieldOf({
     }
     return null;
   }
+  if (rest.length == 2 && rest[0] == 'CYQKBAR') {
+    switch (rest[1]) {
+      case 'O':
+        return ChenhaoField.cyqkOpen;
+      case 'H':
+        return ChenhaoField.cyqkHigh;
+      case 'L':
+        return ChenhaoField.cyqkLow;
+      case 'C':
+        return ChenhaoField.cyqkClose;
+    }
+    return null;
+  }
   if (rest.length != 1) return null;
   switch (rest[0]) {
+    case 'LFS':
+      return ChenhaoField.lockFactor;
     case 'WINNER':
       return ChenhaoField.winner;
     case 'TRAPPED':
@@ -487,6 +529,17 @@ void writeChenhaoIntoRow(Map<dynamic, dynamic> sub, ChenhaoSnap snap) {
     sub['cyqk_zone'] = snap.cyqkZone;
     sub['cyqk_zone_name'] = chenhaoZoneName(snap.cyqkZone);
   }
+  put('cyqk_open', snap.cyqkOpen);
+  put('cyqk_high', snap.cyqkHigh);
+  put('cyqk_low', snap.cyqkLow);
+  put('cyqk_close', snap.cyqkClose);
+  put('chip_lock', snap.lockFactor);
+  sub['cyqk_text'] = _joinPx([
+    if (snap.cyqkOpen != null) '开 ${chenhaoPct(snap.cyqkOpen)}',
+    if (snap.cyqkHigh != null) '高 ${chenhaoPct(snap.cyqkHigh)}',
+    if (snap.cyqkLow != null) '低 ${chenhaoPct(snap.cyqkLow)}',
+    if (snap.cyqkClose != null) '收 ${chenhaoPct(snap.cyqkClose)}',
+  ]);
   put('chip_asr', snap.asr);
   put('chip_ckdp', snap.ckdp);
   put('chip_ckdw', snap.ckdw);
@@ -531,6 +584,13 @@ String? chenhaoReadout(String kind, Map<dynamic, dynamic> sub) {
       final len = pctKey('cyqk_len');
       final name = sub['cyqk_zone_name'];
       return name is String ? '$len · $name' : len;
+    case 'cyqkBar':
+      final text = sub['cyqk_text'];
+      return text is String ? text : '无';
+    case 'lockFactor':
+      final v = sub['chip_lock'];
+      if (v is num) return v.toStringAsFixed(0);
+      return '无';
     case 'asr':
       return pctKey('chip_asr');
     case 'ckdp':
@@ -581,6 +641,16 @@ List<({String label, String value})> chenhaoTooltipLines(Map<dynamic, dynamic>? 
       label: '博弈K线长',
       value: zone is String ? '${pctKey('cyqk_len')} · $zone' : pctKey('cyqk_len'),
     ),
+    (
+      label: '博弈K线',
+      value: sub['cyqk_text'] is String ? (sub['cyqk_text'] as String) : '无',
+    ),
+    (
+      label: '锁定因子',
+      value: sub['chip_lock'] is num
+          ? (sub['chip_lock'] as num).toStringAsFixed(0)
+          : '无',
+    ),
     (label: '活动筹码', value: pctKey('chip_asr')),
     (label: '相对价位', value: pctKey('chip_ckdp')),
     (label: '成本重心', value: pctKey('chip_ckdw')),
@@ -618,8 +688,9 @@ ChenhaoShapeRead classifyChenhaoShape({
 }
 
 class _Px {
-  _Px(this.timeMs, this.high, this.low, this.close, this.volume);
+  _Px(this.timeMs, this.open, this.high, this.low, this.close, this.volume);
   final int timeMs;
+  final double open;
   final double high;
   final double low;
   final double close;
@@ -671,17 +742,28 @@ class _ChenhaoEngine {
   final _VwapWin w34 = _VwapWin(34);
   double? cycInf;
 
+  /// 上一根结束时的分布（博弈K线本体按书里「前日的筹码分布」算，不用当根自己）。
+  List<double> prevBins = List<double>.filled(ChenhaoChip.maxBins, 0);
+  double prevEdge = 0;
+  double prevWidth = 0;
+  double prevTotal = 0;
+
   void push(KlineBar bar) {
+    prevBins = List<double>.of(bins);
+    prevEdge = edge;
+    prevWidth = width;
+    prevTotal = _total();
     var high = bar.high.isFinite ? bar.high : bar.close;
     var low = bar.low.isFinite ? bar.low : bar.close;
     final close = bar.close.isFinite ? bar.close : high;
+    final open = bar.open.isFinite ? bar.open : close;
     if (high < low) {
       final swap = high;
       high = low;
       low = swap;
     }
     final volume = bar.volume.isFinite && bar.volume > 0 ? bar.volume : 0.0;
-    final px = _Px(bar.timeMs, high, low, close, volume);
+    final px = _Px(bar.timeMs, open, high, low, close, volume);
     hist.add(px);
     if (low < histLow) histLow = low;
     if (high > histHigh) histHigh = high;
@@ -791,6 +873,11 @@ class _ChenhaoEngine {
     int? shape;
     double? cyqkLen;
     int? cyqkZone;
+    double? cyqkO;
+    double? cyqkH;
+    double? cyqkL;
+    double? cyqkC;
+    double? lockFactor;
     double? asr;
     double? ckdp;
     double? ckdw;
@@ -818,6 +905,19 @@ class _ChenhaoEngine {
       final passed = _massBetween(px.low, px.high);
       cyqkLen = passed / total;
       cyqkZone = _zone(passed / total, px.low, px.high, minC, maxC);
+      // 博弈K线本体：四个价各自换成「该价位下方筹码占比」。
+      // 书里按前一日分布算，这里取上一根结束时的分布；第一根没有前分布，用当根兜底。
+      final usePrev = prevTotal > 1e-12;
+      final barBins = usePrev ? prevBins : bins;
+      final barEdge = usePrev ? prevEdge : edge;
+      final barWidth = usePrev ? prevWidth : width;
+      final barTotal = usePrev ? prevTotal : total;
+      if (barTotal > 1e-12 && barWidth > 0) {
+        cyqkO = _cumBelow(barBins, barEdge, barWidth, px.open, barTotal);
+        cyqkH = _cumBelow(barBins, barEdge, barWidth, px.high, barTotal);
+        cyqkL = _cumBelow(barBins, barEdge, barWidth, px.low, barTotal);
+        cyqkC = _cumBelow(barBins, barEdge, barWidth, px.close, barTotal);
+      }
       if (hist.length >= ChenhaoChip.sidewaysBars) {
         final start = hist.length - ChenhaoChip.sidewaysBars;
         var hh = double.negativeInfinity;
@@ -856,6 +956,20 @@ class _ChenhaoEngine {
     }
     final quiet = _quiet(px.volume);
     final ninety3 = (winner != null && winner > ChenhaoChip.profitHot && quiet) ? 1 : 0;
+    // 锁定因子 LFS 的近似：换手替身等于近 20 根均值时给 50，换手趋向 0 给 100、
+    // 翻倍给 0。书里算法未公开（原文「略」），这里只用能站得住的换手倒数关系。
+    final lockN = math.min(ChenhaoChip.quietLookback, hist.length);
+    if (lockN >= 3 && volSum > 1e-12) {
+      var turnSum = 0.0;
+      for (var i = hist.length - lockN; i < hist.length; i++) {
+        turnSum += hist[i].volume / volSum;
+      }
+      final avgTurn = turnSum / lockN;
+      final lastTurn = hist.last.volume / volSum;
+      if (avgTurn > 1e-9) {
+        lockFactor = (50 + 50 * (1 - lastTurn / avgTurn)).clamp(0.0, 100.0);
+      }
+    }
     return ChenhaoSnap(
       cyc5: cyc5,
       cyc13: cyc13,
@@ -871,6 +985,11 @@ class _ChenhaoEngine {
       shape: shape,
       cyqkLen: cyqkLen,
       cyqkZone: cyqkZone,
+      cyqkOpen: cyqkO,
+      cyqkHigh: cyqkH,
+      cyqkLow: cyqkL,
+      cyqkClose: cyqkC,
+      lockFactor: lockFactor,
       asr: asr,
       ckdp: ckdp,
       ckdw: ckdw,
@@ -894,8 +1013,31 @@ class _ChenhaoEngine {
     return volume / sum < ChenhaoChip.quietShare;
   }
 
-  int _zone(double share, double low, double high, double? minC, double? maxC) {
-    if (minC == null || maxC == null) return 0;
+  /// 价位下方（跨档按比例切）的筹码占比，给博弈K线本体用。0 = 下方没筹码，1 = 全在下方。
+  double? _cumBelow(
+    List<double> bins,
+    double edge,
+    double width,
+    double price,
+    double total,
+  ) {
+    if (!price.isFinite || total <= 1e-12 || width <= 0) return null;
+    var mass = 0.0;
+    for (var i = 0; i < bins.length; i++) {
+      final v = bins[i];
+      if (v <= 0) continue;
+      final left = edge + i * width;
+      final right = left + width;
+      if (right <= price) {
+        mass += v;
+      } else if (left < price) {
+        mass += v * ((price - left) / width);
+      }
+    }
+    return (mass / total).clamp(0.0, 1.0);
+  }
+
+  int _zone(double share, double low, double high, double? minC, double? maxC) {    if (minC == null || maxC == null) return 0;
     final span = maxC - minC;
     final frac = span <= 1e-12 ? 1.0 : (high - low) / span;
     if (frac <= 1e-12) return 0;
