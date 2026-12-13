@@ -1055,6 +1055,78 @@ K1Bar? buildPreFirstSingleHeadBar({
   );
 }
 
+/// 首框单根 + 右组盖章：切两段（2026-12-14 用户明确 · 全层同构）。
+///
+/// 首框单根自身宽度为零，idx=0 原本只能是「首框极点 → asOf 反向极值」的开口射线；
+/// 右组（首框右侧下一只盖章框，中间 UNKNOWN 框不算段）盖上顶/底章后，本层改切两段：
+/// - idx=0 = 首框极点 → 右组极值（confirmX=asOf，实线）；
+/// - idx=1 = 右组极值 → 之后到 asOf 的方向极值（动态，x2 跟到 asOf）。
+/// 右组未盖章返回 null，调用方仍走 [buildPreFirstSingleHeadBar]（开口射线，不切段）。
+List<K1Bar>? buildPreFirstSingleHeadSplit({
+  required List<KlineBar> bars,
+  required List<KlineCombineFrame> parentFrames,
+  required int asOf,
+  /// 上一层最新一根 K 的收盘（含动态），作 idx=1 动态段的收盘，夹在高低内。
+  double? close,
+}) {
+  if (bars.isEmpty || parentFrames.length < 2 || asOf < 0) return null;
+  final head = parentFrames.first;
+  if (!preFirstHeadIsSingle(head) || !_preFirstFxStamped(head.fx)) {
+    return null;
+  }
+  KlineCombineFrame? right;
+  for (var i = 1; i < parentFrames.length; i++) {
+    if (_preFirstFxStamped(parentFrames[i].fx)) {
+      right = parentFrames[i];
+      break;
+    }
+  }
+  if (right == null) return null;
+  final top = head.fx == 'TOP';
+  final begin = preFirstTrueExtreme(bars, head.x1, head.x2, high: top);
+  final rStart = right.x1 > head.x2 ? right.x1 : head.x2;
+  final end = preFirstTrueExtreme(bars, rStart, right.x2, high: !top);
+  if (begin == null || end == null) return null;
+  final hi0 = begin.price > end.price ? begin.price : end.price;
+  final lo0 = begin.price < end.price ? begin.price : end.price;
+  final head0 = K1Bar(
+    idx: 0,
+    dir: top ? -1 : 1,
+    x1: begin.idx,
+    x2: end.idx,
+    open: begin.price,
+    high: hi0,
+    low: lo0,
+    close: end.price,
+    confirmX: asOf,
+  );
+  final out = <K1Bar>[head0];
+  // idx=1：右组极值 → 之后到 asOf 的方向极值（顶后向上取最高、底后向下取最低）。
+  if (end.idx < asOf) {
+    final tail = preFirstTrueExtreme(bars, end.idx + 1, asOf, high: top);
+    if (tail != null && tail.idx > end.idx) {
+      final hi1 = end.price > tail.price ? end.price : tail.price;
+      final lo1 = end.price < tail.price ? end.price : tail.price;
+      final closePx =
+          close != null ? close.clamp(lo1, hi1).toDouble() : tail.price;
+      out.add(
+        K1Bar(
+          idx: 1,
+          dir: top ? 1 : -1,
+          x1: end.idx,
+          x2: asOf,
+          open: end.price,
+          high: hi1,
+          low: lo1,
+          close: closePx,
+          confirmX: asOf + 1,
+        ),
+      );
+    }
+  }
+  return out;
+}
+
 /// idx=1（全层同构 · 2026-11-26 用户确认）：上一层首框多于 1 根且已盖二元素章时生成。
 /// - 价位：首框内真实极值 → 右组内真实反向极值；
 /// - 时间：从**首框右端**起（首根不压缩），到右组极值所在 K；
@@ -1119,7 +1191,8 @@ K1Bar? buildPreFirstSecondBar({
 /// 窗口 Kn 只看上一层**画面上的合并框** [parentFrames]；K1/K2/…/Kn、单图/子窗口、
 /// K 线与合并框都从这里取，不再分层各写一套。
 /// - 上一层没有框，或首框只有 1 根且未盖章 → `[]`（本层不出生）；
-/// - 首框只有 1 根且已盖章 → 只有 idx=0（首连线两端，动态；收 = 上一层最新一根 K 的收盘 [tailClose]）；
+/// - 首框只有 1 根且已盖章 → 右组未盖章时只有 idx=0（开口射线，动态；收 = 上一层最新一根 K 的收盘 [tailClose]）；
+///   右组盖章后切两段：idx=0 定住实线 + idx=1 动态（[buildPreFirstSingleHeadSplit]）；
 /// - 首框多于 1 根、未盖章 → idx=0 = 首框合成（真实高低），动态；
 /// - 首框多于 1 根、已盖章 → idx=0 转确认 + idx=1 + [legs]（续接腿 idx≥2）。
 List<K1Bar> buildPreFirstUnifiedUnits({
@@ -1134,6 +1207,14 @@ List<K1Bar> buildPreFirstUnifiedUnits({
   if (parentFrames.isEmpty || bars.isEmpty || asOf < 0) return const [];
   final head = parentFrames.first;
   if (preFirstHeadIsSingle(head)) {
+    // 右组盖章后才切两段（2026-12-14 用户明确 · 全层同构）；未盖章仍走开口射线。
+    final split = buildPreFirstSingleHeadSplit(
+      bars: bars,
+      parentFrames: parentFrames,
+      asOf: asOf,
+      close: tailClose,
+    );
+    if (split != null) return split;
     final b = buildPreFirstSingleHeadBar(
       bars: bars,
       head: head,
