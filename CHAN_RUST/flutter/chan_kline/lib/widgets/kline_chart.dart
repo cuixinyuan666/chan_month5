@@ -7618,8 +7618,8 @@ class _KlineCompositePainter extends CustomPainter {
 
   /// 主图 Kn回归通道（父层连线绑定）：基准 = 父层 K{n+1}连线最后一段，
   /// 中轨=该区间内样本收盘价最小二乘回归线，上下轨 = 中轨 ± k×残差总体标准差。
-  /// **三条线全部读十字信息同一入口**（`regress_mid/up/down/span_$kn`），不再自行拟合，
-  /// 保证「面板有值 = 图上有线」；跨基准段断开。
+  /// **全部读十字信息同一入口**：历史轨迹读 `regress_hist_*`（逐柱「当时那一段」，
+  /// 与三极/贴合线同范式：实线、段变断线），当前通道读 `regress_mid/up/down`（虚线）。
   void _drawRegressionChannel(
     Canvas canvas,
     double w,
@@ -7633,22 +7633,45 @@ class _KlineCompositePainter extends CustomPainter {
     final up = <double?>[];
     final down = <double?>[];
     final spans = <int>[];
+    final hMid = <double?>[];
+    final hSpans = <int>[];
     for (final b in bars) {
       final sub = featureLookup.at(b.idx)?['sub'];
-      final m = sub is Map ? sub['regress_mid_$kn'] : null;
-      final u = sub is Map ? sub['regress_up_$kn'] : null;
-      final d = sub is Map ? sub['regress_down_$kn'] : null;
-      final s = sub is Map ? sub['regress_span_$kn'] : null;
-      mid.add(m is num ? m.toDouble() : null);
-      up.add(u is num ? u.toDouble() : null);
-      down.add(d is num ? d.toDouble() : null);
-      spans.add(s is int ? s : -1);
+      double? numOf(String key) {
+        final v = sub is Map ? sub[key] : null;
+        return v is num ? v.toDouble() : null;
+      }
+
+      int spanOf(String key) {
+        final v = sub is Map ? sub[key] : null;
+        return v is int ? v : -1;
+      }
+
+      mid.add(numOf('regress_mid_$kn'));
+      up.add(numOf('regress_up_$kn'));
+      down.add(numOf('regress_down_$kn'));
+      spans.add(spanOf('regress_span_$kn'));
+      hMid.add(numOf('regress_hist_mid_$kn'));
+      hSpans.add(spanOf('regress_hist_span_$kn'));
     }
-    if (mid.every((e) => e == null)) return;
     final style = ChartLevelLineStyle.forDisplayKn(kn);
-    // 与图例一致用 dash（[4,3]）；点线 [1,3] 在缩放后几乎不可见，且与图例不符。
+    // 1) 历史轨迹：每段「当时那一段」的回归中轨（实线，段变断线，贯穿全图）
+    if (hMid.any((e) => e != null)) {
+      _paintSlotTrajectory(
+        canvas,
+        w,
+        plotTop,
+        plotH,
+        slotW,
+        prices: hMid,
+        spans: hSpans,
+        color: style.color.withValues(alpha: 0.85),
+        strokeWidth: 1.2,
+      );
+    }
+    // 2) 当前通道：最后一段中轨 + 上下轨（虚线，与图例一致）
+    if (mid.every((e) => e == null)) return;
     const lineDash = LegendDash.dash;
-    // 中轨：回归线本体（点线，与趋势线同型）
     _paintSlotTrajectory(
       canvas,
       w,
@@ -7661,7 +7684,7 @@ class _KlineCompositePainter extends CustomPainter {
       strokeWidth: style.buildingStrokeWidth,
       dashPattern: lineDash,
     );
-    // 上下轨：同点线、同宽，降透明度作通道带（次级）
+    // 上下轨：同虚线、同宽，降透明度作通道带（次级）
     _paintSlotTrajectory(
       canvas,
       w,
