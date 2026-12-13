@@ -331,6 +331,11 @@ enum SubIndicatorKind {
   cys,
   /// 博弈K线长。这一根价格区间穿过的筹码比例，附带穿过密区/走在稀区。仅 K0。
   cyqk,
+  /// 博弈K线本体（CYQK）。开高低收四个价各自换成「该价位下方筹码占比」再画成 K 线。
+  /// 按前一根的筹码分布算（书里写「前日的筹码分布」）。仅 K0。
+  cyqkBar,
+  /// 锁定因子 LFS。0～100，33/50/67 三条参考线。近似，非原文算法。仅 K0。
+  lockFactor,
   /// 活动筹码。收盘价上下各 10% 里的筹码占比。仅 K0。
   asr,
   /// 相对价位。现价在最低、最高持仓成本之间的位置。仅 K0。
@@ -392,6 +397,8 @@ extension SubIndicatorKindMeta on SubIndicatorKind {
       case SubIndicatorKind.trapped:
       case SubIndicatorKind.cys:
       case SubIndicatorKind.cyqk:
+      case SubIndicatorKind.cyqkBar:
+      case SubIndicatorKind.lockFactor:
       case SubIndicatorKind.asr:
       case SubIndicatorKind.ckdp:
       case SubIndicatorKind.ckdw:
@@ -467,6 +474,10 @@ extension SubIndicatorKindMeta on SubIndicatorKind {
         return 29;
       case SubIndicatorKind.ninetyThree:
         return 30;
+      case SubIndicatorKind.cyqkBar:
+        return 31;
+      case SubIndicatorKind.lockFactor:
+        return 32;
     }
   }
 }
@@ -641,6 +652,14 @@ class SubChartIndicator {
       : kind = SubIndicatorKind.ninetyThree,
         bsClass = null,
         diverAlgo = null;
+  const SubChartIndicator.cyqkBar(this.kn)
+      : kind = SubIndicatorKind.cyqkBar,
+        bsClass = null,
+        diverAlgo = null;
+  const SubChartIndicator.lockFactor(this.kn)
+      : kind = SubIndicatorKind.lockFactor,
+        bsClass = null,
+        diverAlgo = null;
 
   String get label {
     switch (kind) {
@@ -689,6 +708,10 @@ class SubChartIndicator {
         return '市场盈亏';
       case SubIndicatorKind.cyqk:
         return '博弈K线长';
+      case SubIndicatorKind.cyqkBar:
+        return '博弈K线';
+      case SubIndicatorKind.lockFactor:
+        return '锁定因子';
       case SubIndicatorKind.asr:
         return '活动筹码';
       case SubIndicatorKind.ckdp:
@@ -929,6 +952,8 @@ List<SubChartIndicator> buildSubIndicatorCatalog(
   out.add(const SubChartIndicator.trapped(0));
   out.add(const SubChartIndicator.cys(0));
   out.add(const SubChartIndicator.cyqk(0));
+  out.add(const SubChartIndicator.cyqkBar(0));
+  out.add(const SubChartIndicator.lockFactor(0));
   out.add(const SubChartIndicator.asr(0));
   out.add(const SubChartIndicator.ckdp(0));
   out.add(const SubChartIndicator.ckdw(0));
@@ -1019,6 +1044,8 @@ List<SubChartIndicator> subIndicatorsForLevel(
     candidates.add(const SubChartIndicator.trapped(0));
     candidates.add(const SubChartIndicator.cys(0));
     candidates.add(const SubChartIndicator.cyqk(0));
+    candidates.add(const SubChartIndicator.cyqkBar(0));
+    candidates.add(const SubChartIndicator.lockFactor(0));
     candidates.add(const SubChartIndicator.asr(0));
     candidates.add(const SubChartIndicator.ckdp(0));
     candidates.add(const SubChartIndicator.ckdw(0));
@@ -1184,6 +1211,8 @@ bool isDefaultDrawnSub(SubChartIndicator e) {
     case SubIndicatorKind.trapped:
     case SubIndicatorKind.cys:
     case SubIndicatorKind.cyqk:
+    case SubIndicatorKind.cyqkBar:
+    case SubIndicatorKind.lockFactor:
     case SubIndicatorKind.asr:
     case SubIndicatorKind.ckdp:
     case SubIndicatorKind.ckdw:
