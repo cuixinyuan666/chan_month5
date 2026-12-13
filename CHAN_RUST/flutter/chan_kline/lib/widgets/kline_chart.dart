@@ -3031,42 +3031,45 @@ class _KlineChartState extends State<KlineChart> {
     );
   }
 
-  /// 图例面板：浮在钮下方、右对齐；十字 tooltip 钉右上时向下顺让。
-  /// 2026-10-09 去掉外层 `IgnorePointer` —— 此前它把面板内所有指针事件吞掉，
-  /// 里面的 `SingleChildScrollView` 鼠标滚轮滚不动、条目也点不了。
+  /// 图例横条（顶栏式）：全部图例项一行排开，不遮挡右侧 K 线；
+  /// 放不下时用鼠标滚轮横向滚动（普通垂直滚轮也吃）。
   Widget _buildLegendPanel(double chartW) {
     final groups = _legendGroups;
     if (!_legendOpen || groups.isEmpty) return const SizedBox.shrink();
-    final maxW = math.min(320.0, math.max(180.0, chartW * 0.42));
+    final items = <Widget>[];
+    for (var gi = 0; gi < groups.length; gi++) {
+      final g = groups[gi];
+      if (gi > 0) {
+        items.add(Container(
+          width: 1,
+          height: 12,
+          margin: const EdgeInsets.symmetric(horizontal: 10),
+          color: AppPalette.border,
+        ));
+      }
+      items.add(Text(
+        g.title,
+        style: TextStyle(
+          fontSize: 10,
+          fontWeight: FontWeight.w700,
+          color: AppPalette.textPrimary,
+        ),
+      ));
+      items.add(const SizedBox(width: 6));
+      for (var li = 0; li < g.lines.length; li++) {
+        if (li > 0) items.add(const SizedBox(width: 10));
+        items.add(_legendLineRow(g.lines[li]));
+      }
+    }
     return Container(
-      constraints: BoxConstraints(maxWidth: maxW, maxHeight: 260),
+      height: 24,
       decoration: BoxDecoration(
         color: AppPalette.overlayBg,
         borderRadius: BorderRadius.circular(6),
         border: Border.all(color: AppPalette.border),
       ),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-      child: SingleChildScrollView(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final g in groups) ...[
-              Text(
-                g.title,
-                style: TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w700,
-                  color: AppPalette.textPrimary,
-                ),
-              ),
-              const SizedBox(height: 2),
-              for (final l in g.lines) _legendLineRow(l),
-              const SizedBox(height: 5),
-            ],
-          ],
-        ),
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      child: HorizontalWheelScroll(children: items),
     );
   }
 
@@ -3909,7 +3912,8 @@ class _KlineChartState extends State<KlineChart> {
               ),
             if (widget.interactive && _legendOpen)
               Positioned(
-                right: widget.mobileLayout ? 48 : 136,
+                left: 8,
+                right: 8,
                 top: overlayTop + 26,
                 child: _buildLegendPanel(w),
               ),
@@ -12094,8 +12098,61 @@ class _KlineCompositePainter extends CustomPainter {
 /// 2026-10-09：此前虚线条一律画「三个圆点」，长虚线与点虚线在图例上长得一样，
 /// 区分不出唐奇安的中轨 / 上轨。现在直接拿 `LegendLine.dashPattern` 走同一套
 /// 虚线算法（与 `_paintPriceSeries` 同源），图例看到的就是图上的。
-class _LegendSwatch extends StatelessWidget {
-  const _LegendSwatch(this.line);
+/// 顶栏图例用的横向滚轮容器：普通鼠标滚轮（垂直 delta）也横向滚动。
+/// 用不透明命中区域吃掉滚轮/点击，避免同时冒泡给图表缩放。
+class HorizontalWheelScroll extends StatefulWidget {
+  const HorizontalWheelScroll({super.key, required this.children});
+
+  final List<Widget> children;
+
+  @override
+  State<HorizontalWheelScroll> createState() => _HorizontalWheelScrollState();
+}
+
+class _HorizontalWheelScrollState extends State<HorizontalWheelScroll> {
+  final ScrollController _ctl = ScrollController();
+
+  @override
+  void dispose() {
+    _ctl.dispose();
+    super.dispose();
+  }
+
+  void _onSignal(PointerSignalEvent e) {
+    if (e is! PointerScrollEvent) return;
+    if (!_ctl.hasClients) return;
+    final pos = _ctl.position;
+    final d = e.scrollDelta.dy != 0 ? e.scrollDelta.dy : e.scrollDelta.dx;
+    if (d == 0) return;
+    final next = (pos.pixels + d).clamp(pos.minScrollExtent, pos.maxScrollExtent);
+    if (next != pos.pixels) _ctl.jumpTo(next);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Listener(
+      behavior: HitTestBehavior.opaque,
+      onPointerSignal: _onSignal,
+      child: ScrollConfiguration(
+        // 顶栏条不需要拖拽滚动手势，滚轮已由 Listener 处理。
+        behavior: ScrollConfiguration.of(context).copyWith(
+          dragDevices: const <PointerDeviceKind>{},
+          scrollbars: false,
+        ),
+        child: SingleChildScrollView(
+          controller: _ctl,
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: widget.children,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LegendSwatch extends StatelessWidget {  const _LegendSwatch(this.line);
 
   final LegendLine line;
 
