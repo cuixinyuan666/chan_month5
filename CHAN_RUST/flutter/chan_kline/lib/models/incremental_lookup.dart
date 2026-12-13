@@ -1119,12 +1119,16 @@ class IncrementalBarFeatureLookup {
         sub['fx_quad_bottom_price_$dkn'] = qBot.price;
         sub['fx_quad_bottom_span_$dkn'] = qBot.span;
       }
-      final cPx = chordTranslatedPriceReadout(
+      // 对弦平移线：与十字信息、主图轨迹同一入口（价 + 窗组标记）
+      final chord = chordTranslatedSlot(
         calcAllChordTranslatedGroups(poles),
         atX: x,
         focusX: x,
       );
-      if (cPx != null) sub['fx_chord_translated_price_$dkn'] = cPx;
+      if (chord.price != null) {
+        sub['fx_chord_translated_price_$dkn'] = chord.price;
+        sub['fx_chord_translated_span_$dkn'] = chord.span;
+      }
     }
     for (var dkn = 0; dkn <= maxLevel; dkn++) {
       LevelBundle? level;

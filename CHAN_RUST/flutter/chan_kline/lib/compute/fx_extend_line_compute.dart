@@ -165,7 +165,7 @@ FxExtendRay? calcChordTranslatedRay(List<FxPole> poles) {
   );
 }
 
-/// 对弦平移线：滑动窗长 3 → 窗组列表。
+/// 对弦平移线：滑动窗长 3 → 窗组列表（tag = 窗起点下标）。
 List<FxExtendGroup> calcAllChordTranslatedGroups(List<FxPole> poles) {
   if (poles.length < 3) return const [];
   final out = <FxExtendGroup>[];
@@ -186,6 +186,7 @@ List<FxExtendGroup> calcAllChordTranslatedGroups(List<FxPole> poles) {
       poleMaxX: hi,
       confirmMax: cMax,
       rays: [r],
+      tag: i,
     ));
   }
   return out;
@@ -604,15 +605,29 @@ List<FxExtendGroup> calcChordTranslatedGroupsForLevel({
   );
 }
 
-/// 对弦平移线：tooltip 价格读取
-double? chordTranslatedPriceReadout(
+/// 对弦平移线槽位（价 + 窗组标记）：
+/// **限定该版三极点区间**——`atX` 早于该版最小极点坐标时不出值。
+/// 十字信息、主图轨迹、回测共用此入口。
+({double? price, int span}) chordTranslatedSlot(
   List<FxExtendGroup> groups, {
   required int atX,
   int? focusX,
 }) {
   final sel = selectFxExtendGroups(groups, focusX: focusX ?? atX);
-  if (sel.isEmpty || sel.first.rays.isEmpty) return null;
-  return rayPriceAt(sel.first.rays.first, atX);
+  if (sel.isEmpty) return (price: null, span: -1);
+  final g = sel.first;
+  if (atX < g.poleMinX) return (price: null, span: g.tag);
+  if (g.rays.isEmpty) return (price: null, span: g.tag);
+  return (price: rayPriceAt(g.rays.first, atX), span: g.tag);
+}
+
+/// 对弦平移线：tooltip 价格读取（内部走 slot，与绘制同口径）。
+double? chordTranslatedPriceReadout(
+  List<FxExtendGroup> groups, {
+  required int atX,
+  int? focusX,
+}) {
+  return chordTranslatedSlot(groups, atX: atX, focusX: focusX).price;
 }
 
 /// 兼容旧 ForLevel 名：返回筛选前全量射线（测试用）。
