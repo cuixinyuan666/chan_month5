@@ -295,13 +295,26 @@ List<IndicatorLegendGroup> buildIndicatorLegends({
             dashPattern: LegendDash.extendDot,
           ),
         ]));
-      // 单线/非线指标不进图例：连线、合并、中枢、Demark 文字标记、
-      // 对弦平移线、筹码峰。
+      case MainIndicatorKind.fxChordTranslated:
+        final cStyle = ChartLevelLineStyle.forDisplayKn(m.kn);
+        out.add(IndicatorLegendGroup(m.label, [
+          LegendLine(
+            '轨迹线',
+            color: cStyle.color,
+            dashPattern: LegendDash.solid,
+          ),
+          LegendLine(
+            '动态线',
+            color: cStyle.color.withValues(alpha: cStyle.buildingAlpha),
+            dashPattern: LegendDash.extendDot,
+          ),
+        ]));
+      // 单线/非线指标不进图例：连线、合并、中枢、无脑买天线段。
       case MainIndicatorKind.line:
       case MainIndicatorKind.combine:
       case MainIndicatorKind.zs:
-      case MainIndicatorKind.fxChordTranslated:
       case MainIndicatorKind.wnmrSegment:
+        break;
       case MainIndicatorKind.demark:
       case MainIndicatorKind.chipPeakSpatial:
       case MainIndicatorKind.chipPeakVolume:

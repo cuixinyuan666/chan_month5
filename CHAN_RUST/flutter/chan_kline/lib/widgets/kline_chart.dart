@@ -7016,6 +7016,8 @@ class _KlineCompositePainter extends CustomPainter {
   }
 
   /// 主图 K{n}对弦平移线（ab斜率平移至c点）。方案B：kn==displayKn。
+  /// 历史轨迹直接读十字信息同一入口（featureLookup 槽位），换版断开；
+  /// 当前组仍画点虚线延长射线。
   void _drawFxChordTranslated(
     Canvas canvas,
     double w,
@@ -7033,6 +7035,29 @@ class _KlineCompositePainter extends CustomPainter {
     final k0 = asOf != null
         ? (zsAsOfBundle?.k0Confirms ?? const <K0ConfirmSignal>[])
         : k0ConfirmSignals;
+
+    // 1) 历史轨迹：逐柱读同一入口，跨版断开
+    final prices = <double?>[];
+    final spans = <int>[];
+    for (final b in bars) {
+      final sub = featureLookup.at(b.idx)?['sub'];
+      final p = sub is Map ? sub['fx_chord_translated_price_$displayKn'] : null;
+      final s = sub is Map ? sub['fx_chord_translated_span_$displayKn'] : null;
+      prices.add(p is num ? p.toDouble() : null);
+      spans.add(s is int ? s : -1);
+    }
+    _paintSlotTrajectory(
+      canvas,
+      w,
+      plotTop,
+      plotH,
+      slotW,
+      prices: prices,
+      spans: spans,
+      color: ChartLevelLineStyle.forDisplayKn(displayKn).color,
+    );
+
+    // 2) 当前组：ab 斜率平移到 c 点后向右延长（点虚线）
     final poles = collectLevelFxPoles(
       displayKn: displayKn,
       bars: bars,
@@ -7040,10 +7065,9 @@ class _KlineCompositePainter extends CustomPainter {
       levels: lv,
       asOf: asOf,
     );
-    final focusX = asOf;
     final rays = selectFxExtendRays(
       calcAllChordTranslatedGroups(poles),
-      focusX: focusX,
+      focusX: asOf,
     );
     for (final ray in rays) {
       _paintFxExtendRay(
