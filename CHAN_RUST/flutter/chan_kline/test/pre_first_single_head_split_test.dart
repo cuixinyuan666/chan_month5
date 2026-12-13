@@ -25,7 +25,9 @@ void main() {
       ];
 
   KlineCombineFrame f(int x1, int x2, double h, double l,
-          {String fx = 'UNKNOWN', int count = 1}) =>
+          {String fx = 'UNKNOWN',
+          int count = 1,
+          bool firstBoxWasSingle = false}) =>
       KlineCombineFrame(
         x1: x1,
         x2: x2,
@@ -35,6 +37,7 @@ void main() {
         low: l,
         fx: fx,
         count: count,
+        firstBoxWasSingle: firstBoxWasSingle,
       );
 
   // 默认数据 002269 日线前 5 根（2024-01-02 ~ 01-08）。
@@ -65,14 +68,43 @@ void main() {
     expect([out[0].x1, out[0].x2, out[0].open, out[0].close], [0, 3, 1.71, 1.64]);
     expect([out[0].high, out[0].low], [1.71, 1.64]);
     expect(out[0].confirmX, 4);
-    // idx=1 动态：右组极值 3@1.64 → 之后最高 4@1.81，右端跟到 asOf。
+    // idx=1 动态：右组极值 3@1.64 → 之后最高 4@1.81，右端跟到 asOf；
+    // 收盘与各层同口径 = 上一层最新一根 K 的收盘（K1 的上一层是 K0，第 4 根收 1.73）。
     expect([out[1].x1, out[1].x2, out[1].open], [3, 4, 1.64]);
-    expect([out[1].high, out[1].low, out[1].close], [1.81, 1.64, 1.81]);
+    expect([out[1].high, out[1].low, out[1].close], [1.81, 1.64, 1.73]);
     expect(out[1].confirmX > 4, isTrue);
   });
 
-  test('右组盖章但极值就在当前根 → 不生成零长度 idx=1', () {
+  test('K2 层同构：父层首框单根 + 右组盖章 → 同样切两根（收盘取 Kn-1 最新收盘）', () {
+    // 父层是 K1 展示轨：首框 0..0 盖 TOP、1..1 未盖章、右组 2..3 盖 BOTTOM。
     final out = buildPreFirstUnifiedUnits(
+      bars: bars,
+      parentFrames: frames,
+      asOf: 4,
+      tailClose: 1.80,
+    );
+    expect(out.length, 2);
+    expect([out[0].x1, out[0].x2, out[0].open, out[0].close], [0, 3, 1.71, 1.64]);
+    expect([out[1].x1, out[1].x2], [3, 4]);
+    expect(out[1].close, 1.80);
+  });
+
+  test('首框跨多根但本层只有 1 个单元（并框口径）→ 也切两根，起点取框内真实极值', () {
+    final out = buildPreFirstUnifiedUnits(
+      bars: bars,
+      parentFrames: [
+        f(0, 1, 1.71, 1.67, fx: 'TOP', count: 2, firstBoxWasSingle: true),
+        f(2, 3, 1.69, 1.64, fx: 'BOTTOM', count: 2),
+      ],
+      asOf: 4,
+      tailClose: 1.73,
+    );
+    expect(out.length, 2);
+    expect([out[0].x1, out[0].x2, out[0].open, out[0].close], [0, 3, 1.71, 1.64]);
+    expect([out[1].x1, out[1].x2, out[1].high, out[1].close], [3, 4, 1.81, 1.73]);
+  });
+
+  test('右组盖章但极值就在当前根 → 不生成零长度 idx=1', () {    final out = buildPreFirstUnifiedUnits(
       bars: bars,
       parentFrames: [f(0, 0, 1.71, 1.71, fx: 'TOP'), f(1, 3, 1.70, 1.64, fx: 'BOTTOM', count: 3)],
       asOf: 3,
@@ -100,6 +132,13 @@ void main() {
       close: 1.60,
     );
     expect(out, isNotNull);
-    expect(out![1].close, 1.64); // 夹到 low
+    expect(out![1].close, 1.64); // 低于 low → 夹到 low
+    final up = buildPreFirstSingleHeadSplit(
+      bars: bars,
+      parentFrames: frames,
+      asOf: 4,
+      close: 1.90,
+    );
+    expect(up![1].close, 1.81); // 高于 high → 夹到 high
   });
 }

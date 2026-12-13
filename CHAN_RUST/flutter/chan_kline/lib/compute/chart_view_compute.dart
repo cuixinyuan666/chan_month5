@@ -1107,8 +1107,11 @@ List<K1Bar>? buildPreFirstSingleHeadSplit({
     if (tail != null && tail.idx > end.idx) {
       final hi1 = end.price > tail.price ? end.price : tail.price;
       final lo1 = end.price < tail.price ? end.price : tail.price;
-      final closePx =
-          close != null ? close.clamp(lo1, hi1).toDouble() : tail.price;
+      // 收盘与各层同口径：上一窗口最新一根 K 的收盘（2026-11-27 用户确认 · 全层同构）。
+      // K1 的上一层是 K0 原始 K（调用方不传 close，取第 asOf 根）；Kn≥2 传 Kn-1 最新一根。
+      final closeRaw = close ??
+          bars[asOf < bars.length ? asOf : bars.length - 1].close;
+      final closePx = closeRaw.clamp(lo1, hi1).toDouble();
       out.add(
         K1Bar(
           idx: 1,
