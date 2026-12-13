@@ -9619,13 +9619,34 @@ class _KlineCompositePainter extends CustomPainter {
       subChipBarHeight,
       KlineViewport.subIndicatorChipMaxBand,
     );
-    final innerTop = volTop + chipBand;
-    final innerBottom = contentBottom - 4;
-    final innerH = math.max(
+    var innerTop = volTop + chipBand;
+    var innerBottom = contentBottom - 4;
+    var innerH = math.max(
       KlineViewport.minSubMarkerPlotH,
       innerBottom - innerTop,
     );
     if (innerH <= 0) return;
+
+    // 陈浩筹码：一项一块面板（各自一套 y 轴，互不挤占）；其余副图指标共用剩余上半段。
+    final chenhaoItems = subIndicators
+        .where((e) => e.kn == 0 && _isChenhaoSubKind(e.kind))
+        .toList();
+    final otherSubCount = subIndicators.length - chenhaoItems.length;
+    var chenhaoTop = innerTop;
+    var chenhaoH = 0.0;
+    if (chenhaoItems.isNotEmpty) {
+      if (otherSubCount == 0) {
+        chenhaoH = innerH;
+        chenhaoTop = innerTop;
+      } else {
+        final share =
+            (chenhaoItems.length / (chenhaoItems.length + 1.0)).clamp(0.35, 0.70);
+        chenhaoH = innerH * share;
+        chenhaoTop = innerTop + (innerH - chenhaoH);
+        innerH = innerH - chenhaoH;
+        innerBottom = innerTop + innerH;
+      }
+    }
 
     if (subIndicators.any((e) => e.kind == SubIndicatorKind.volume)) {
       final volKns = subIndicators
@@ -9881,7 +9902,9 @@ class _KlineCompositePainter extends CustomPainter {
     for (final kn in kdjKns) {
       _drawKdjSubChart(canvas, w, innerTop, innerH, barW, slotW, kn);
     }
-    _drawChenhaoSubs(canvas, w, innerTop, innerH, slotW);
+    _drawChenhaoSubs(
+      canvas, w, chenhaoTop, chenhaoH, slotW, chenhaoItems,
+    );
     // Kn Demark 已迁主图
     // Kn背驰：ratio 折线 + diver 柱（1/-1/0）
     final diverItems = subIndicators
@@ -10392,25 +10415,78 @@ class _KlineCompositePainter extends CustomPainter {
     }
   }
 
-  /// 副图陈浩筹码。比例类用 0～1，盈亏和带宽按自己的数撑开。不改 K 线画法。
+  /// 陈浩筹码副图项（全部仅 K0）。一项一块面板，各面板独立 y 轴。
+  static const Set<SubIndicatorKind> _chenhaoSubKinds = {
+    SubIndicatorKind.chipDist,
+    SubIndicatorKind.winner,
+    SubIndicatorKind.trapped,
+    SubIndicatorKind.cys,
+    SubIndicatorKind.cyqk,
+    SubIndicatorKind.cyqkBar,
+    SubIndicatorKind.lockFactor,
+    SubIndicatorKind.asr,
+    SubIndicatorKind.ckdp,
+    SubIndicatorKind.ckdw,
+    SubIndicatorKind.cbw,
+    SubIndicatorKind.rpy,
+    SubIndicatorKind.myp,
+    SubIndicatorKind.shiftDown,
+    SubIndicatorKind.sideways,
+    SubIndicatorKind.ninetyThree,
+  };
+
+  static bool _isChenhaoSubKind(SubIndicatorKind k) =>
+      _chenhaoSubKinds.contains(k);
+
+  /// 副图陈浩筹码。一项一块面板：纵向等分，项与项之间留 2px 并画一条分隔虚线。
+  /// 比例类用 0～1，盈亏和带宽按自己的数撑开。不改 K 线画法。
   void _drawChenhaoSubs(
     Canvas canvas,
     double w,
     double innerTop,
     double innerH,
     double slotW,
+    List<SubChartIndicator> picked,
   ) {
-    if (bars.isEmpty) return;
-    final picked = subIndicators.where((e) => e.kn == 0).toList();
-    if (picked.isEmpty) return;
+    if (bars.isEmpty || picked.isEmpty || innerH <= 0) return;
     final series = ChenhaoSeriesCache.of(bars);
+    final n = picked.length;
+    final gap = n > 1 ? 2.0 : 0.0;
+    final bandH = math.max(6.0, (innerH - gap * (n - 1)) / n);
+    final sepPaint = Paint()
+      ..color = AppPalette.rgb(0x3347546B)
+      ..strokeWidth = 1
+      ..style = PaintingStyle.stroke;
+    for (var i = 0; i < n; i++) {
+      final top = innerTop + i * (bandH + gap);
+      if (i > 0) {
+        _drawDashedLine(
+          canvas,
+          Offset(KlineViewport.padL, top - gap / 2),
+          Offset(w - KlineViewport.padR, top - gap / 2),
+          sepPaint,
+        );
+      }
+      _paintChenhaoPanel(canvas, w, top, bandH, slotW, series, picked[i].kind);
+    }
+  }
+
+  /// 单个筹码面板。y 轴按本面板自己的数据定域，不与其它筹码指标互相挤占。
+  void _paintChenhaoPanel(
+    Canvas canvas,
+    double w,
+    double innerTop,
+    double innerH,
+    double slotW,
+    ChenhaoSeries series,
+    SubIndicatorKind kind,
+  ) {
     const gold = Color(0xFFEAB308);
     const green = Color(0xFF22C55E);
     const blue = Color(0xFF38BDF8);
     const orange = Color(0xFFF97316);
     const rose = Color(0xFFF43F5E);
-    for (final ind in picked) {
-      switch (ind.kind) {
+    switch (kind) {
         case SubIndicatorKind.chipDist:
           _paintChenhaoLines(
             canvas, w, innerTop, innerH, slotW, series,
@@ -10418,6 +10494,8 @@ class _KlineCompositePainter extends CustomPainter {
             colors: const [blue],
             fixedMin: 0,
             fixedMax: 1,
+            bandField: ChenhaoField.shape,
+            bandColor: IndicatorLinePalette.chipShapeBand,
           );
         case SubIndicatorKind.winner:
           _paintChenhaoLines(
@@ -10455,6 +10533,19 @@ class _KlineCompositePainter extends CustomPainter {
             colors: const [orange],
             fixedMin: 0,
             fixedMax: 1,
+            bandField: ChenhaoField.cyqkZone,
+            bandColor: IndicatorLinePalette.chipZoneBand,
+          );
+        case SubIndicatorKind.cyqkBar:
+          _paintChenhaoCyqkBar(canvas, w, innerTop, innerH, slotW, series);
+        case SubIndicatorKind.lockFactor:
+          _paintChenhaoLines(
+            canvas, w, innerTop, innerH, slotW, series,
+            fields: const [ChenhaoField.lockFactor],
+            colors: const [gold],
+            fixedMin: 0,
+            fixedMax: 100,
+            refs: const [33, 50, 67],
           );
         case SubIndicatorKind.asr:
           _paintChenhaoLines(
@@ -10544,6 +10635,65 @@ class _KlineCompositePainter extends CustomPainter {
         case SubIndicatorKind.divergence:
           break;
       }
+  }
+
+  /// 博弈K线本体：开高低收四个价各自是「该价位下方筹码占比」0～1，按 K 线画法画。
+  /// 纵轴 0 = 价位下方没有筹码，1 = 筹码全在下方（书里 CYQK 的 0～100 换算成 0～1）。
+  void _paintChenhaoCyqkBar(
+    Canvas canvas,
+    double w,
+    double innerTop,
+    double innerH,
+    double slotW,
+    ChenhaoSeries series,
+  ) {
+    final opens = series.column(bars, ChenhaoField.cyqkOpen);
+    final highs = series.column(bars, ChenhaoField.cyqkHigh);
+    final lows = series.column(bars, ChenhaoField.cyqkLow);
+    final closes = series.column(bars, ChenhaoField.cyqkClose);
+    final maxX = segAsOf ?? bars.last.idx;
+    final refPaint = Paint()
+      ..color = AppPalette.rgb(0x6694A3B8)
+      ..strokeWidth = 1
+      ..style = PaintingStyle.stroke;
+    for (final ref in const [0.0, 0.5, 1.0]) {
+      final y = innerTop + (1 - ref) * innerH;
+      _drawDashedLine(
+        canvas,
+        Offset(KlineViewport.padL, y),
+        Offset(w - KlineViewport.padR, y),
+        refPaint,
+      );
+    }
+    final bodyW = math.max(1.0, math.min(6.0, slotW * 0.7));
+    const upColor = Color(0xFFDC2626);
+    const downColor = Color(0xFF16A34A);
+    double subY(double v) => innerTop + (1 - v.clamp(0.0, 1.0)) * innerH;
+    final nMin = math.min(math.min(opens.length, highs.length),
+        math.min(lows.length, closes.length));
+    for (var i = 0; i < bars.length && i < nMin; i++) {
+      final x = bars[i].idx;
+      if (x > maxX) continue;
+      if (x < viewport.viewXMin - 1 || x > viewport.viewXMax + 1) continue;
+      final o = opens[i];
+      final h = highs[i];
+      final l = lows[i];
+      final c = closes[i];
+      if (o == null || h == null || l == null || c == null) continue;
+      final up = c >= o;
+      final paint = Paint()
+        ..color = up ? upColor : downColor
+        ..strokeWidth = 1
+        ..style = PaintingStyle.stroke;
+      final cx = _barCenterX(x, w, slotW);
+      canvas.drawLine(Offset(cx, subY(h)), Offset(cx, subY(l)), paint);
+      final top = subY(math.max(o, c));
+      final bot = math.max(subY(math.min(o, c)), top + 1);
+      final rect = Rect.fromLTRB(cx - bodyW / 2, top, cx + bodyW / 2, bot);
+      canvas.drawRect(
+        rect,
+        up ? (Paint()..color = upColor..style = PaintingStyle.fill) : paint,
+      );
     }
   }
 
@@ -10561,6 +10711,11 @@ class _KlineCompositePainter extends CustomPainter {
     List<double> refs = const [],
     bool zeroLine = false,
     bool stems = false,
+    /// 状态色带（形态 / 密区稀区）：面板底部一条窄带，按每根的值着色。
+    /// 取值与十字信息同一份（[ChenhaoSeries]），不另算一套。
+    ChenhaoField? bandField,
+    Color Function(double v)? bandColor,
+    double bandHeight = 6,
   }) {
     final columns = [for (final f in fields) series.column(bars, f)];
     final maxX = segAsOf ?? bars.last.idx;
@@ -10643,6 +10798,27 @@ class _KlineCompositePainter extends CustomPainter {
         }
         if (prev != null) canvas.drawLine(prev, pt, paint);
         prev = pt;
+      }
+    }
+    // 状态色带画在线条之后、面板底部：线不遮带，带不挡线。
+    if (bandField != null && bandColor != null && innerH > 10) {
+      final bandCol = series.column(bars, bandField);
+      final h = math.min(bandHeight, innerH * 0.25);
+      final top = innerTop + innerH - h;
+      final half = math.max(1.0, slotW) / 2;
+      for (var i = 0; i < bars.length && i < bandCol.length; i++) {
+        final x = bars[i].idx;
+        if (x > maxX) continue;
+        if (x < viewport.viewXMin - 1 || x > viewport.viewXMax + 1) continue;
+        final v = bandCol[i];
+        if (v == null || !v.isFinite) continue;
+        final cx = _barCenterX(x, w, slotW);
+        canvas.drawRect(
+          Rect.fromLTWH(cx - half, top, half * 2, h),
+          Paint()
+            ..color = bandColor(v)
+            ..style = PaintingStyle.fill,
+        );
       }
     }
   }
