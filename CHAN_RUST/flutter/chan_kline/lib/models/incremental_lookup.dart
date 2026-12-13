@@ -1253,7 +1253,8 @@ class IncrementalBarFeatureLookup {
       sub
         ..remove('regress_mid_$dkn')
         ..remove('regress_up_$dkn')
-        ..remove('regress_down_$dkn');
+        ..remove('regress_down_$dkn')
+        ..remove('regress_span_$dkn');
     }
 
     int? lo;
@@ -1270,8 +1271,12 @@ class IncrementalBarFeatureLookup {
           as Map<String, dynamic>;
       if (mid != null) {
         sub['regress_mid_$dkn'] = mid;
+        if (series.basisX1 != null) {
+          sub['regress_span_$dkn'] = series.basisX1!;
+        }
       } else {
         sub.remove('regress_mid_$dkn');
+        sub.remove('regress_span_$dkn');
       }
       if (up != null) {
         sub['regress_up_$dkn'] = up;

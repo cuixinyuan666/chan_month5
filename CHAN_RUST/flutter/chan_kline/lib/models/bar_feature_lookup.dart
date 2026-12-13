@@ -1080,7 +1080,12 @@ class BarFeatureLookup {
             final mid = regress.mid[i];
             final up = regress.up[i];
             final down = regress.down[i];
-            if (mid != null) sub['regress_mid_$dkn'] = mid;
+            if (mid != null) {
+              sub['regress_mid_$dkn'] = mid;
+              if (regress.basisX1 != null) {
+                sub['regress_span_$dkn'] = regress.basisX1!;
+              }
+            }
             if (up != null) sub['regress_up_$dkn'] = up;
             if (down != null) sub['regress_down_$dkn'] = down;
           }

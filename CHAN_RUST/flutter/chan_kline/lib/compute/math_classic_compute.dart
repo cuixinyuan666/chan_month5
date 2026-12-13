@@ -242,10 +242,13 @@ class RegressionChannelK0Series {
   final List<double?> mid;
   final List<double?> up;
   final List<double?> down;
+  /// 基准段起点（父层连线段的 x1）；无通道时 null。作 span 槽位与断线判断。
+  final int? basisX1;
   const RegressionChannelK0Series({
     required this.mid,
     required this.up,
     required this.down,
+    this.basisX1,
   });
 }
 
@@ -345,7 +348,12 @@ RegressionChannelK0Series computeRegressionChannelForLevel({
     up[i] = fitMid + k * t;
     down[i] = fitMid - k * t;
   }
-  return RegressionChannelK0Series(mid: mid, up: up, down: down);
+  return RegressionChannelK0Series(
+    mid: mid,
+    up: up,
+    down: down,
+    basisX1: x1,
+  );
 }
 
 // ─── RSI ──────────────────────────────────────────────
