@@ -183,7 +183,7 @@ void main() {
     expect(sawShrink, isTrue, reason: '整轮步进中未发生父层换段，未覆盖旧段清空');
   });
 
-  test('asOf 视图：只修当前柱（== Full(asOf)），历史格不被改写', () {
+  test('asOf 视图：整段按当时重算（当下性），且不污染引擎仓', () {
     final seedN = 140;
     final inc = IncrementalBarFeatureLookup();
     inc.seedFromFull(
@@ -191,8 +191,13 @@ void main() {
       bundle: bundleAt(seedN),
       subIndicators: _subs(bundleAt(seedN)),
     );
-    // 引擎自身仓（步进态）——历史格必须保持它，asOf 视图不得整表回写
-    final stepped = inc.toLookup();
+    // 引擎仓快照（视图不得改写）
+    final steppedSnap = <String, Object?>{};
+    for (var x = 0; x <= seedN; x++) {
+      for (final key in _regressKeys) {
+        steppedSnap['$x:$key'] = _regressOf(inc.toLookup(), x, 0, key);
+      }
+    }
 
     for (final asOf in [131, 139, 140, 141, 159, 160]) {
       final prefix = bars.sublist(0, asOf + 1);
@@ -205,24 +210,27 @@ void main() {
       final full = _full(prefix, asOfBundle, asOf: asOf);
       expect(view.at(asOf + 1), isNull, reason: 'asOf=$asOf 未来格泄漏');
 
-      // 当前柱：回归通道三键 × 各层必须与按 asOf 重算的 Full 同
-      for (final dkn in _dknList) {
-        for (final key in _regressKeys) {
-          expect(
-            _regressOf(view, asOf, dkn, key),
-            _regressOf(full, asOf, dkn, key),
-            reason: 'asOf=$asOf 当前柱 ${key}_$dkn',
-          );
+      // 整段（含历史格）：回归通道是「一段一换」的线，必须与按 asOf 重算的 Full 同，
+      // 不得沿用 seed（末态）的整段拟合——否则十字回看/步退会画出步进时不存在的通道。
+      for (var x = 0; x <= asOf; x++) {
+        for (final dkn in _dknList) {
+          for (final key in _regressKeys) {
+            expect(
+              _regressOf(view, x, dkn, key),
+              _regressOf(full, x, dkn, key),
+              reason: 'asOf=$asOf x=$x ${key}_$dkn 应等于按当时重算',
+            );
+          }
         }
       }
 
-      // 历史格（x<asOf）：不得被 asOf 视图改写，应保持引擎步进态
-      for (var x = 0; x < asOf; x++) {
+      // 引擎仓（步进态）不得被视图改写
+      for (var x = 0; x <= seedN; x++) {
         for (final key in _regressKeys) {
           expect(
-            _regressOf(view, x, 0, key),
-            _regressOf(stepped, x, 0, key),
-            reason: 'asOf=$asOf 历史 x=$x ${key}_0 被改写',
+            _regressOf(inc.toLookup(), x, 0, key),
+            steppedSnap['$x:$key'],
+            reason: 'asOf=$asOf 引擎仓 x=$x ${key}_0 被污染',
           );
         }
       }

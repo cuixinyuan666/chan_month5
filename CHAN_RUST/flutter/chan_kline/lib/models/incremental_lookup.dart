@@ -568,6 +568,13 @@ class IncrementalBarFeatureLookup {
       into: view,
       onlyX: asOf,
     );
+    _applyRegressAsOfInto(
+      view: view,
+      cow: cow,
+      asOf: asOf,
+      bars: prefixBars,
+      bundle: asOfBundle,
+    );
     return BarFeatureLookup.fromCached(
       byIdx: view,
       totalLevels: asOfBundle.levels.length,
@@ -1337,6 +1344,72 @@ class IncrementalBarFeatureLookup {
       _regressSpan[dkn] = (x1: lo!, x2: hi!);
     } else {
       _regressSpan.remove(dkn);
+    }
+  }
+
+  /// asOf 视图·回归通道整段重算（当下性）。
+  ///
+  /// 通道是「一段一换」的线，seed 里的 `regress_mid/up/down` 是末态最后一段的拟合，
+  /// 样本含 asOf 之后的数据；若只截取 ≤asOf 行，十字回看/步退会画出步进时不存在的
+  /// 通道（未来数据）。这里按 asOf 当时重算整段并覆盖视图格（copy-on-write，不污染引擎仓）。
+  void _applyRegressAsOfInto({
+    required Map<int, Map<String, dynamic>> view,
+    required Map<String, dynamic> Function(int) cow,
+    required int asOf,
+    required List<KlineBar> bars,
+    required KlineCombineBundle bundle,
+  }) {
+    final kns = <int>{};
+    for (final e in byIdx.entries) {
+      final sub = e.value['sub'];
+      if (sub is! Map) continue;
+      for (final k in sub.keys) {
+        if (k is! String || !k.startsWith('regress_mid_')) continue;
+        final d = int.tryParse(k.substring('regress_mid_'.length));
+        if (d != null) kns.add(d);
+      }
+    }
+    for (final dkn in kns) {
+      final series = computeRegressionChannelForLevel(
+        displayKn: dkn,
+        bars: bars,
+        levels: bundle.levels,
+        barFeatures: bundle.barFeatures,
+        liveJudgments: collectFractalJudgmentEvents(
+          kn: dkn + 1,
+          bars: bars,
+          levels: bundle.levels,
+          barFeatures: bundle.barFeatures,
+          asOf: asOf,
+        ),
+        k: _mathCfg.regressK,
+        asOf: asOf,
+      );
+      for (var xi = 0; xi <= asOf && xi < bars.length; xi++) {
+        final m = xi < series.mid.length ? series.mid[xi] : null;
+        final u = xi < series.up.length ? series.up[xi] : null;
+        final d = xi < series.down.length ? series.down[xi] : null;
+        final sub = view[xi]?['sub'];
+        final has = sub is Map &&
+            (sub.containsKey('regress_mid_$dkn') ||
+                sub.containsKey('regress_up_$dkn') ||
+                sub.containsKey('regress_down_$dkn') ||
+                sub.containsKey('regress_span_$dkn'));
+        if (!has && m == null && u == null && d == null) continue;
+        final cs = cow(xi).putIfAbsent('sub', () => <String, dynamic>{})
+            as Map<String, dynamic>;
+        cs
+          ..remove('regress_mid_$dkn')
+          ..remove('regress_up_$dkn')
+          ..remove('regress_down_$dkn')
+          ..remove('regress_span_$dkn');
+        if (m != null) {
+          cs['regress_mid_$dkn'] = m;
+          if (series.basisX1 != null) cs['regress_span_$dkn'] = series.basisX1!;
+        }
+        if (u != null) cs['regress_up_$dkn'] = u;
+        if (d != null) cs['regress_down_$dkn'] = d;
+      }
     }
   }
 
