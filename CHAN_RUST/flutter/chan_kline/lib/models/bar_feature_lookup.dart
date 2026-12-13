@@ -2275,6 +2275,10 @@ String? _chenhaoReadoutKind(SubIndicatorKind kind) {
       return 'cys';
     case SubIndicatorKind.cyqk:
       return 'cyqk';
+    case SubIndicatorKind.cyqkBar:
+      return 'cyqkBar';
+    case SubIndicatorKind.lockFactor:
+      return 'lockFactor';
     case SubIndicatorKind.asr:
       return 'asr';
     case SubIndicatorKind.ckdp:
