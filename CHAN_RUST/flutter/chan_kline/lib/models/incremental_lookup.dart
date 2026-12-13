@@ -1274,6 +1274,14 @@ class IncrementalBarFeatureLookup {
         if (series.basisX1 != null) {
           sub['regress_span_$dkn'] = series.basisX1!;
         }
+        // 历史轨迹：当根写「该柱当时」的通道价；其余柱沿用 seed(FULL) 的结果，
+        // 增量不整条重算（O(n²)），与 Full build 的末态历史轨迹同源。
+        if (x == asOf) {
+          sub['regress_hist_mid_$dkn'] = mid;
+          if (up != null) sub['regress_hist_up_$dkn'] = up;
+          if (down != null) sub['regress_hist_down_$dkn'] = down;
+          sub['regress_hist_span_$dkn'] = series.basisX1 ?? -1;
+        }
       } else {
         sub.remove('regress_mid_$dkn');
         sub.remove('regress_span_$dkn');

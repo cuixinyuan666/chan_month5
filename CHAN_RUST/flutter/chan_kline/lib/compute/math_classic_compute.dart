@@ -356,6 +356,66 @@ RegressionChannelK0Series computeRegressionChannelForLevel({
   );
 }
 
+/// 回归通道历史轨迹（逐柱「当时那一段」的通道价）。
+///
+/// 与 `computeRegressionChannelForLevel` 的区别：那个只给「当前基准段」铺一条线，
+/// 换段后旧段消失；本函数对每根 K 柱 x 都用 `asOf: x` 现算一次、只取第 x 格，
+/// 于是每个父段都留下自己那段回归线，串成贯穿全图的历史轨迹（主图实线）。
+/// [span] = 该柱当时的基准段起点，段变即断线。
+///
+/// 代价 O(n²)，只允许在「末态全量 build」时调用；asOf 视图/增量步进不得整条重算。
+class RegressionChannelHistory {
+  final List<double?> mid;
+  final List<double?> up;
+  final List<double?> down;
+  /// 该柱当时的基准段起点；该格无通道时为 -1。
+  final List<int> span;
+  const RegressionChannelHistory({
+    required this.mid,
+    required this.up,
+    required this.down,
+    required this.span,
+  });
+}
+
+RegressionChannelHistory computeRegressionChannelHistoryForLevel({
+  required int displayKn,
+  required List<KlineBar> bars,
+  List<LevelBundle> levels = const [],
+  List<BarCrosshairFeature> barFeatures = const [],
+  double k = 2.0,
+  List<FractalJudgmentEvent> Function(int asOf)? judgmentsAt,
+}) {
+  final n = bars.length;
+  final mid = List<double?>.filled(n, null);
+  final up = List<double?>.filled(n, null);
+  final down = List<double?>.filled(n, null);
+  final span = List<int>.filled(n, -1);
+  for (var x = 0; x < n; x++) {
+    final s = computeRegressionChannelForLevel(
+      displayKn: displayKn,
+      bars: bars,
+      levels: levels,
+      barFeatures: barFeatures,
+      liveJudgments: judgmentsAt?.call(x) ?? const [],
+      k: k,
+      asOf: x,
+    );
+    final m = s.mid[x];
+    if (m == null) continue;
+    mid[x] = m;
+    up[x] = s.up[x];
+    down[x] = s.down[x];
+    span[x] = s.basisX1 ?? -1;
+  }
+  return RegressionChannelHistory(
+    mid: mid,
+    up: up,
+    down: down,
+    span: span,
+  );
+}
+
 // ─── RSI ──────────────────────────────────────────────
 
 class RsiEngine {

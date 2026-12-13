@@ -1046,6 +1046,27 @@ class BarFeatureLookup {
           k: mathIndicatorConfig.regressK,
           asOf: asOf,
         );
+        // 回归通道历史轨迹（逐柱「当时那一段」）：与十字同一入口，
+        // 末态视图逐柱现算（不冻结）；回看早于末根时只算当前段，避免 O(n²) 卡顿。
+        final fullView = asOf == null || asOf >= bars.length - 1;
+        RegressionChannelHistory? regressHist;
+        if (fullView && bars.isNotEmpty) {
+          regressHist = computeRegressionChannelHistoryForLevel(
+            displayKn: dkn,
+            bars: bars,
+            levels: levels,
+            barFeatures: barFeatures,
+            k: mathIndicatorConfig.regressK,
+            judgmentsAt: (x) => collectFractalJudgmentEvents(
+              kn: dkn + 1,
+              bars: bars,
+              levels: levels,
+              barFeatures: barFeatures,
+              asOf: x,
+              truncationCheck: truncationCheck,
+            ),
+          );
+        }
         for (final b in bars) {
           if (asOf != null && b.idx > asOf) continue;
           final i = b.idx;
@@ -1088,6 +1109,18 @@ class BarFeatureLookup {
             }
             if (up != null) sub['regress_up_$dkn'] = up;
             if (down != null) sub['regress_down_$dkn'] = down;
+          }
+          final rh = regressHist;
+          if (rh != null) {
+            final hm = rh.mid[i];
+            if (hm != null) {
+              sub['regress_hist_mid_$dkn'] = hm;
+              final hu = rh.up[i];
+              final hd = rh.down[i];
+              if (hu != null) sub['regress_hist_up_$dkn'] = hu;
+              if (hd != null) sub['regress_hist_down_$dkn'] = hd;
+              sub['regress_hist_span_$dkn'] = rh.span[i];
+            }
           }
           if (i >= 0 && i < classic.rsi.length) {
             final rsi = classic.rsi[i];
