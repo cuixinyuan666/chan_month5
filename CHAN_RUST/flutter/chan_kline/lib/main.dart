@@ -95,6 +95,7 @@ import 'models/trend_model_config.dart';
 import 'widgets/datetime_picker_dialog.dart';
 import 'widgets/edge_control_panel.dart';
 import 'widgets/kline_chart.dart';
+import 'widgets/indicator_legend.dart';
 import 'widgets/chart_sync_controller.dart';
 import 'chart/level_window_layout.dart';
 import 'widgets/level_chart_grid.dart';
@@ -4849,6 +4850,19 @@ class _KlineHomePageState extends State<KlineHomePage>
     );
   }
 
+  /// 全局顶栏多线指标图例：全窗一份（单图 / 分窗都取「当前实际勾选集」），
+  /// 数据与图上同源（[buildIndicatorLegends]）。无多线指标时整条隐藏。
+  Widget _buildCaptionLegendStrip() {
+    final groups = buildIndicatorLegends(
+      mains: _splitActive ? _splitMainIndicators : _mainIndicators,
+      subs: _splitActive ? _sessionSplitSubIndicators : _sessionSubIndicators,
+      mathConfig: _mathIndicatorConfig,
+      stepRhythmByKn: _stepFreeze.stepRhythmHistoryByKn,
+    );
+    if (groups.isEmpty) return const SizedBox.shrink();
+    return IndicatorLegendStrip(groups: groups);
+  }
+
   /// 标题条：左侧空白拖拽区 + 右侧 [恢复布局][设置][最小化][最大化][关闭]。
   ///
   /// 工具条化：整条作为 Column 第一行占位（不再叠在图表上），图表整体下移。
@@ -4907,13 +4921,21 @@ class _KlineHomePageState extends State<KlineHomePage>
     }
     return Row(
       children: [
-        // 左侧空白：整条可拖动（双击最大化/还原），不再是穿透区。
-        const Expanded(
-          child: DragToMoveArea(
-            child: SizedBox(
-              height: kDesktopCaptionBarHeight,
-              child: ColoredBox(color: Color(0x00000000)),
-            ),
+        // 左侧：全局多线指标图例（一条） + 空白拖拽区。
+        // 图例只此一份（不再各窗一套）；项多时用鼠标滚轮横向滚动。
+        Expanded(
+          child: Row(
+            children: [
+              Flexible(child: _buildCaptionLegendStrip()),
+              const Expanded(
+                child: DragToMoveArea(
+                  child: SizedBox(
+                    height: kDesktopCaptionBarHeight,
+                    child: ColoredBox(color: Color(0x00000000)),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
         // 播放速度拉条：仅播放中显示，位于方向胶囊左边。

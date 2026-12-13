@@ -557,9 +557,6 @@ class _KlineChartState extends State<KlineChart> {
   /// 左上角单击灰度关闭的指标（仍在选择集中，再点可打开）
   Set<MainChartIndicator> _mutedMains = {};
   Set<SubChartIndicator> _mutedSubs = {};
-  /// 右上角多线指标图例：**默认展开**（2026-10-09），点「图例」钮可收起。
-  /// 不落盘、不随会话保存、**没有分组级折叠**（只有整体开/关这一个布尔）。
-  bool _legendOpen = true;
 
   /// 滚轮缩放轴（2026-12-03 用户要求）：默认横向。滚轮时顶边栏出现方向标志，
   /// 点一下切换横/竖。分窗/画板方向按 owner 记在 [ChartSyncController]；
@@ -2911,12 +2908,6 @@ class _KlineChartState extends State<KlineChart> {
     });
   }
 
-  /// 右上角图例钮：展开/收起多线指标图例（不影响主图几何，不回写 plotTop）。
-  void _toggleLegend() {
-    if (!widget.indicatorsEnabled) return;
-    setState(() => _legendOpen = !_legendOpen);
-  }
-
   Widget _buildIndicatorPickerOverlay() {
     if (_pickerPane == _IndicatorPickerPane.none) {
       return const SizedBox.shrink();
@@ -2967,15 +2958,6 @@ class _KlineChartState extends State<KlineChart> {
     );
   }
 
-  /// 当前显示中的多线指标图例分组（已扣灰度集）。
-  List<IndicatorLegendGroup> get _legendGroups => buildIndicatorLegends(
-        mains: _drawnMains,
-        subs: _drawnSubs,
-        mathConfig: widget.mathIndicatorConfig,
-        stepRhythmByKn: widget.stepRhythmHistoryByKn,
-      );
-
-  /// 右上角图例钮：无多线指标时整枚隐藏。
   /// 滚轮缩放方向胶囊：横向 ↔ / 竖向 ↕，点一下切换。
   Widget _buildZoomAxisBadge() {
     final horizontal = _zoomHorizontal;
@@ -2990,109 +2972,6 @@ class _KlineChartState extends State<KlineChart> {
         }
         _pulseZoomBadge();
       },
-    );
-  }
-
-  Widget _buildLegendButton() {
-    final groups = _legendGroups;
-    if (groups.isEmpty) return const SizedBox.shrink();
-    return _buildIndicatorToggleShell(
-      child: Tooltip(
-        message: _legendOpen
-            ? '收起多线指标图例\n（色块名称与图上线条一一对应）'
-            : '展开多线指标图例\n（色块名称与图上线条一一对应）',
-        waitDuration: const Duration(milliseconds: 500),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(4),
-          onTap: _toggleLegend,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  '图例',
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: AppPalette.textSecondary,
-                  ),
-                ),
-                const SizedBox(width: 3),
-                Icon(
-                  _legendOpen ? Icons.expand_less : Icons.expand_more,
-                  size: 14,
-                  color: AppPalette.textSecondary,
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// 图例横条（顶栏式）：全部图例项一行排开，不遮挡右侧 K 线；
-  /// 放不下时用鼠标滚轮横向滚动（普通垂直滚轮也吃）。
-  Widget _buildLegendPanel(double chartW) {
-    final groups = _legendGroups;
-    if (!_legendOpen || groups.isEmpty) return const SizedBox.shrink();
-    final items = <Widget>[];
-    for (var gi = 0; gi < groups.length; gi++) {
-      final g = groups[gi];
-      if (gi > 0) {
-        items.add(Container(
-          width: 1,
-          height: 12,
-          margin: const EdgeInsets.symmetric(horizontal: 10),
-          color: AppPalette.border,
-        ));
-      }
-      items.add(Text(
-        g.title,
-        style: TextStyle(
-          fontSize: 10,
-          fontWeight: FontWeight.w700,
-          color: AppPalette.textPrimary,
-        ),
-      ));
-      items.add(const SizedBox(width: 6));
-      for (var li = 0; li < g.lines.length; li++) {
-        if (li > 0) items.add(const SizedBox(width: 10));
-        items.add(_legendLineRow(g.lines[li]));
-      }
-    }
-    return Container(
-      height: 24,
-      decoration: BoxDecoration(
-        color: AppPalette.overlayBg,
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: AppPalette.border),
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      child: HorizontalWheelScroll(children: items),
-    );
-  }
-
-  Widget _legendLineRow(LegendLine l) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 1.5),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          SizedBox(
-            width: 18,
-            height: 12,
-            child: Center(
-              child: _LegendSwatch(l),
-            ),
-          ),
-          const SizedBox(width: 4),
-          Text(
-            l.label,
-            style: TextStyle(fontSize: 10, color: AppPalette.textSecondary),
-          ),
-        ],
-      ),
     );
   }
 
@@ -3886,19 +3765,6 @@ class _KlineChartState extends State<KlineChart> {
                   },
                 ),
               ),
-            // 右上角多线指标图例（钮默认收起；展开面板浮在图上，不改 plotTop）
-            if (widget.interactive)
-              Positioned(
-                right: widget.mobileLayout ? 48 : 136,
-                top: overlayTop,
-                child: Opacity(
-                  opacity: widget.indicatorsEnabled ? 1 : 0.35,
-                  child: IgnorePointer(
-                    ignoring: !widget.indicatorsEnabled,
-                    child: _buildLegendButton(),
-                  ),
-                ),
-              ),
             // 滚轮缩放方向标志：分窗/画板由顶栏胶囊承载（见 main.dart），
             // 单图（sync=null）在内部右上角兜底显示；滚轮时亮出、2.4 秒后回落。
             if (widget.interactive && widget.sync == null)
@@ -3909,13 +3775,6 @@ class _KlineChartState extends State<KlineChart> {
                   opacity: _zoomBadgeVisible ? 1.0 : 0.55,
                   child: _buildZoomAxisBadge(),
                 ),
-              ),
-            if (widget.interactive && _legendOpen)
-              Positioned(
-                left: 8,
-                right: 8,
-                top: overlayTop + 26,
-                child: _buildLegendPanel(w),
               ),
             // 副图收纳钮：副图收起时贴在主图底 / X 轴上方
             if (widget.interactive)
@@ -12093,143 +11952,6 @@ class _KlineCompositePainter extends CustomPainter {
   }
 }
 
-/// 图例里的线/柱小样：**按图上真实的虚线节距画**，不再一律画三个点。
-///
-/// 2026-10-09：此前虚线条一律画「三个圆点」，长虚线与点虚线在图例上长得一样，
-/// 区分不出唐奇安的中轨 / 上轨。现在直接拿 `LegendLine.dashPattern` 走同一套
-/// 虚线算法（与 `_paintPriceSeries` 同源），图例看到的就是图上的。
-/// 顶栏图例用的横向滚轮容器：普通鼠标滚轮（垂直 delta）也横向滚动。
-/// 用不透明命中区域吃掉滚轮/点击，避免同时冒泡给图表缩放。
-class HorizontalWheelScroll extends StatefulWidget {
-  const HorizontalWheelScroll({super.key, required this.children});
-
-  final List<Widget> children;
-
-  @override
-  State<HorizontalWheelScroll> createState() => _HorizontalWheelScrollState();
-}
-
-class _HorizontalWheelScrollState extends State<HorizontalWheelScroll> {
-  final ScrollController _ctl = ScrollController();
-
-  @override
-  void dispose() {
-    _ctl.dispose();
-    super.dispose();
-  }
-
-  void _onSignal(PointerSignalEvent e) {
-    if (e is! PointerScrollEvent) return;
-    if (!_ctl.hasClients) return;
-    final pos = _ctl.position;
-    final d = e.scrollDelta.dy != 0 ? e.scrollDelta.dy : e.scrollDelta.dx;
-    if (d == 0) return;
-    final next = (pos.pixels + d).clamp(pos.minScrollExtent, pos.maxScrollExtent);
-    if (next != pos.pixels) _ctl.jumpTo(next);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Listener(
-      behavior: HitTestBehavior.opaque,
-      onPointerSignal: _onSignal,
-      child: ScrollConfiguration(
-        // 顶栏条不需要拖拽滚动手势，滚轮已由 Listener 处理。
-        behavior: ScrollConfiguration.of(context).copyWith(
-          dragDevices: const <PointerDeviceKind>{},
-          scrollbars: false,
-        ),
-        child: SingleChildScrollView(
-          controller: _ctl,
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: widget.children,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _LegendSwatch extends StatelessWidget {  const _LegendSwatch(this.line);
-
-  final LegendLine line;
-
-  @override
-  Widget build(BuildContext context) {
-    if (line.bar) {
-      return Container(
-        width: 16,
-        height: 5,
-        decoration: BoxDecoration(
-          gradient:
-              line.color2 != null ? LinearGradient(colors: [line.color, line.color2!]) : null,
-          color: line.color2 == null ? line.color : null,
-          borderRadius: BorderRadius.circular(1.5),
-        ),
-      );
-    }
-    return CustomPaint(
-      size: const Size(16, 12),
-      painter: _LegendLinePainter(
-        color: line.color,
-        dashPattern: line.dashPattern,
-      ),
-    );
-  }
-}
-
-class _LegendLinePainter extends CustomPainter {
-  const _LegendLinePainter({required this.color, required this.dashPattern});
-
-  final Color color;
-  final List<double>? dashPattern;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color
-      ..strokeWidth = 1.6
-      ..strokeCap = StrokeCap.round
-      ..style = PaintingStyle.stroke;
-    final y = size.height / 2;
-    final pattern = dashPattern;
-    if (pattern == null) {
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
-      return;
-    }
-    // 与 _paintPriceSeries 同一套「按节距累加走线」算法
-    var x = 0.0;
-    var on = true;
-    var i = 0;
-    while (x < size.width) {
-      final len = pattern[i % pattern.length];
-      if (on) {
-        canvas.drawLine(
-          Offset(x, y),
-          Offset(x + len > size.width ? size.width : x + len, y),
-          paint,
-        );
-      }
-      x += len;
-      on = !on;
-      i++;
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _LegendLinePainter old) {
-    final a = old.dashPattern;
-    final b = dashPattern;
-    if (a == null || b == null) return a != b;
-    if (a.length != b.length) return true;
-    for (var i = 0; i < a.length; i++) {
-      if (a[i] != b[i]) return true;
-    }
-    return false;
-  }
-}
 /// 临时调试落盘（定位连线消失用；只有 CHAN_DBG=1 时才写，验证完删除）。
 bool _dbgOn = io.Platform.environment['CHAN_DBG'] == '1';
 

@@ -25,13 +25,17 @@ void main() {
   IndicatorLegendGroup _one(MainChartIndicator i) =>
       _legend(mains: {i}, subs: const {}).single;
 
-  test('图例默认展开（源码守卫：_legendOpen 初值为 true）', () {
-    final src = File('lib/widgets/kline_chart.dart').readAsStringSync();
-    expect(src.contains('bool _legendOpen = true;'), isTrue,
-        reason: '多线指标图例默认展开；用户不点任何按钮就能看到');
-    // 展开/收起交互仍在（点钮切换）
-    expect(src.contains('void _toggleLegend()'), isTrue);
-    expect(src.contains('setState(() => _legendOpen = !_legendOpen)'), isTrue);
+  test('图例只在全局顶栏一份（源码守卫：各窗不再自带图例钮/面板）', () {
+    final mainSrc = File('lib/main.dart').readAsStringSync();
+    expect(mainSrc.contains('Widget _buildCaptionLegendStrip()'), isTrue,
+        reason: '全局顶栏 caption bar 里必须有图例条入口');
+    expect(mainSrc.contains('IndicatorLegendStrip(groups: groups)'), isTrue,
+        reason: '顶栏图例条走公共 IndicatorLegendStrip');
+    final chartSrc = File('lib/widgets/kline_chart.dart').readAsStringSync();
+    expect(chartSrc.contains('_buildLegendPanel'), isFalse,
+        reason: '每窗图例面板已移除（图例只在全局顶栏一份）');
+    expect(chartSrc.contains('bool _legendOpen = true;'), isFalse,
+        reason: '每窗图例开关已移除');
   });
 
   test('布林 / 唐奇安 / 回归通道的图例标题带实际参数', () {
@@ -111,12 +115,13 @@ void main() {
     }
     expect(src.contains('IndicatorLinePalette.bandSide('), isFalse,
         reason: '统一用 bandUpper/bandLower，别再退回无差别的 bandSide');
-    // 图例面板不得再吞掉指针事件（否则面板内滚轮/点击都失效）
-    final panel = src.substring(
-      src.indexOf('Widget _buildLegendPanel('),
-      src.indexOf('Widget _legendLineRow('),
+    // 顶栏图例条不得吞掉指针事件（否则条内滚轮/点击都失效）
+    final legendSrc =
+        File('lib/widgets/indicator_legend.dart').readAsStringSync();
+    final strip = legendSrc.substring(
+      legendSrc.indexOf('class IndicatorLegendStrip'),
     );
-    expect(panel.contains('IgnorePointer'), isFalse);
+    expect(strip.contains('IgnorePointer'), isFalse);
   });
 
   test('构建图例不做任何指标计算（只有颜色对象、无指标读取调用）', () {
@@ -142,7 +147,8 @@ void main() {
     final g = _legend(mains: mains, subs: const {});
     expect(g.length, mains.length);
     final total = g.fold<int>(0, (a, x) => a + x.lines.length);
-    expect(total, 3 + 4 + 3 + 3 + 3 + 3);
+    // 回归通道五行：历史轨迹 / 历史上下轨 / 中轨 / 上轨 / 下轨。
+    expect(total, 3 + 4 + 3 + 3 + 5 + 3);
     // 标题唯一（不重名，K0 与 K1 分得开）
     expect(g.map((e) => e.title).toSet().length, g.length);
     // K1 的布林与 K0 的布林同结构、不同层色
@@ -162,7 +168,12 @@ void main() {
     final tl = _one(MainChartIndicator.trendLine(0));
     expect(tl.lines.map((l) => l.label).toList(), ['支撑', '压力']);
     final qp = _one(MainChartIndicator.fxQuadPair(0));
-    expect(qp.lines.map((l) => l.label).toList(), ['顶线', '底线']);
+    // 顶底对弦线：两条弦轨迹（实线）+ 动态线（延长点虚线）。
+    expect(qp.lines.map((l) => l.label).toList(),
+        ['顶弦轨迹', '底弦轨迹', '动态线']);
+    expect(qp.lines[0].dashPattern, isNull);
+    expect(qp.lines[1].dashPattern, isNull);
+    expect(qp.lines[2].dashPattern, LegendDash.extendDot);
     final tp = _one(MainChartIndicator.fxTripleParallel(0));
     expect(tp.title, 'K0三极平行线');
     expect(tp.lines.map((l) => l.label).toList(), ['轨迹线', '动态线']);

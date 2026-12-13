@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../compute/step_rhythm_compute.dart';
@@ -406,4 +407,227 @@ List<IndicatorLegendGroup> buildIndicatorLegends({
   }
 
   return out;
+}
+
+/// 全局顶栏图例条用的横向滚轮容器：普通鼠标滚轮（垂直 delta）也横向滚动。
+///
+/// 用不透明命中区域吃掉滚轮/点击，避免同时冒泡给图表缩放。
+class HorizontalWheelScroll extends StatefulWidget {
+  const HorizontalWheelScroll({super.key, required this.children});
+
+  final List<Widget> children;
+
+  @override
+  State<HorizontalWheelScroll> createState() => _HorizontalWheelScrollState();
+}
+
+class _HorizontalWheelScrollState extends State<HorizontalWheelScroll> {
+  final ScrollController _ctl = ScrollController();
+
+  @override
+  void dispose() {
+    _ctl.dispose();
+    super.dispose();
+  }
+
+  void _onSignal(PointerSignalEvent e) {
+    if (e is! PointerScrollEvent) return;
+    if (!_ctl.hasClients) return;
+    final pos = _ctl.position;
+    final d = e.scrollDelta.dy != 0 ? e.scrollDelta.dy : e.scrollDelta.dx;
+    if (d == 0) return;
+    final next = (pos.pixels + d).clamp(pos.minScrollExtent, pos.maxScrollExtent);
+    if (next != pos.pixels) _ctl.jumpTo(next);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Listener(
+      behavior: HitTestBehavior.opaque,
+      onPointerSignal: _onSignal,
+      child: ScrollConfiguration(
+        // 顶栏条不需要拖拽滚动手势，滚轮已由 Listener 处理。
+        behavior: ScrollConfiguration.of(context).copyWith(
+          dragDevices: const <PointerDeviceKind>{},
+          scrollbars: false,
+        ),
+        child: SingleChildScrollView(
+          controller: _ctl,
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: widget.children,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 图例小样：实线/虚线画一段线，柱状画一条渐变条（与图上同一套线型）。
+class LegendLineSwatch extends StatelessWidget {
+  const LegendLineSwatch(this.line, {super.key});
+
+  final LegendLine line;
+
+  @override
+  Widget build(BuildContext context) {
+    if (line.bar) {
+      return Container(
+        width: 16,
+        height: 5,
+        decoration: BoxDecoration(
+          gradient: line.color2 != null
+              ? LinearGradient(colors: [line.color, line.color2!])
+              : null,
+          color: line.color2 == null ? line.color : null,
+          borderRadius: BorderRadius.circular(1.5),
+        ),
+      );
+    }
+    return CustomPaint(
+      size: const Size(16, 12),
+      painter: LegendLineSwatchPainter(
+        color: line.color,
+        dashPattern: line.dashPattern,
+      ),
+    );
+  }
+}
+
+/// 图例线样绘制：节距累加算法与 `_paintPriceSeries(dashPattern:)` 同源。
+class LegendLineSwatchPainter extends CustomPainter {
+  const LegendLineSwatchPainter({
+    required this.color,
+    required this.dashPattern,
+  });
+
+  final Color color;
+  final List<double>? dashPattern;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 1.6
+      ..strokeCap = StrokeCap.round
+      ..style = PaintingStyle.stroke;
+    final y = size.height / 2;
+    final pattern = dashPattern;
+    if (pattern == null) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
+      return;
+    }
+    var x = 0.0;
+    var on = true;
+    var i = 0;
+    while (x < size.width) {
+      final len = pattern[i % pattern.length];
+      if (on) {
+        canvas.drawLine(
+          Offset(x, y),
+          Offset(x + len > size.width ? size.width : x + len, y),
+          paint,
+        );
+      }
+      x += len;
+      on = !on;
+      i++;
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant LegendLineSwatchPainter old) {
+    if (old.color != color) return true;
+    final a = old.dashPattern;
+    final b = dashPattern;
+    if (a == null || b == null) return a != b;
+    if (a.length != b.length) return true;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return true;
+    }
+    return false;
+  }
+}
+
+/// 图例一行：色块 + 名称（横向紧凑版，顶栏用）。
+class LegendLineItem extends StatelessWidget {
+  const LegendLineItem(this.line, {super.key});
+
+  final LegendLine line;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox(width: 16, child: Center(child: LegendLineSwatch(line))),
+        const SizedBox(width: 3),
+        Text(
+          line.label,
+          style: TextStyle(
+            color: AppPalette.textSecondary,
+            fontSize: 10,
+            height: 1.1,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// 全局顶栏图例条：多线指标图例**一行**排开，超宽用鼠标滚轮横向滚动。
+///
+/// 数据与图上同源（[buildIndicatorLegends]）；空分组整条隐藏。
+/// 桌面顶栏（`kDesktopCaptionBarHeight`）里横向占位，右侧留空白拖拽区。
+class IndicatorLegendStrip extends StatelessWidget {
+  const IndicatorLegendStrip({
+    super.key,
+    required this.groups,
+    this.maxWidth,
+  });
+
+  final List<IndicatorLegendGroup> groups;
+
+  /// 最大宽度；null 时取父约束（顶栏里由外层 Expanded/Flexible 约束）。
+  final double? maxWidth;
+
+  @override
+  Widget build(BuildContext context) {
+    if (groups.isEmpty) return const SizedBox.shrink();
+    final items = <Widget>[];
+    for (var g = 0; g < groups.length; g++) {
+      final group = groups[g];
+      if (g > 0) {
+        items.add(Container(
+          width: 1,
+          height: 12,
+          margin: const EdgeInsets.symmetric(horizontal: 8),
+          color: AppPalette.border,
+        ));
+      }
+      items.add(Text(
+        group.title,
+        style: TextStyle(
+          color: AppPalette.textPrimary,
+          fontSize: 10,
+          fontWeight: FontWeight.w600,
+          height: 1.1,
+        ),
+      ));
+      for (final line in group.lines) {
+        items.add(const SizedBox(width: 8));
+        items.add(LegendLineItem(line));
+      }
+    }
+    final strip = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      child: HorizontalWheelScroll(children: items),
+    );
+    if (maxWidth == null) return strip;
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: maxWidth!),
+      child: strip,
+    );
+  }
 }

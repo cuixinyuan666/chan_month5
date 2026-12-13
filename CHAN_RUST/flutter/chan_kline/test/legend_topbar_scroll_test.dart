@@ -1,21 +1,27 @@
-// 顶栏图例横条：内容超宽时，普通鼠标滚轮（垂直 delta）应横向滚动。
-import 'package:chan_kline/widgets/kline_chart.dart' show HorizontalWheelScroll;
+// 全局顶栏图例条：内容超宽时，普通鼠标滚轮（垂直 delta）应横向滚动。
+import 'package:chan_kline/widgets/indicator_legend.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  testWidgets('顶栏图例横条：内容超宽时滚轮横向滚动', (tester) async {
+  IndicatorLegendGroup manyGroups() => IndicatorLegendGroup(
+        'K1回归通道',
+        [
+          for (var i = 0; i < 12; i++)
+            LegendLine('项目$i', color: const Color(0xFF38BDF8)),
+        ],
+      );
+
+  testWidgets('顶栏图例条：内容超宽时滚轮横向滚动', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
           body: Center(
             child: SizedBox(
               width: 240,
-              height: 40,
-              child: HorizontalWheelScroll(
-                children: [for (var i = 0; i < 40; i++) Text('项目$i')],
-              ),
+              height: 28,
+              child: IndicatorLegendStrip(groups: [manyGroups()]),
             ),
           ),
         ),
@@ -38,16 +44,22 @@ void main() {
     expect(pos.pixels, greaterThan(0), reason: '垂直滚轮应转为横向滚动');
   });
 
-  testWidgets('顶栏图例横条：内容不超宽时滚轮不改变位置', (tester) async {
+  testWidgets('顶栏图例条：内容不超宽时滚轮不改变位置', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
           body: Center(
             child: SizedBox(
-              width: 240,
-              height: 40,
-              child: HorizontalWheelScroll(
-                children: [for (var i = 0; i < 3; i++) Text('项目$i')],
+              width: 480,
+              height: 28,
+              child: IndicatorLegendStrip(
+                groups: const [
+                  IndicatorLegendGroup('K0布林(20)', [
+                    LegendLine('中轨', color: Color(0xFF38BDF8)),
+                    LegendLine('上轨', color: Color(0xFFEAB308)),
+                    LegendLine('下轨', color: Color(0xFF22C55E)),
+                  ]),
+                ],
               ),
             ),
           ),
@@ -70,5 +82,22 @@ void main() {
       0,
       reason: '无可滚空间时不应移动',
     );
+  });
+
+  testWidgets('顶栏图例条：无分组时整条隐藏', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 240,
+              height: 28,
+              child: IndicatorLegendStrip(groups: []),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.byType(Scrollable), findsNothing);
   });
 }
