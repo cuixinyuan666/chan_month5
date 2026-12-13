@@ -41,6 +41,14 @@ const List<String> _chordKeys = [
   'fx_chord_translated_span',
 ];
 
+/// 回归通道槽位（三条价 + 基准段标记），主图三条线全部读这里。
+const List<String> _regressKeys = [
+  'regress_mid',
+  'regress_up',
+  'regress_down',
+  'regress_span',
+];
+
 /// 把 [base] 的父层（level==1 = K1连线）替换为按 [kSegLen] 首尾相接的合成段
 /// （全为上升段：底极贴合出线，顶极贴合不出线）。
 KlineCombineBundle _withSynthParent(KlineCombineBundle base, int visibleLen) {
@@ -334,6 +342,73 @@ void main() {
       sawStepValue,
       isTrue,
       reason: '步进新增行从未出现对弦平移，未覆盖增量写入',
+    );
+  });
+
+  test('逐格步进：增量回归通道槽位 == Full（含十字 asOf 视图）', () {
+    final seedN = 110;
+    final inc = IncrementalBarFeatureLookup();
+    inc.seedFromFull(
+      bars: bars.sublist(0, seedN),
+      bundle: bundleAt(seedN),
+      subIndicators: _subs(bundleAt(seedN)),
+    );
+
+    var sawValue = false;
+    var sawStepValue = false;
+    final mismatches = <String>[];
+
+    for (var n = seedN + 1; n <= 170; n++) {
+      final visible = bars.sublist(0, n);
+      final bundle = bundleAt(n);
+      inc.applyStep(bars: visible, bundle: bundle, subIndicators: _subs(bundle));
+
+      final full = _full(visible, bundle);
+      final incLookup = inc.toLookup();
+      for (var x = 0; x < n; x++) {
+        for (final dkn in _dknList) {
+          for (final key in _regressKeys) {
+            final want = _snugOf(full, x, dkn, key);
+            final got = _snugOf(incLookup, x, dkn, key);
+            if (want != null) {
+              sawValue = true;
+              if (x == n - 1) sawStepValue = true;
+            }
+            if (want != got) {
+              mismatches.add('n=$n x=$x ${key}_$dkn want=$want got=$got');
+            }
+          }
+        }
+      }
+
+      final asOf = n - 1;
+      final view = inc.asOfView(
+        asOf: asOf,
+        asOfBundle: bundle,
+        prefixBars: visible,
+      );
+      final fullAsOf = _full(visible, bundle, asOf: asOf);
+      for (final dkn in _dknList) {
+        for (final key in _regressKeys) {
+          final want = _snugOf(fullAsOf, asOf, dkn, key);
+          final got = _snugOf(view, asOf, dkn, key);
+          if (want != got) {
+            mismatches.add('asOf=$asOf ${key}_$dkn want=$want got=$got');
+          }
+        }
+      }
+    }
+
+    expect(
+      mismatches.take(12).toList(),
+      isEmpty,
+      reason: '增量与 Full 回归通道槽位不一致（共 ${mismatches.length} 处）',
+    );
+    expect(sawValue, isTrue, reason: '整轮步进中回归通道从未出现，测试将失去意义');
+    expect(
+      sawStepValue,
+      isTrue,
+      reason: '步进新增行从未出现回归通道，未覆盖增量写入',
     );
   });
 }
