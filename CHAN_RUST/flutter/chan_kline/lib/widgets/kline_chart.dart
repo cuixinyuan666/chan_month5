@@ -7634,6 +7634,8 @@ class _KlineCompositePainter extends CustomPainter {
     final down = <double?>[];
     final spans = <int>[];
     final hMid = <double?>[];
+    final hUp = <double?>[];
+    final hDown = <double?>[];
     final hSpans = <int>[];
     for (final b in bars) {
       final sub = featureLookup.at(b.idx)?['sub'];
@@ -7652,11 +7654,16 @@ class _KlineCompositePainter extends CustomPainter {
       down.add(numOf('regress_down_$kn'));
       spans.add(spanOf('regress_span_$kn'));
       hMid.add(numOf('regress_hist_mid_$kn'));
+      hUp.add(numOf('regress_hist_up_$kn'));
+      hDown.add(numOf('regress_hist_down_$kn'));
       hSpans.add(spanOf('regress_hist_span_$kn'));
     }
     final style = ChartLevelLineStyle.forDisplayKn(kn);
-    // 1) 历史轨迹：每段「当时那一段」的回归中轨（实线，段变断线，贯穿全图）
-    if (hMid.any((e) => e != null)) {
+    // 1) 历史轨迹：每段「当时那一段」的回归通道（实线，段变断线，贯穿全图）
+    //    中轨最重；上下轨同实线、略淡，保证三条都在图上看得见。
+    if (hMid.any((e) => e != null) ||
+        hUp.any((e) => e != null) ||
+        hDown.any((e) => e != null)) {
       _paintSlotTrajectory(
         canvas,
         w,
@@ -7668,6 +7675,30 @@ class _KlineCompositePainter extends CustomPainter {
         color: style.color.withValues(alpha: 0.85),
         strokeWidth: 1.2,
       );
+      if (hUp.any((e) => e != null) || hDown.any((e) => e != null)) {
+        _paintSlotTrajectory(
+          canvas,
+          w,
+          plotTop,
+          plotH,
+          slotW,
+          prices: hUp,
+          spans: hSpans,
+          color: style.color.withValues(alpha: 0.55),
+          strokeWidth: 1.0,
+        );
+        _paintSlotTrajectory(
+          canvas,
+          w,
+          plotTop,
+          plotH,
+          slotW,
+          prices: hDown,
+          spans: hSpans,
+          color: style.color.withValues(alpha: 0.55),
+          strokeWidth: 1.0,
+        );
+      }
     }
     // 2) 当前通道：最后一段中轨 + 上下轨（虚线，与图例一致）
     if (mid.every((e) => e == null)) return;
@@ -7684,7 +7715,7 @@ class _KlineCompositePainter extends CustomPainter {
       strokeWidth: style.buildingStrokeWidth,
       dashPattern: lineDash,
     );
-    // 上下轨：同虚线、同宽，降透明度作通道带（次级）
+    // 上下轨：同虚线、同宽，略淡作通道带（次级），但要能独立看见
     _paintSlotTrajectory(
       canvas,
       w,
@@ -7693,7 +7724,7 @@ class _KlineCompositePainter extends CustomPainter {
       slotW,
       prices: up,
       spans: spans,
-      color: style.color.withValues(alpha: style.buildingAlpha * 0.6),
+      color: style.color.withValues(alpha: style.buildingAlpha * 0.8),
       strokeWidth: style.buildingStrokeWidth,
       dashPattern: lineDash,
     );
@@ -7705,7 +7736,7 @@ class _KlineCompositePainter extends CustomPainter {
       slotW,
       prices: down,
       spans: spans,
-      color: style.color.withValues(alpha: style.buildingAlpha * 0.6),
+      color: style.color.withValues(alpha: style.buildingAlpha * 0.8),
       strokeWidth: style.buildingStrokeWidth,
       dashPattern: lineDash,
     );

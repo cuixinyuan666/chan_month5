@@ -229,11 +229,13 @@ List<IndicatorLegendGroup> buildIndicatorLegends({
         final k = mathConfig.regressK.toStringAsFixed(1);
         out.add(IndicatorLegendGroup('${m.label}(k=$k)', [
           LegendLine('历史轨迹', color: c, dashPattern: LegendDash.solid),
+          LegendLine('历史上下轨',
+              color: c.withValues(alpha: 0.55), dashPattern: LegendDash.solid),
           LegendLine('中轨', color: c, dashPattern: LegendDash.dash),
           LegendLine('上轨',
-              color: c.withValues(alpha: 0.39), dashPattern: LegendDash.dash),
+              color: c.withValues(alpha: 0.52), dashPattern: LegendDash.dash),
           LegendLine('下轨',
-              color: c.withValues(alpha: 0.39), dashPattern: LegendDash.dash),
+              color: c.withValues(alpha: 0.52), dashPattern: LegendDash.dash),
         ]));
       case MainIndicatorKind.trendLine:
         final c = ChartLevelLineStyle.forDisplayKn(m.kn).color;
