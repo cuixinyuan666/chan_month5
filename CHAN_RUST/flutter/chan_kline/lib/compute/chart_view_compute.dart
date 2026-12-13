@@ -358,6 +358,20 @@ List<LevelSegmentN> asOfLevelSegments({
     includePreAnchor: false,
   );
   final frozenIdx = <int>{for (final s in frozen) s.idx};
+  // 开口尾段（最后极点 → 当前极值）不是一条结构连线：若把它当基准，
+  // 回归区间会被压成「最后极点..asOf」这一小截（002269 日线 K0 只剩 12 根），
+  // 图上几乎看不见。因此开口段只作兜底，真正的基准取最后一条结构线。
+  int? tipLo;
+  int? tipHi;
+  void takeTip(int a, int b) {
+    final l = a <= b ? a : b;
+    final h = a <= b ? b : a;
+    if (tipHi == null || h >= tipHi!) {
+      tipLo = l;
+      tipHi = h;
+    }
+  }
+
   for (final l in computeDisplayBuildingLines(
     bars: bars,
     asOf: asOf,
@@ -366,7 +380,15 @@ List<LevelSegmentN> asOfLevelSegments({
     levelConfirms: bundle.confirms,
     liveJudgments: liveJudgments,
   )) {
+    if (l.isOpenTip) {
+      takeTip(l.begin.barIdx, l.end.barIdx);
+      continue;
+    }
     take(l.begin.barIdx, l.end.barIdx);
+  }
+  if (lo == null || hi == null) {
+    lo = tipLo;
+    hi = tipHi;
   }
 
   if (lo == null || hi == null) return null;

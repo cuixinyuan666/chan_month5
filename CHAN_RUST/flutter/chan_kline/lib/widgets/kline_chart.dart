@@ -7646,7 +7646,8 @@ class _KlineCompositePainter extends CustomPainter {
     }
     if (mid.every((e) => e == null)) return;
     final style = ChartLevelLineStyle.forDisplayKn(kn);
-    const dotDash = <double>[1, 3];
+    // 与图例一致用 dash（[4,3]）；点线 [1,3] 在缩放后几乎不可见，且与图例不符。
+    const lineDash = LegendDash.dash;
     // 中轨：回归线本体（点线，与趋势线同型）
     _paintSlotTrajectory(
       canvas,
@@ -7658,7 +7659,7 @@ class _KlineCompositePainter extends CustomPainter {
       spans: spans,
       color: style.color.withValues(alpha: style.buildingAlpha),
       strokeWidth: style.buildingStrokeWidth,
-      dashPattern: dotDash,
+      dashPattern: lineDash,
     );
     // 上下轨：同点线、同宽，降透明度作通道带（次级）
     _paintSlotTrajectory(
@@ -7671,7 +7672,7 @@ class _KlineCompositePainter extends CustomPainter {
       spans: spans,
       color: style.color.withValues(alpha: style.buildingAlpha * 0.6),
       strokeWidth: style.buildingStrokeWidth,
-      dashPattern: dotDash,
+      dashPattern: lineDash,
     );
     _paintSlotTrajectory(
       canvas,
@@ -7683,7 +7684,7 @@ class _KlineCompositePainter extends CustomPainter {
       spans: spans,
       color: style.color.withValues(alpha: style.buildingAlpha * 0.6),
       strokeWidth: style.buildingStrokeWidth,
-      dashPattern: dotDash,
+      dashPattern: lineDash,
     );
   }
 
