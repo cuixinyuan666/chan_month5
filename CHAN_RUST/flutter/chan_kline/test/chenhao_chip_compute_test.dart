@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 KlineBar _bar(
   int idx,
   double close, {
+  double? open,
   double? high,
   double? low,
   double volume = 100,
@@ -19,7 +20,7 @@ KlineBar _bar(
     idx: idx,
     timeMs: DateTime(2024, 1, 2, 9, 30).millisecondsSinceEpoch + idx * 60000,
     timeText: 't$idx',
-    open: close,
+    open: open ?? close,
     high: h,
     low: l,
     close: close,
@@ -88,5 +89,49 @@ void main() {
     expect(MlFeatureLabel.toChinese('sub.chip_winner'), '获利盘');
     expect(MlFeatureLabel.toChinese('sub.cyc_inf'), '成本均线无穷');
     expect(MlFeatureLabel.toChinese('sub.chip_ninety3'), '90比3');
+  });
+
+  test('博弈K线四价落在 0～1，且低≤开/收≤高', () {
+    final series = computeChenhaoSeries([
+      _bar(0, 10, high: 10.3, low: 9.8, volume: 1000),
+      _bar(1, 11, open: 10.1, high: 11.4, low: 10.0, volume: 800),
+      _bar(2, 11.6, open: 11.1, high: 11.9, low: 10.9, volume: 600),
+    ]);
+    for (final i in [1, 2]) {
+      final s = series.atIdx(i)!;
+      expect(s.cyqkOpen, isNotNull);
+      expect(s.cyqkHigh, isNotNull);
+      expect(s.cyqkLow, isNotNull);
+      expect(s.cyqkClose, isNotNull);
+      expect(s.cyqkLow!, lessThanOrEqualTo(s.cyqkOpen!));
+      expect(s.cyqkOpen!, lessThanOrEqualTo(s.cyqkHigh!));
+      expect(s.cyqkLow!, lessThanOrEqualTo(s.cyqkClose!));
+      expect(s.cyqkClose!, lessThanOrEqualTo(s.cyqkHigh!));
+      for (final v in [s.cyqkOpen!, s.cyqkHigh!, s.cyqkLow!, s.cyqkClose!]) {
+        expect(v, inInclusiveRange(0, 1));
+      }
+    }
+  });
+
+  test('锁定因子落在 0～100，放量那根低于缩量那根', () {
+    final quiet = computeChenhaoSeries([
+      _bar(0, 10, volume: 100),
+      _bar(1, 10.2, volume: 100),
+      _bar(2, 10.1, volume: 100),
+      _bar(3, 10.3, volume: 10),
+    ]);
+    final loud = computeChenhaoSeries([
+      _bar(0, 10, volume: 100),
+      _bar(1, 10.2, volume: 100),
+      _bar(2, 10.1, volume: 100),
+      _bar(3, 10.3, volume: 900),
+    ]);
+    final q = quiet.atIdx(3)!.lockFactor;
+    final l = loud.atIdx(3)!.lockFactor;
+    expect(q, isNotNull);
+    expect(l, isNotNull);
+    expect(q!, inInclusiveRange(0, 100));
+    expect(l!, inInclusiveRange(0, 100));
+    expect(q, greaterThan(l));
   });
 }
