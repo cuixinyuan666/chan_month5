@@ -49,6 +49,15 @@ const List<String> _regressKeys = [
   'regress_span',
 ];
 
+/// 回归通道历史轨迹槽位（逐柱「当时那一段」）：只在末态全量 build 写，
+/// asOf 视图不写（由引擎仓保留历史格），因此只参与全量对拍。
+const List<String> _regressHistKeys = [
+  'regress_hist_mid',
+  'regress_hist_up',
+  'regress_hist_down',
+  'regress_hist_span',
+];
+
 /// 把 [base] 的父层（level==1 = K1连线）替换为按 [kSegLen] 首尾相接的合成段
 /// （全为上升段：底极贴合出线，顶极贴合不出线）。
 KlineCombineBundle _withSynthParent(KlineCombineBundle base, int visibleLen) {
@@ -367,7 +376,7 @@ void main() {
       final incLookup = inc.toLookup();
       for (var x = 0; x < n; x++) {
         for (final dkn in _dknList) {
-          for (final key in _regressKeys) {
+          for (final key in [..._regressKeys, ..._regressHistKeys]) {
             final want = _snugOf(full, x, dkn, key);
             final got = _snugOf(incLookup, x, dkn, key);
             if (want != null) {
