@@ -117,6 +117,31 @@ class IndicatorLinePalette {
   static Color get histUp => AppPalette.rgb(0xCCDC2626);
   static Color get histDown => AppPalette.rgb(0xCC16A34A);
 
+  /// 陈浩筹码形态色带（筹码分布指标底部窄带）：0 发散 / 1 单峰低位 / 2 单峰高位 /
+  /// 3 低位锁定 / 4 双峰。painter 与图例共用这一份，避免「图上是紫色、图例写单峰高位」。
+  static Color chipShapeBand(double code) {
+    switch (code.round()) {
+      case 1:
+        return AppPalette.rgb(0xCC9333EA);
+      case 2:
+        return AppPalette.rgb(0xCCDC2626);
+      case 3:
+        return AppPalette.rgb(0xCC3B82F6);
+      case 4:
+        return AppPalette.rgb(0xCCF59E0B);
+      default:
+        return AppPalette.rgb(0x5564748B);
+    }
+  }
+
+  /// 博弈K线长的密区 / 稀区色带：正 = 穿过密区（红）、负 = 走在稀区（绿）、
+  /// 零 = 中间（灰）。与十字信息里的 `cyqk_zone` 同一份取值。
+  static Color chipZoneBand(double zone) {
+    if (zone > 0.5) return AppPalette.rgb(0xCCDC2626);
+    if (zone < -0.5) return AppPalette.rgb(0xCC16A34A);
+    return AppPalette.rgb(0x5564748B);
+  }
+
   /// 副图零轴 / 参考虚线。
   static Color get axisRef => AppPalette.rgb(0x6694A3B8);
 
@@ -365,6 +390,36 @@ List<IndicatorLegendGroup> buildIndicatorLegends({
           LegendLine('34日', color: Color(0xFF38BDF8)),
           LegendLine('无穷', color: Color(0xFFF97316)),
         ]));
+      case SubIndicatorKind.chipDist:
+        out.add(IndicatorLegendGroup(s.label, [
+          const LegendLine('密集度', color: Color(0xFF38BDF8)),
+          LegendLine('发散', color: IndicatorLinePalette.chipShapeBand(0)),
+          LegendLine('单峰低位', color: IndicatorLinePalette.chipShapeBand(1)),
+          LegendLine('单峰高位', color: IndicatorLinePalette.chipShapeBand(2)),
+          LegendLine('低位锁定', color: IndicatorLinePalette.chipShapeBand(3)),
+          LegendLine('双峰', color: IndicatorLinePalette.chipShapeBand(4)),
+        ]));
+      case SubIndicatorKind.cyqk:
+        out.add(IndicatorLegendGroup(s.label, [
+          const LegendLine('穿过筹码', color: Color(0xFFF97316)),
+          LegendLine('穿过密区', color: IndicatorLinePalette.chipZoneBand(1)),
+          LegendLine('走在稀区', color: IndicatorLinePalette.chipZoneBand(-1)),
+        ]));
+      case SubIndicatorKind.cyqkBar:
+        out.add(IndicatorLegendGroup(s.label, [
+          LegendLine(
+            '博弈K线',
+            color: IndicatorLinePalette.histUp,
+            bar: true,
+            color2: IndicatorLinePalette.histDown,
+          ),
+          const LegendLine('33/50/67参考', color: Color(0x6694A3B8)),
+        ]));
+      case SubIndicatorKind.lockFactor:
+        out.add(IndicatorLegendGroup(s.label, [
+          const LegendLine('锁定因子', color: Color(0xFFEAB308)),
+          const LegendLine('33/50/67参考', color: Color(0x6694A3B8)),
+        ]));
       case SubIndicatorKind.divergence:
         final c = ChartLevelLineStyle.colorForDisplayKn(s.kn);
         out.add(IndicatorLegendGroup(s.label, [
@@ -389,10 +444,8 @@ List<IndicatorLegendGroup> buildIndicatorLegends({
       case SubIndicatorKind.adjacentRatio:
       case SubIndicatorKind.lineSlope:
       case SubIndicatorKind.rsi:
-      case SubIndicatorKind.chipDist:
       case SubIndicatorKind.winner:
       case SubIndicatorKind.trapped:
-      case SubIndicatorKind.cyqk:
       case SubIndicatorKind.asr:
       case SubIndicatorKind.ckdp:
       case SubIndicatorKind.ckdw:
