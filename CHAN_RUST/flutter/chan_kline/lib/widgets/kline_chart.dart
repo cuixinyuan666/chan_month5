@@ -6962,6 +6962,7 @@ class _KlineCompositePainter extends CustomPainter {
     required List<int> spans,
     required Color color,
     double strokeWidth = 1.2,
+    List<double>? dashPattern,
   }) {
     if (bars.isEmpty || prices.isEmpty) return;
     final paint = Paint()
@@ -7007,7 +7008,11 @@ class _KlineCompositePainter extends CustomPainter {
         priceRange.yOf(price, plotTop, plotH),
       );
       if (prev != null && prevSpan == span) {
-        canvas.drawLine(prev, pt, paint);
+        if (dashPattern == null) {
+          canvas.drawLine(prev, pt, paint);
+        } else {
+          _drawPatternLine(canvas, prev, pt, paint, dashPattern);
+        }
       }
       prev = pt;
       prevSpan = span;
@@ -7612,8 +7617,9 @@ class _KlineCompositePainter extends CustomPainter {
   }
 
   /// 主图 Kn回归通道（父层连线绑定）：基准 = 父层 K{n+1}连线最后一段，
-  /// 中轨=该区间内样本收盘价最小二乘回归线（实线），上下轨 = 中轨 ± k×残差总体标准差（虚线）；
-  /// 从基准起点一路平行外推到 asOf 截断；不回写冻结仓、不填充。
+  /// 中轨=该区间内样本收盘价最小二乘回归线，上下轨 = 中轨 ± k×残差总体标准差。
+  /// **三条线全部读十字信息同一入口**（`regress_mid/up/down/span_$kn`），不再自行拟合，
+  /// 保证「面板有值 = 图上有线」；跨基准段断开。
   void _drawRegressionChannel(
     Canvas canvas,
     double w,
@@ -7623,69 +7629,58 @@ class _KlineCompositePainter extends CustomPainter {
     int kn,
   ) {
     if (bars.isEmpty) return;
-    final asOf = segAsOf;
-    final rcLevels = asOf != null
-        ? (zsAsOfBundle?.levels ?? const <LevelBundle>[])
-        : levels;
-    final rcAsOfEff = asOf ?? bars.last.idx;
-    // 回归通道不进冻结仓：父层端点一动整条通道跟着动（纯绘制）
-    // 顶点只增不减：与图上连线同源——累积判定历史 ∪ 展示轨重放事件，皆空退回当步重放。
-    final rcJudgments = _poleJudgmentEvents(
-      kn + 1,
-      liveFallback: () => rcAsOfEff < 0
-          ? const <FractalJudgmentEvent>[]
-          : collectFractalJudgmentEvents(
-              kn: kn + 1,
-              bars: bars,
-              levels: rcLevels,
-              barFeatures: barFeatures,
-              asOf: rcAsOfEff,
-              truncationCheck: truncationCheck,
-            ),
-    );
-    final RegressionChannelK0Series rc = computeRegressionChannelForLevel(
-      displayKn: kn,
-      bars: bars,
-      levels: rcLevels,
-      barFeatures: barFeatures,
-      liveJudgments: rcJudgments,
-      k: mathIndicatorConfig.regressK,
-      asOf: asOf,
-    );
-    // 延伸组统一点线（与 Kn趋势线 / fx 家族一致）：layer 色 + 构建段透明度 + round 端
+    final mid = <double?>[];
+    final up = <double?>[];
+    final down = <double?>[];
+    final spans = <int>[];
+    for (final b in bars) {
+      final sub = featureLookup.at(b.idx)?['sub'];
+      final m = sub is Map ? sub['regress_mid_$kn'] : null;
+      final u = sub is Map ? sub['regress_up_$kn'] : null;
+      final d = sub is Map ? sub['regress_down_$kn'] : null;
+      final s = sub is Map ? sub['regress_span_$kn'] : null;
+      mid.add(m is num ? m.toDouble() : null);
+      up.add(u is num ? u.toDouble() : null);
+      down.add(d is num ? d.toDouble() : null);
+      spans.add(s is int ? s : -1);
+    }
+    if (mid.every((e) => e == null)) return;
     final style = ChartLevelLineStyle.forDisplayKn(kn);
     const dotDash = <double>[1, 3];
     // 中轨：回归线本体（点线，与趋势线同型）
-    _paintPriceSeries(
+    _paintSlotTrajectory(
       canvas,
       w,
       plotTop,
       plotH,
       slotW,
-      series: rc.mid,
+      prices: mid,
+      spans: spans,
       color: style.color.withValues(alpha: style.buildingAlpha),
       strokeWidth: style.buildingStrokeWidth,
       dashPattern: dotDash,
     );
     // 上下轨：同点线、同宽，降透明度作通道带（次级）
-    _paintPriceSeries(
+    _paintSlotTrajectory(
       canvas,
       w,
       plotTop,
       plotH,
       slotW,
-      series: rc.up,
+      prices: up,
+      spans: spans,
       color: style.color.withValues(alpha: style.buildingAlpha * 0.6),
       strokeWidth: style.buildingStrokeWidth,
       dashPattern: dotDash,
     );
-    _paintPriceSeries(
+    _paintSlotTrajectory(
       canvas,
       w,
       plotTop,
       plotH,
       slotW,
-      series: rc.down,
+      prices: down,
+      spans: spans,
       color: style.color.withValues(alpha: style.buildingAlpha * 0.6),
       strokeWidth: style.buildingStrokeWidth,
       dashPattern: dotDash,
