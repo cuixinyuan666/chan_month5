@@ -113,8 +113,7 @@ void main() {
     }
   });
 
-  test('锁定因子落在 0～100，放量那根低于缩量那根', () {
-    final quiet = computeChenhaoSeries([
+  test('锁定因子落在 0～100，放量那根低于缩量那根', () {    final quiet = computeChenhaoSeries([
       _bar(0, 10, volume: 100),
       _bar(1, 10.2, volume: 100),
       _bar(2, 10.1, volume: 100),
@@ -133,5 +132,28 @@ void main() {
     expect(q!, inInclusiveRange(0, 100));
     expect(l!, inInclusiveRange(0, 100));
     expect(q, greaterThan(l));
+  });
+
+  test('筹码按三角分布铺，峰值落在均价，不是平均分布', () {
+    // 一根 K：低 1.00 高 1.40，额/量 = 1.20 当均价，收盘 1.10。
+    // 三角分布下 1.10 以下的比例 = 0.1² / (0.4 × 0.2) = 0.125；平均分布会是 0.25。
+    final series = computeChenhaoSeries([
+      _bar(0, 1.10, open: 1.10, high: 1.40, low: 1.00, volume: 1000, amount: 1200),
+    ]);
+    final snap = series.atIdx(0)!;
+    expect(snap.winner, isNotNull);
+    expect(snap.winner!, closeTo(0.125, 0.02));
+    expect(snap.winner!, lessThan(0.20));
+  });
+
+  test('最低成本、最高成本取有筹码区间的边缘价', () {
+    // 同上：全区间 1.00～1.40 都有筹码 → 成本带宽 = (1.40 - 1.00) / 1.00 = 0.40。
+    // 若仍按档中点取上下缘，会各窄半档，带宽小于 0.40。
+    final series = computeChenhaoSeries([
+      _bar(0, 1.20, open: 1.20, high: 1.40, low: 1.00, volume: 1000, amount: 1200),
+    ]);
+    final snap = series.atIdx(0)!;
+    expect(snap.cbw, isNotNull);
+    expect(snap.cbw!, closeTo(0.40, 0.02));
   });
 }

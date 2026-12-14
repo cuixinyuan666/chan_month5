@@ -71,7 +71,8 @@ class ChenhaoChip {
       '高低是相对「至今最高价、最低价」，不是相对分档自己的跨度。'
       '现价已经明显离开低位峰值，记成低位锁定。密集度 = 至今价格跨度里最密的两成宽度所装的筹码比例。';
   static const noteSpread =
-      '这一根的成交量均匀铺进它的最高价到最低价。高低一样时，整根量落在收盘价那一档。';
+      '这一根的成交量按三角形铺进它的最高价到最低价，峰值在当日均价（额/量，缺额用（高+低+收）/3）。'
+      '高低一样时，整根量落在收盘价那一档。';
 }
 
 enum ChenhaoField {
@@ -781,8 +782,8 @@ class _ChenhaoEngine {
     if (volume > 0) {
       _ensureCover(low, high);
       if (_total() > 0) _decay(1 - hsl);
-      _deposit(low, high, volume);
       final price = chenhaoBarPrice(bar);
+      _deposit(low, high, volume, price);
       w5.add(price, volume);
       w13.add(price, volume);
       w34.add(price, volume);
@@ -848,12 +849,17 @@ class _ChenhaoEngine {
     width = newW;
   }
 
-  void _deposit(double low, double high, double volume) {
+  /// 当日成交按**三角形分布**铺到 [low, high]，峰值落在当日均价 [peak]。
+  ///
+  /// 口径来源：通达信/东财「三角分布法」——当日成交在最高、最低、均价之间
+  /// 三角形分配，越靠近均价筹码越多，两端降到零；`peak` 落在边界时退化为
+  /// 单边直角三角形。这是主流软件与书里 CYQ 的口径（不是平均分布）。
+  void _deposit(double low, double high, double volume, double peak) {
     if ((high - low).abs() <= width * 1e-6) {
       _addPoint(bins, edge, width, (low + high) / 2, volume);
       return;
     }
-    _addRange(bins, edge, width, low, high, volume);
+    _addTriangle(bins, edge, width, low, high, peak, volume);
   }
 
   ChenhaoSnap snapshot() {
@@ -1069,6 +1075,8 @@ class _ChenhaoEngine {
     return (profit: profit, trapped: trapped);
   }
 
+  /// 最低成本 / 最高成本取**有筹码区间的边缘价**（不是档中点，档中点比真实
+  /// 上下缘各窄半档）；均价按筹码量加权。
   ({double? minC, double? maxC, double? avg}) _costBounds() {
     double? minC;
     double? maxC;
@@ -1077,9 +1085,11 @@ class _ChenhaoEngine {
     for (var i = 0; i < bins.length; i++) {
       final v = bins[i];
       if (v <= 0) continue;
-      final mid = edge + (i + 0.5) * width;
-      minC ??= mid;
-      maxC = mid;
+      final left = edge + i * width;
+      final right = left + width;
+      final mid = (left + right) / 2;
+      minC ??= left;
+      maxC = right;
       weighted += mid * v;
       mass += v;
     }
@@ -1129,6 +1139,70 @@ void _addPoint(List<double> bins, double edge, double width, double price, doubl
   if (i < 0) i = 0;
   if (i >= bins.length) i = bins.length - 1;
   bins[i] += mass;
+}
+
+/// 三角分布铺量：在 [a, b] 上按三角形分配 [mass]，峰值落在 [peak]。
+///
+/// 密度函数在 [a, peak] 线性上升、[peak, b] 线性下降，两侧归零，
+/// 总面积归一为 1；`peak` 在边界时退化为单边直角三角形。
+void _addTriangle(
+  List<double> bins,
+  double edge,
+  double width,
+  double a,
+  double b,
+  double peak,
+  double mass,
+) {
+  if (mass <= 0 || width <= 0 || !a.isFinite || !b.isFinite) return;
+  var lo = a;
+  var hi = b;
+  if (hi < lo) {
+    final swap = lo;
+    lo = hi;
+    hi = swap;
+  }
+  if ((hi - lo) <= width * 1e-9) {
+    _addPoint(bins, edge, width, (lo + hi) / 2, mass);
+    return;
+  }
+  final span = hi - lo;
+  var p = peak.isFinite ? peak : (lo + hi) / 2;
+  if (p < lo) p = lo;
+  if (p > hi) p = hi;
+  double cdf(double x) {
+    if (x <= lo) return 0;
+    if (x >= hi) return 1;
+    if (x <= p) {
+      final d = p - lo;
+      if (d <= 1e-12) return 0;
+      final t = x - lo;
+      return (t * t) / (span * d);
+    }
+    final d = hi - p;
+    if (d <= 1e-12) return 1;
+    final t = hi - x;
+    return 1 - (t * t) / (span * d);
+  }
+
+  final i0 = ((lo - edge) / width).floor();
+  final i1 = ((hi - edge) / width).floor();
+  var covered = 0.0;
+  for (var i = i0; i <= i1; i++) {
+    if (i < 0 || i >= bins.length) continue;
+    final left = edge + i * width;
+    final right = left + width;
+    final from = lo > left ? lo : left;
+    final to = hi < right ? hi : right;
+    if (to <= from) continue;
+    final w = cdf(to) - cdf(from);
+    if (w <= 0) continue;
+    bins[i] += mass * w;
+    covered += w;
+  }
+  if (covered <= 0) {
+    _addPoint(bins, edge, width, (lo + hi) / 2, mass);
+  }
 }
 
 void _addRange(
