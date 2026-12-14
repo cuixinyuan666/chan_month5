@@ -217,6 +217,12 @@ List<IndicatorLegendGroup> buildIndicatorLegends({
           LegendLine('34日', color: Color(0xFF38BDF8)),
           LegendLine('无穷', color: Color(0xFFF97316)),
         ]));
+      case MainIndicatorKind.chipHistogram:
+        out.add(IndicatorLegendGroup(m.label, const [
+          LegendLine('获利盘', color: Color(0xFFF43F5E)),
+          LegendLine('套牢盘', color: Color(0xFF22C55E)),
+          LegendLine('收盘价', color: Color(0xFFEAB308)),
+        ]));
       case MainIndicatorKind.trendChannel:
         if (channelPeriods.isEmpty) break;
         out.add(IndicatorLegendGroup(m.label, [
@@ -389,12 +395,6 @@ List<IndicatorLegendGroup> buildIndicatorLegends({
           LegendLine('13日', color: Color(0xFF22C55E)),
           LegendLine('34日', color: Color(0xFF38BDF8)),
           LegendLine('无穷', color: Color(0xFFF97316)),
-        ]));
-      case SubIndicatorKind.chipHistogram:
-        out.add(IndicatorLegendGroup(s.label, [
-          const LegendLine('获利盘', color: Color(0xFFF43F5E)),
-          const LegendLine('套牢盘', color: Color(0xFF22C55E)),
-          const LegendLine('收盘价', color: Color(0xFFEAB308)),
         ]));
       case SubIndicatorKind.cyf:
         out.add(IndicatorLegendGroup(s.label, [

@@ -19,11 +19,11 @@ KlineBar _bar(int idx, double close) {
   );
 }
 
-/// 14 个老筹码项 + 筹码分布直方图 + 浮筹率 + 博弈K线本体 + 锁定因子，全部勾上。
+/// 14 个老筹码项 + 浮筹率 + 博弈K线本体 + 锁定因子，全部勾上。
+/// （「筹码分布直方图」已迁主图，不再在副图集合里）
 Set<SubChartIndicator> _allChenhaoSubs() {
   return {
     const SubChartIndicator.chipDist(0),
-    const SubChartIndicator.chipHistogram(0),
     const SubChartIndicator.cyf(0),
     const SubChartIndicator.winner(0),
     const SubChartIndicator.trapped(0),
@@ -44,7 +44,7 @@ Set<SubChartIndicator> _allChenhaoSubs() {
 }
 
 void main() {
-  testWidgets('18 个筹码副图项同勾时各自成面板，不抛异常', (tester) async {
+  testWidgets('17 个筹码副图项同勾时各自成面板，不抛异常', (tester) async {
     final bars = [for (var i = 0; i < 40; i++) _bar(i, 10 + (i % 7) * 0.3)];
     await tester.pumpWidget(
       MaterialApp(

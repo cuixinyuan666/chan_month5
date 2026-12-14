@@ -4161,8 +4161,12 @@ class _KlineCompositePainter extends CustomPainter {
     final plotTop = mainPlotTop;
     final plotBottom = mainH - KlineViewport.padB;
     final plotH = math.max(1.0, plotBottom - plotTop);
-    // 筹码右 / 笔数左：叠在主图两侧；蜡烛坐标系不变
-    final showChip = chipConfig.enabled && bars.isNotEmpty;
+    // 筹码右 / 笔数左：叠在主图两侧；蜡烛坐标系不变。
+    // 筹码分布直方图占同一块右侧窗格：勾了它就用陈浩直方图，否则仍画「筹码分布·峰线」。
+    final wantChipHistogram =
+        mainIndicators.any((i) => i.kind == MainIndicatorKind.chipHistogram);
+    final showChip =
+        (chipConfig.enabled || wantChipHistogram) && bars.isNotEmpty;
     final showTickDist = tickDistConfig.enabled && bars.isNotEmpty;
     final chipPaneW = showChip ? math.max(24.0, chipConfig.paneWidth) : 0.0;
     final tickPaneW =
@@ -4222,7 +4226,16 @@ class _KlineCompositePainter extends CustomPainter {
           peakMarks: marks,
         );
       }
-      if (showChip) {
+      if (wantChipHistogram) {
+        // 勾了「筹码分布直方图」：独占右侧同一窗格，优先于「筹码分布·峰线」
+        _paintChipHistogramMain(
+          canvas,
+          plotRight: plotRight,
+          plotTop: plotTop,
+          plotBottom: plotBottom,
+          yOf: yOf,
+        );
+      } else if (showChip) {
         final profile = ChipProfileCompute.compute(
           bars: bars,
           cutoffX: cut,
@@ -10418,7 +10431,6 @@ class _KlineCompositePainter extends CustomPainter {
   /// 陈浩筹码副图项（全部仅 K0）。一项一块面板，各面板独立 y 轴。
   static const Set<SubIndicatorKind> _chenhaoSubKinds = {
     SubIndicatorKind.chipDist,
-    SubIndicatorKind.chipHistogram,
     SubIndicatorKind.winner,
     SubIndicatorKind.trapped,
     SubIndicatorKind.cys,
@@ -10440,9 +10452,9 @@ class _KlineCompositePainter extends CustomPainter {
   static bool _isChenhaoSubKind(SubIndicatorKind k) =>
       _chenhaoSubKinds.contains(k);
 
-  /// 勾了筹码分布直方图时，base 层需要跟十字线所在根重绘（它只画当前一根）。
+  /// 勾了主图「筹码分布直方图」时，chip 层要跟十字线所在根重绘（它只画当前一根）。
   bool get _needsChipHistogramFollow =>
-      subIndicators.any((e) => e.kind == SubIndicatorKind.chipHistogram);
+      mainIndicators.any((e) => e.kind == MainIndicatorKind.chipHistogram);
 
   /// 副图陈浩筹码。一项一块面板：纵向等分，项与项之间留 2px 并画一条分隔虚线。
   /// 比例类用 0～1，盈亏和带宽按自己的数撑开。不改 K 线画法。
@@ -10503,8 +10515,6 @@ class _KlineCompositePainter extends CustomPainter {
             bandField: ChenhaoField.shape,
             bandColor: IndicatorLinePalette.chipShapeBand,
           );
-        case SubIndicatorKind.chipHistogram:
-          _paintChenhaoHistogram(canvas, w, innerTop, innerH, series);
         case SubIndicatorKind.winner:
           _paintChenhaoLines(
             canvas, w, innerTop, innerH, slotW, series,
@@ -10655,63 +10665,66 @@ class _KlineCompositePainter extends CustomPainter {
       }
   }
 
-  /// 筹码分布直方图：价格纵轴、筹码量横轴，只画当前这一步的分布。
+  /// 筹码分布直方图（主图右侧窗格）：价格纵轴与主图共用，横条右对齐向左伸。
   ///
-  /// 口径：横向满宽 = 本步最大一档，纵向覆盖该步全部筹码档；
-  /// 收盘价以下（获利盘）画红，以上（套牢盘）画绿，收盘价画一条黄虚线。
-  void _paintChenhaoHistogram(
-    Canvas canvas,
-    double w,
-    double innerTop,
-    double innerH,
-    ChenhaoSeries series,
-  ) {
-    // 十字线开着时跟随光标所在那根（crosshairBarIdx 是可见 bars 的下标）；
-    // 关掉十字线才回到步进位置。
+  /// 口径：横向满宽 = 当前这根最大一档；收盘价以下（获利盘）红，以上（套牢盘）绿，
+  /// 收盘价画一条黄虚线。十字线开着时跟随光标所在那根，关掉跟步进位置。
+  void _paintChipHistogramMain(
+    Canvas canvas, {
+    required double plotRight,
+    required double plotTop,
+    required double plotBottom,
+    required double Function(double) yOf,
+  }) {
     final ci = crosshairBarIdx;
     final barIdx = (crosshairEnabled && ci != null && ci >= 0 && ci < visible.length)
         ? visible[ci].idx
         : _stepAsOfBarIdx;
     if (barIdx == null) return;
-    final snap = series.atIdx(barIdx);
+    final snap = ChenhaoSeriesCache.of(bars).atIdx(barIdx);
     final bins = snap?.chipBins;
     final edge = snap?.chipEdge;
     final step = snap?.chipWidth;
     final close = snap?.chipClose;
     if (bins == null || edge == null || step == null || bins.isEmpty) return;
-    final left = KlineViewport.padL;
-    final right = w - KlineViewport.padR;
-    if (right <= left || innerH <= 0) return;
+    final paneW = math.max(24.0, chipConfig.paneWidth);
+    if (paneW <= 4) return;
     var peak = 0.0;
     for (final v in bins) {
       if (v > peak) peak = v;
     }
     if (peak <= 1e-12) return;
-    final n = bins.length;
-    final rowH = innerH / n;
+    final chipRight = plotRight + paneW;
     final winPaint = Paint()..color = const Color(0xFFF43F5E);
     final lockPaint = Paint()..color = const Color(0xFF22C55E);
-    for (var i = 0; i < n; i++) {
+    for (var i = 0; i < bins.length; i++) {
       final v = bins[i];
       if (v <= 0) continue;
       final price = edge + (i + 0.5) * step;
-      final yTop = innerTop + innerH - (i + 1) * rowH;
-      final len = (v / peak) * (right - left);
+      final y = yOf(price);
+      if (y < plotTop - 2 || y > plotBottom + 2) continue;
+      final yTop = yOf(price - step / 2);
+      final yBottom = yOf(price + step / 2);
+      final h = (yTop - yBottom).abs().clamp(1.0, 60.0);
+      final len = (paneW - 4) * (v / peak);
+      if (len <= 0.5) continue;
       canvas.drawRect(
-        Rect.fromLTWH(left, yTop, len, math.max(1.0, rowH - 0.4)),
+        Rect.fromLTRB(chipRight - len, y - h / 2, chipRight, y + h / 2),
         close != null && price <= close ? winPaint : lockPaint,
       );
     }
     if (close != null) {
-      final span = n * step;
-      if (span > 1e-12) {
-        final y = innerTop + innerH - ((close - edge) / span) * innerH;
-        if (y >= innerTop && y <= innerTop + innerH) {
-          final linePaint = Paint()
-            ..color = const Color(0xFFEAB308)
-            ..strokeWidth = 1;
-          _drawDashedLine(canvas, Offset(left, y), Offset(right, y), linePaint);
-        }
+      final y = yOf(close);
+      if (y >= plotTop && y <= plotBottom) {
+        final linePaint = Paint()
+          ..color = const Color(0xFFEAB308)
+          ..strokeWidth = 1;
+        _drawDashedLine(
+          canvas,
+          Offset(plotRight, y),
+          Offset(chipRight, y),
+          linePaint,
+        );
       }
     }
   }
@@ -12181,21 +12194,22 @@ class _KlineCompositePainter extends CustomPainter {
     switch (layer) {
       case _ChartPaintLayer.base:
         // 不含 crosshairX/Y：纯移价位线不重画蜡烛。
-        // 例外：筹码分布直方图只画「当前那一根」，必须跟着十字线所在根重绘。
         return dataChanged ||
             geomChanged ||
             oldDelegate.segAsOf != segAsOf ||
             oldDelegate.crosshairEnabled != crosshairEnabled ||
-            (_needsChipHistogramFollow &&
-                oldDelegate.crosshairBarIdx != crosshairBarIdx) ||
             oldDelegate.chipPeakStore?.ingestedBarCount !=
                 chipPeakStore?.ingestedBarCount;
       case _ChartPaintLayer.chip:
+        // 筹码分布直方图只画「当前那一根」，必须跟着十字线所在根重绘。
         return dataChanged ||
             geomChanged ||
             oldDelegate.segAsOf != segAsOf ||
             oldDelegate.chipConfig != chipConfig ||
-            oldDelegate.tickDistConfig != tickDistConfig;
+            oldDelegate.tickDistConfig != tickDistConfig ||
+            oldDelegate.crosshairEnabled != crosshairEnabled ||
+            (_needsChipHistogramFollow &&
+                oldDelegate.crosshairBarIdx != crosshairBarIdx);
       case _ChartPaintLayer.crosshair:
         return geomChanged ||
             oldDelegate.crosshairEnabled != crosshairEnabled ||

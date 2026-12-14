@@ -2,8 +2,8 @@ import 'divergence_algo.dart';
 import 'k0_line.dart';
 import 'level_models.dart';
 
-/// 主图指标：连线 / 合并框 / KN线 / 中枢 / 延伸类 / 均线通道。
-/// （筹码分布已迁出主图指标，改由设置面板总开关控制，仅保留 K0 分支）
+/// 主图指标：连线 / 合并框 / KN线 / 中枢 / 延伸类 / 均线通道 / 筹码分布直方图。
+/// （「筹码分布·峰线」仍由设置面板总开关控制；主图指标只新增陈浩「筹码分布直方图」，仅 K0）
 enum MainIndicatorKind {
   line,
   combine,
@@ -45,6 +45,8 @@ enum MainIndicatorKind {
   chipPeakPure,
   /// 成本均线（陈浩 CYC；仅 K0；5/13/34/无穷，量价加权，不是收盘价均线）
   costMa,
+  /// K0筹码分布直方图（陈浩模型；价格纵轴、筹码量横轴，只画当前那一根；占主图右侧窗格）
+  chipHistogram,
 }
 
 /// 是否筹码峰类主图指标（三种编号模式同属一组，UI 与冻结仓按方案区分）。
@@ -90,6 +92,7 @@ extension MainIndicatorKindMeta on MainIndicatorKind {
       case MainIndicatorKind.chipPeakPure:
         return '筹码峰';
       case MainIndicatorKind.costMa:
+      case MainIndicatorKind.chipHistogram:
         return '筹码';
     }
   }
@@ -128,6 +131,8 @@ extension MainIndicatorKindMeta on MainIndicatorKind {
         return 5;
       case MainIndicatorKind.costMa:
         return 8;
+      case MainIndicatorKind.chipHistogram:
+        return 9;
     }
   }
 }
@@ -178,6 +183,9 @@ class MainChartIndicator {
       : kind = MainIndicatorKind.chipPeakPure;
   /// 仅 K0。四条成本：5 日、13 日、34 日、无穷。
   const MainChartIndicator.costMa(this.kn) : kind = MainIndicatorKind.costMa;
+  /// 仅 K0。筹码分布直方图（陈浩模型）。
+  const MainChartIndicator.chipHistogram(this.kn)
+      : kind = MainIndicatorKind.chipHistogram;
 
   String get label {
     switch (kind) {
@@ -226,6 +234,8 @@ class MainChartIndicator {
         return 'K$kn筹码峰·纯量级';
       case MainIndicatorKind.costMa:
         return '成本均线';
+      case MainIndicatorKind.chipHistogram:
+        return '筹码分布直方图';
     }
   }
 
@@ -281,6 +291,8 @@ class MainChartIndicator {
         return 20;
       case MainIndicatorKind.costMa:
         return 21;
+      case MainIndicatorKind.chipHistogram:
+        return 22;
     }
   }
 
@@ -323,8 +335,6 @@ enum SubIndicatorKind {
   divergence,
   /// 筹码分布：密集度 + 形态（单峰低位/单峰高位/低位锁定/双峰/发散）。仅 K0。
   chipDist,
-  /// 筹码分布直方图：价格纵轴、筹码量横轴，只画当前这一步的分布。仅 K0。
-  chipHistogram,
   /// 获利盘。现价以下的筹码占比。仅 K0。
   winner,
   /// 套牢盘。现价以上的筹码占比。与获利盘加起来为 1。仅 K0。
@@ -397,7 +407,6 @@ extension SubIndicatorKindMeta on SubIndicatorKind {
       case SubIndicatorKind.divergence:
         return '背驰';
       case SubIndicatorKind.chipDist:
-      case SubIndicatorKind.chipHistogram:
       case SubIndicatorKind.winner:
       case SubIndicatorKind.trapped:
       case SubIndicatorKind.cys:
@@ -484,8 +493,6 @@ extension SubIndicatorKindMeta on SubIndicatorKind {
         return 31;
       case SubIndicatorKind.lockFactor:
         return 32;
-      case SubIndicatorKind.chipHistogram:
-        return 33;
       case SubIndicatorKind.cyf:
         return 34;
     }
@@ -610,10 +617,6 @@ class SubChartIndicator {
       : kind = SubIndicatorKind.chipDist,
         bsClass = null,
         diverAlgo = null;
-  const SubChartIndicator.chipHistogram(this.kn)
-      : kind = SubIndicatorKind.chipHistogram,
-        bsClass = null,
-        diverAlgo = null;
   const SubChartIndicator.winner(this.kn)
       : kind = SubIndicatorKind.winner,
         bsClass = null,
@@ -717,9 +720,7 @@ class SubChartIndicator {
       case SubIndicatorKind.divergence:
         return 'K$kn背驰_${diverAlgo?.labelSuffix ?? "?"}';
       case SubIndicatorKind.chipDist:
-        return '筹码分布';
-      case SubIndicatorKind.chipHistogram:
-        return '筹码分布图';
+        return '筹码密集度';
       case SubIndicatorKind.cyf:
         return '浮筹率';
       case SubIndicatorKind.winner:
@@ -821,7 +822,8 @@ List<MainChartIndicator> buildMainIndicatorCatalog(int maxKn) {
   final lineCount = lineHi < 0 ? 0 : lineHi + 1;
   final knMax = lineCount < 1 ? 1 : lineCount;
   final combineMax = knMax;
-  // 按类别分组：K线 → 合并 → 中枢 → 连线 → 延伸（筹码分布已迁设置·仅K0，不在目录）
+  // 按类别分组：K线 → 合并 → 中枢 → 连线 → 延伸 → 筹码
+  // （「筹码分布·峰线」走设置总开关；主图指标里的「筹码分布直方图」只挂 K0）
   for (var d = 0; d < knMax; d++) {
     out.add(MainChartIndicator.kn(d));
   }
@@ -874,6 +876,8 @@ List<MainChartIndicator> buildMainIndicatorCatalog(int maxKn) {
   out.add(MainChartIndicator.chipPeakPure(0));
   // 成本均线：只挂 K0。四条线 5/13/34/无穷，默认不勾。
   out.add(const MainChartIndicator.costMa(0));
+  // 筹码分布直方图：只挂 K0。占主图右侧窗格，默认不勾（不勾时窗格仍走「筹码分布·峰线」）。
+  out.add(const MainChartIndicator.chipHistogram(0));
   // 回归通道（父层连线绑定：只画最新一段并外推到 asOf；归「延伸」组，与中枢同号 d=0→K0）
   for (var d = 0; d <= maxKn; d++) {
     out.add(MainChartIndicator.regressionChannel(d));
@@ -970,7 +974,6 @@ List<SubChartIndicator> buildSubIndicatorCatalog(
   }
   // 陈浩筹码：只挂 K0，默认不勾。比例和信号不进主图价格坐标。
   out.add(const SubChartIndicator.chipDist(0));
-  out.add(const SubChartIndicator.chipHistogram(0));
   out.add(const SubChartIndicator.cyf(0));
   out.add(const SubChartIndicator.winner(0));
   out.add(const SubChartIndicator.trapped(0));
@@ -1022,6 +1025,7 @@ List<MainChartIndicator> mainIndicatorsForLevel(
       MainChartIndicator.chipPeakVolume(0),
       MainChartIndicator.chipPeakPure(0),
       const MainChartIndicator.costMa(0),
+      const MainChartIndicator.chipHistogram(0),
     ],
   ];
   return candidates.where(allow.contains).toList();
@@ -1064,7 +1068,6 @@ List<SubChartIndicator> subIndicatorsForLevel(
   }
   if (displayLevel == 0) {
     candidates.add(const SubChartIndicator.chipDist(0));
-    candidates.add(const SubChartIndicator.chipHistogram(0));
     candidates.add(const SubChartIndicator.cyf(0));
     candidates.add(const SubChartIndicator.winner(0));
     candidates.add(const SubChartIndicator.trapped(0));
@@ -1207,6 +1210,7 @@ bool isDefaultDrawnMain(MainChartIndicator e) {
     case MainIndicatorKind.chipPeakVolume:
     case MainIndicatorKind.chipPeakPure:
     case MainIndicatorKind.costMa:
+    case MainIndicatorKind.chipHistogram:
       return false;
   }
 }
@@ -1233,7 +1237,6 @@ bool isDefaultDrawnSub(SubChartIndicator e) {
     case SubIndicatorKind.kdj:
     case SubIndicatorKind.divergence:
     case SubIndicatorKind.chipDist:
-    case SubIndicatorKind.chipHistogram:
     case SubIndicatorKind.winner:
     case SubIndicatorKind.trapped:
     case SubIndicatorKind.cys:

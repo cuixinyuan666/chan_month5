@@ -2267,8 +2267,6 @@ String? _chenhaoReadoutKind(SubIndicatorKind kind) {
   switch (kind) {
     case SubIndicatorKind.chipDist:
       return 'chipDist';
-    case SubIndicatorKind.chipHistogram:
-      return 'chipHistogram';
     case SubIndicatorKind.cyf:
       return 'cyf';
     case SubIndicatorKind.winner:
