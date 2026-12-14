@@ -10440,6 +10440,10 @@ class _KlineCompositePainter extends CustomPainter {
   static bool _isChenhaoSubKind(SubIndicatorKind k) =>
       _chenhaoSubKinds.contains(k);
 
+  /// 勾了筹码分布直方图时，base 层需要跟十字线所在根重绘（它只画当前一根）。
+  bool get _needsChipHistogramFollow =>
+      subIndicators.any((e) => e.kind == SubIndicatorKind.chipHistogram);
+
   /// 副图陈浩筹码。一项一块面板：纵向等分，项与项之间留 2px 并画一条分隔虚线。
   /// 比例类用 0～1，盈亏和带宽按自己的数撑开。不改 K 线画法。
   void _drawChenhaoSubs(
@@ -10662,7 +10666,12 @@ class _KlineCompositePainter extends CustomPainter {
     double innerH,
     ChenhaoSeries series,
   ) {
-    final barIdx = _stepAsOfBarIdx;
+    // 十字线开着时跟随光标所在那根（crosshairBarIdx 是可见 bars 的下标）；
+    // 关掉十字线才回到步进位置。
+    final ci = crosshairBarIdx;
+    final barIdx = (crosshairEnabled && ci != null && ci >= 0 && ci < visible.length)
+        ? visible[ci].idx
+        : _stepAsOfBarIdx;
     if (barIdx == null) return;
     final snap = series.atIdx(barIdx);
     final bins = snap?.chipBins;
@@ -12171,11 +12180,14 @@ class _KlineCompositePainter extends CustomPainter {
 
     switch (layer) {
       case _ChartPaintLayer.base:
-        // 不含 crosshairX/Y：纯移价位线不重画蜡烛
+        // 不含 crosshairX/Y：纯移价位线不重画蜡烛。
+        // 例外：筹码分布直方图只画「当前那一根」，必须跟着十字线所在根重绘。
         return dataChanged ||
             geomChanged ||
             oldDelegate.segAsOf != segAsOf ||
             oldDelegate.crosshairEnabled != crosshairEnabled ||
+            (_needsChipHistogramFollow &&
+                oldDelegate.crosshairBarIdx != crosshairBarIdx) ||
             oldDelegate.chipPeakStore?.ingestedBarCount !=
                 chipPeakStore?.ingestedBarCount;
       case _ChartPaintLayer.chip:
