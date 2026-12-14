@@ -565,8 +565,8 @@ List<TradeVariableDef> _chenhaoTradeDefs() {
       groupKey: 'cyqk',
       groupLabel: '博弈K线',
       field: '线长',
-      unit: 'ratio',
-      description: '这一根最高到最低穿过的筹码比例。不改 K 线画法。',
+      unit: 'score',
+      description: '博弈K线坐标里的「收 - 开」，单位百分点（0～100）。书里天狐一号定式用 18～100。',
     ),
     one(
       id: 'SUB.K0.CYQK.ZONE',
@@ -696,7 +696,7 @@ List<TradeVariableDef> _chenhaoTradeDefs() {
       groupLabel: '仓位估计',
       field: '下移法',
       unit: 'ratio',
-      description: '至今最高、最低价之间靠下 30% 且低于现价的筹码比例。',
+      description: '书里：从近期最高价下移两个半跌停板（约 25%）后，读该价以下的筹码量。这里按近一年最高价 ×0.75。',
     ),
     one(
       id: 'SUB.K0.FLAT',
@@ -706,7 +706,7 @@ List<TradeVariableDef> _chenhaoTradeDefs() {
       groupLabel: '仓位估计',
       field: '横盘法',
       unit: 'ratio',
-      description: '近 20 根波幅小于收盘 6% 时，这段价格里还留着的筹码比例。不是横盘时为 0。',
+      description: '书里：横盘两个月以上、振幅约 10%，读箱底以下的筹码量。这里近 40 根、振幅小于收盘 10%，取箱底以下筹码占比。',
     ),
     one(
       id: 'SUB.K0.NINETY3',
@@ -716,7 +716,7 @@ List<TradeVariableDef> _chenhaoTradeDefs() {
       groupLabel: '90比3',
       field: '90比3',
       unit: 'flag',
-      description: '近似，不是真换手率。获利盘大于 90%，并且当根成交量占近 20 根成交量之和小于 3% 时为 1。',
+      description: '书里：获利盘大于 90% 且换手率低于 3%。没有流通股本，换手用当根量 / 近一年成交量之和来代替。',
     ),
   ];
 }

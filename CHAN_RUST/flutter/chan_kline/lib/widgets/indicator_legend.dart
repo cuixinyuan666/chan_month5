@@ -401,7 +401,7 @@ List<IndicatorLegendGroup> buildIndicatorLegends({
         ]));
       case SubIndicatorKind.cyqk:
         out.add(IndicatorLegendGroup(s.label, [
-          const LegendLine('穿过筹码', color: Color(0xFFF97316)),
+          const LegendLine('博弈K线长（收-开）', color: Color(0xFFF97316)),
           LegendLine('穿过密区', color: IndicatorLinePalette.chipZoneBand(1)),
           LegendLine('走在稀区', color: IndicatorLinePalette.chipZoneBand(-1)),
         ]));

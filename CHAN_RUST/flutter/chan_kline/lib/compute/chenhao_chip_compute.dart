@@ -24,19 +24,20 @@ class ChenhaoChip {
   /// 90 比 3 的量能窗口。不足这么多根时，用已经走出的根数。
   static const quietLookback = 20;
 
-  /// 近似换手：当根成交量 / 近 [quietLookback] 根成交量之和。低于这个数才算「很安静」。
-  /// 这不是书里的真换手率（真换手率要流通股本）。
+  /// 90比3 的换手门槛：书里要求「换手率低于 3%」，这里用换手替身
+  /// （当根量 / 近一年成交量之和）低于 3% 顶上；不足一年用已走出的全部量。
   static const quietShare = 0.03;
 
   static const profitHot = 0.90;
 
-  /// 横盘：近这么多根的最高最低之差，小于收盘价的 [sidewaysRange]。
-  /// 项目里没有现成的「波动收窄」口径，这里用这个阈值顶上。不满窗口不算横盘。
-  static const sidewaysBars = 20;
-  static const sidewaysRange = 0.06;
+  /// 横盘法：书里要求横盘箱体**两个月以上**、震荡幅度约 10%，
+  /// 然后把光标对齐箱底，读箱底以下的筹码量当主力仓位。
+  static const sidewaysBars = 40;
+  static const sidewaysRange = 0.10;
 
-  /// 下移法里的「低价」：至今最高、最低价之间，靠下的这一段。
-  static const lowBand = 0.30;
+  /// 下移法：书里从近期最高价向下移「两个半跌停板」（书里说约 25%~27%），
+  /// 再读光标以下的筹码量当主力持仓。这里取近一年最高价的 25% 下移。
+  static const shiftDrop = 0.25;
 
   static const noteK0 =
       '只挂在 K0 原始成交 K 上，不套到 K1 及以上的合并 K。';
@@ -55,17 +56,19 @@ class ChenhaoChip {
       '近似，非书中原文。近一年最高价相对现价还能赚多少：(一年最高-收盘)/收盘。'
       '一年按时间戳往回 365 天，不写死 250 根。';
   static const noteNinety =
-      '近似，不是真换手率。获利盘大于 90%，并且当根成交量占近 20 根成交量之和的比例小于 3%。'
-      '不足 20 根时用已经走出的根数。没有流通股本，不能把这个数叫换手率。';
+      '书里：获利盘大于 90%，同时换手率低于 3%。没有流通股本，换手用替身：'
+      '当根量 / 近一年成交量之和，低于 3% 算成立。不满一年用已走出的全部量。';
   static const noteSideways =
-      '项目里没有现成的波动收窄口径。横盘 = 近 20 根最高价减最低价，小于收盘价的 6%。'
-      '不满 20 根不算横盘。横盘法 = 这段价格区间里还留着的筹码比例；不是横盘时为 0。';
+      '书里：横盘箱体两个月以上、震荡幅度约 10%，光标对齐箱底，读箱底以下的筹码量当主力仓位。'
+      '这里近 40 根最高最低差小于收盘的 10% 算横盘，取箱底以下筹码占比；不满 40 根不算。';
   static const noteShift =
-      '下移法近似：至今最高、最低价之间靠下 30% 的区间里，并且低于现价的那部分筹码比例。'
-      '用来估「涨上去以后仍停在低价」的获利筹码。价格还挤在底部时，这个数不能直接当成主力仓位。';
+      '书里：从近期最高价向下移两个半跌停板（约 25%~27%），读该价以下的筹码量当主力持仓，'
+      '只适用于已向上拉升的个股。这里按近一年最高价 ×0.75 作为下移价，取该价以下筹码占比。';
   static const noteCyqk =
-      '不改 K 线本体画法。博弈 K 线长 = 这一根最高到最低穿过的筹码比例。'
-      '穿过密区 = 这段价格里的筹码比它占的价格宽度更密；走在稀区 = 更稀。';
+      '博弈K线四价 = 四个价位各自的获利盘（0~100），按前一根筹码分布算。'
+      '博弈K线长 = 博弈K线坐标里的「收 - 开」，单位百分点（书里天狐一号定式用 18~100）。'
+      '穿过密区 / 走在稀区 = 当日价格区间穿过的筹码占比，除以这段价格占成本跨度的宽度；'
+      '1.2 与 0.8 两个阈值是自定，书里只给定性说法。';
   static const noteShape =
       '形态数字：0 发散、1 单峰低位、2 单峰高位、3 低位锁定、4 双峰。'
       '高低是相对「至今最高价、最低价」，不是相对分档自己的跨度。'
@@ -569,6 +572,12 @@ String _joinPx(List<String> parts) => parts.isEmpty ? '无' : parts.join(' / ');
 /// 副图芯片上的一行读数。对不上的名字返回 null。
 String? chenhaoReadout(String kind, Map<dynamic, dynamic> sub) {
   String pctKey(String key) => chenhaoPct(sub[key] is num ? (sub[key] as num).toDouble() : null);
+  // 0~100 的分数（博弈K线长、锁定因子）不乘 100，直接保留一位小数。
+  String scoreKey(String key) {
+    final v = sub[key];
+    return v is num ? v.toStringAsFixed(1) : '无';
+  }
+
   switch (kind) {
     case 'chipDist':
       final conc = pctKey('chip_conc');
@@ -582,7 +591,7 @@ String? chenhaoReadout(String kind, Map<dynamic, dynamic> sub) {
       final text = sub['cys_text'];
       return text is String ? text : '无';
     case 'cyqk':
-      final len = pctKey('cyqk_len');
+      final len = scoreKey('cyqk_len');
       final name = sub['cyqk_zone_name'];
       return name is String ? '$len · $name' : len;
     case 'cyqkBar':
@@ -625,6 +634,12 @@ List<({String label, String value})> chenhaoTooltipLines(Map<dynamic, dynamic>? 
   if (sub == null || !sub.containsKey('chip_ninety3')) return const [];
   String pctKey(String key) =>
       chenhaoPct(sub[key] is num ? (sub[key] as num).toDouble() : null);
+  // 0~100 的分数（博弈K线长）不乘 100。
+  String scoreKey(String key) {
+    final v = sub[key];
+    return v is num ? v.toStringAsFixed(1) : '无';
+  }
+
   final shape = sub['chip_shape_name'];
   final zone = sub['cyqk_zone_name'];
   final cyc = sub['cyc_text'];
@@ -640,7 +655,7 @@ List<({String label, String value})> chenhaoTooltipLines(Map<dynamic, dynamic>? 
     ),
     (
       label: '博弈K线长',
-      value: zone is String ? '${pctKey('cyqk_len')} · $zone' : pctKey('cyqk_len'),
+      value: zone is String ? '${scoreKey('cyqk_len')} · $zone' : scoreKey('cyqk_len'),
     ),
     (
       label: '博弈K线',
@@ -903,13 +918,15 @@ class _ChenhaoEngine {
         if (avg != null) ckdw = (avg - minC) / (maxC - minC);
         if (minC > 1e-8) cbw = (maxC - minC) / minC;
       }
-      final loBand = histLow + ChenhaoChip.lowBand * (histHigh - histLow);
-      final lowTop = loBand < px.close ? loBand : px.close;
-      shiftDown = _massByMid(lowTop) / total;
+      // 下移法：从近期（近一年）最高价向下移两个半跌停板（约 25%），
+      // 读该价以下的筹码量。书里就是这个测法，只适用于已向上拉升的个股。
+      final dropTop = histHigh * (1 - ChenhaoChip.shiftDrop);
+      final shiftTop = dropTop < px.close ? dropTop : px.close;
+      shiftDown = _massByMid(shiftTop) / total;
       asr = _massBetween(px.close * (1 - ChenhaoChip.asrBand), px.close * (1 + ChenhaoChip.asrBand)) /
           total;
+      // 当日价格区间穿过的筹码比例：给「穿过密区 / 走在稀区」用。
       final passed = _massBetween(px.low, px.high);
-      cyqkLen = passed / total;
       cyqkZone = _zone(passed / total, px.low, px.high, minC, maxC);
       // 博弈K线本体：四个价各自换成「该价位下方筹码占比」。
       // 书里按前一日分布算，这里取上一根结束时的分布；第一根没有前分布，用当根兜底。
@@ -924,6 +941,12 @@ class _ChenhaoEngine {
         cyqkL = _cumBelow(barBins, barEdge, barWidth, px.low, barTotal);
         cyqkC = _cumBelow(barBins, barEdge, barWidth, px.close, barTotal);
       }
+      // 博弈K线长 = 博弈K线坐标里的「收 - 开」，单位是百分点（0~100）。
+      // 书里天狐一号的选股条件就是这个量：博弈K线长在 18~100 之间。
+      if (cyqkO != null && cyqkC != null) {
+        cyqkLen = (cyqkC! - cyqkO!) * 100;
+      }
+      // 横盘法：箱体两个月以上（近 40 根）、振幅约 10%，读箱底以下的筹码量。
       if (hist.length >= ChenhaoChip.sidewaysBars) {
         final start = hist.length - ChenhaoChip.sidewaysBars;
         var hh = double.negativeInfinity;
@@ -934,7 +957,7 @@ class _ChenhaoEngine {
         }
         final tight = px.close.abs() > 1e-12 &&
             (hh - ll) / px.close.abs() < ChenhaoChip.sidewaysRange;
-        sideways = tight ? _massBetween(ll, hh) / total : 0;
+        sideways = tight ? _massByMid(ll) / total : 0;
       }
       final shaped = _classify(
         bins: bins,
@@ -1008,15 +1031,10 @@ class _ChenhaoEngine {
     );
   }
 
+  /// 换手替身低于 [ChenhaoChip.quietShare]：当根量 / 近一年量之和。
   bool _quiet(double volume) {
-    if (hist.isEmpty) return false;
-    final n = math.min(ChenhaoChip.quietLookback, hist.length);
-    var sum = 0.0;
-    for (var i = hist.length - n; i < hist.length; i++) {
-      sum += hist[i].volume;
-    }
-    if (sum <= 0) return false;
-    return volume / sum < ChenhaoChip.quietShare;
+    if (hist.isEmpty || volSum <= 1e-12) return false;
+    return volume / volSum < ChenhaoChip.quietShare;
   }
 
   /// 价位下方（跨档按比例切）的筹码占比，给博弈K线本体用。0 = 下方没筹码，1 = 全在下方。

@@ -156,4 +156,45 @@ void main() {
     expect(snap.cbw, isNotNull);
     expect(snap.cbw!, closeTo(0.40, 0.02));
   });
+
+  test('博弈K线长是博弈K线坐标里的收-开，单位百分点', () {
+    final series = computeChenhaoSeries([
+      _bar(0, 10, high: 10.3, low: 9.8, volume: 1000),
+      _bar(1, 11, open: 10.1, high: 11.4, low: 10.0, volume: 800),
+    ]);
+    final s = series.atIdx(1)!;
+    expect(s.cyqkLen, isNotNull);
+    expect(s.cyqkLen!, closeTo((s.cyqkClose! - s.cyqkOpen!) * 100, 1e-9));
+    expect(s.cyqkLen!, inInclusiveRange(-100, 100));
+  });
+
+  test('下移法从近一年最高价下移 25% 读筹码，不是靠下 30% 分位', () {
+    // 一根 K：低 1.0 高 2.0，均价 1.5 是三角峰，收盘 1.9。
+    // 近一年最高 2.0 ×0.75 = 1.5，1.5 以下筹码应约一半；旧口径（低 + 0.30 跨度 = 1.3）会明显更小。
+    final series = computeChenhaoSeries([
+      _bar(0, 1.9, open: 1.5, high: 2.0, low: 1.0, volume: 1000, amount: 1500),
+    ]);
+    final snap = series.atIdx(0)!;
+    expect(snap.shiftDown, isNotNull);
+    expect(snap.shiftDown!, closeTo(0.5, 0.03));
+  });
+
+  test('横盘法读箱底以下的筹码，不是箱体区间里的筹码', () {
+    final tight = <KlineBar>[
+      for (var i = 0; i < 40; i++)
+        _bar(i, 10.15, open: 10.1, high: 10.3, low: 10.0, volume: 1000),
+    ];
+    final wide = <KlineBar>[
+      for (var i = 0; i < 39; i++)
+        _bar(i, 10.15, open: 10.1, high: 10.3, low: 10.0, volume: 1000),
+      _bar(39, 12, open: 11.8, high: 12.0, low: 11.7, volume: 1000),
+    ];
+    final tightSnap = computeChenhaoSeries(tight).atIdx(39)!;
+    final wideSnap = computeChenhaoSeries(wide).atIdx(39)!;
+    expect(tightSnap.sideways, isNotNull);
+    // 箱底就是全区间最低 10.0，箱底以下几乎没有筹码；若还取「区间内筹码」会接近 1。
+    expect(tightSnap.sideways!, lessThan(0.05));
+    // 振幅 16% 不算横盘。
+    expect(wideSnap.sideways, 0);
+  });
 }

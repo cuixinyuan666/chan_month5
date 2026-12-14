@@ -10532,7 +10532,8 @@ class _KlineCompositePainter extends CustomPainter {
             fields: const [ChenhaoField.cyqkLen],
             colors: const [orange],
             fixedMin: 0,
-            fixedMax: 1,
+            fixedMax: 100,
+            refs: const [20, 50, 80],
             bandField: ChenhaoField.cyqkZone,
             bandColor: IndicatorLinePalette.chipZoneBand,
           );
