@@ -10656,7 +10656,8 @@ class _KlineCompositePainter extends CustomPainter {
       ..color = AppPalette.rgb(0x6694A3B8)
       ..strokeWidth = 1
       ..style = PaintingStyle.stroke;
-    for (final ref in const [0.0, 0.5, 1.0]) {
+    // 三条横坐标参考线：20 / 50 / 80（博弈K线标准口径，纵轴是 0~100 折算成 0~1）。
+    for (final ref in const [0.2, 0.5, 0.8]) {
       final y = innerTop + (1 - ref) * innerH;
       _drawDashedLine(
         canvas,

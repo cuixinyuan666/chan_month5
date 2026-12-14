@@ -413,7 +413,7 @@ List<IndicatorLegendGroup> buildIndicatorLegends({
             bar: true,
             color2: IndicatorLinePalette.histDown,
           ),
-          const LegendLine('33/50/67参考', color: Color(0x6694A3B8)),
+          const LegendLine('20/50/80参考', color: Color(0x6694A3B8)),
         ]));
       case SubIndicatorKind.lockFactor:
         out.add(IndicatorLegendGroup(s.label, [
