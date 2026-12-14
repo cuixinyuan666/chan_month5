@@ -718,6 +718,16 @@ List<TradeVariableDef> _chenhaoTradeDefs() {
       unit: 'flag',
       description: '书里：获利盘大于 90% 且换手率低于 3%。没有流通股本，换手用当根量 / 近一年成交量之和来代替。',
     ),
+    one(
+      id: 'SUB.K0.CYF13',
+      name: 'K0浮筹率',
+      panel: TradePanel.sub,
+      groupKey: 'cyf',
+      groupLabel: '浮筹率',
+      field: '浮筹率',
+      unit: 'score',
+      description: '近似。CYF = 100 - 100/(1 + 换手线的 13 根 EMA)，换手替身 = 当根量 / 近一年量之和。原文只写「评价股票的活跃程度」，没有公式。',
+    ),
   ];
 }
 

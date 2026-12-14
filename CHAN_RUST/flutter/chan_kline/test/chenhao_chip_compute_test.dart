@@ -197,4 +197,21 @@ void main() {
     // 振幅 16% 不算横盘。
     expect(wideSnap.sideways, 0);
   });
+
+  test('浮筹率随换手抬升：放量那根高于一直安静时', () {
+    final calm = <KlineBar>[
+      for (var i = 0; i < 20; i++) _bar(i, 10, volume: 1000),
+    ];
+    final loud = <KlineBar>[
+      for (var i = 0; i < 19; i++) _bar(i, 10, volume: 1000),
+      _bar(19, 10, volume: 20000),
+    ];
+    final calmSnap = computeChenhaoSeries(calm).atIdx(19)!;
+    final loudSnap = computeChenhaoSeries(loud).atIdx(19)!;
+    expect(calmSnap.cyf13, isNotNull);
+    expect(loudSnap.cyf13, isNotNull);
+    expect(calmSnap.cyf13!, inInclusiveRange(0, 100));
+    expect(loudSnap.cyf13!, inInclusiveRange(0, 100));
+    expect(loudSnap.cyf13!, greaterThan(calmSnap.cyf13!));
+  });
 }

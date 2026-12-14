@@ -261,6 +261,7 @@ class MlFeatureLabel {
       'sub.chip_shift': '下移法',
       'sub.chip_flat': '横盘法',
       'sub.chip_ninety3': '90比3',
+      'sub.chip_cyf': '浮筹率',
     };
     return names[key];
   }

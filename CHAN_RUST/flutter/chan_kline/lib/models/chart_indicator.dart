@@ -323,6 +323,8 @@ enum SubIndicatorKind {
   divergence,
   /// 筹码分布：密集度 + 形态（单峰低位/单峰高位/低位锁定/双峰/发散）。仅 K0。
   chipDist,
+  /// 筹码分布直方图：价格纵轴、筹码量横轴，只画当前这一步的分布。仅 K0。
+  chipHistogram,
   /// 获利盘。现价以下的筹码占比。仅 K0。
   winner,
   /// 套牢盘。现价以上的筹码占比。与获利盘加起来为 1。仅 K0。
@@ -354,6 +356,8 @@ enum SubIndicatorKind {
   sideways,
   /// 90比3。获利盘很高、同时量能很安静。近似，不是真换手率。仅 K0。
   ninetyThree,
+  /// 浮筹率 CYF13。0 = 全被长线锁死，100 = 全是短线浮筹。近似，换手用替身。仅 K0。
+  cyf,
 }
 
 /// 副图指标类别元数据。
@@ -393,6 +397,7 @@ extension SubIndicatorKindMeta on SubIndicatorKind {
       case SubIndicatorKind.divergence:
         return '背驰';
       case SubIndicatorKind.chipDist:
+      case SubIndicatorKind.chipHistogram:
       case SubIndicatorKind.winner:
       case SubIndicatorKind.trapped:
       case SubIndicatorKind.cys:
@@ -408,6 +413,7 @@ extension SubIndicatorKindMeta on SubIndicatorKind {
       case SubIndicatorKind.shiftDown:
       case SubIndicatorKind.sideways:
       case SubIndicatorKind.ninetyThree:
+      case SubIndicatorKind.cyf:
         return '筹码';
     }
   }
@@ -478,6 +484,10 @@ extension SubIndicatorKindMeta on SubIndicatorKind {
         return 31;
       case SubIndicatorKind.lockFactor:
         return 32;
+      case SubIndicatorKind.chipHistogram:
+        return 33;
+      case SubIndicatorKind.cyf:
+        return 34;
     }
   }
 }
@@ -600,6 +610,10 @@ class SubChartIndicator {
       : kind = SubIndicatorKind.chipDist,
         bsClass = null,
         diverAlgo = null;
+  const SubChartIndicator.chipHistogram(this.kn)
+      : kind = SubIndicatorKind.chipHistogram,
+        bsClass = null,
+        diverAlgo = null;
   const SubChartIndicator.winner(this.kn)
       : kind = SubIndicatorKind.winner,
         bsClass = null,
@@ -652,6 +666,10 @@ class SubChartIndicator {
       : kind = SubIndicatorKind.ninetyThree,
         bsClass = null,
         diverAlgo = null;
+  const SubChartIndicator.cyf(this.kn)
+      : kind = SubIndicatorKind.cyf,
+        bsClass = null,
+        diverAlgo = null;
   const SubChartIndicator.cyqkBar(this.kn)
       : kind = SubIndicatorKind.cyqkBar,
         bsClass = null,
@@ -700,6 +718,10 @@ class SubChartIndicator {
         return 'K$kn背驰_${diverAlgo?.labelSuffix ?? "?"}';
       case SubIndicatorKind.chipDist:
         return '筹码分布';
+      case SubIndicatorKind.chipHistogram:
+        return '筹码分布图';
+      case SubIndicatorKind.cyf:
+        return '浮筹率';
       case SubIndicatorKind.winner:
         return '获利盘';
       case SubIndicatorKind.trapped:
@@ -948,6 +970,8 @@ List<SubChartIndicator> buildSubIndicatorCatalog(
   }
   // 陈浩筹码：只挂 K0，默认不勾。比例和信号不进主图价格坐标。
   out.add(const SubChartIndicator.chipDist(0));
+  out.add(const SubChartIndicator.chipHistogram(0));
+  out.add(const SubChartIndicator.cyf(0));
   out.add(const SubChartIndicator.winner(0));
   out.add(const SubChartIndicator.trapped(0));
   out.add(const SubChartIndicator.cys(0));
@@ -1040,6 +1064,8 @@ List<SubChartIndicator> subIndicatorsForLevel(
   }
   if (displayLevel == 0) {
     candidates.add(const SubChartIndicator.chipDist(0));
+    candidates.add(const SubChartIndicator.chipHistogram(0));
+    candidates.add(const SubChartIndicator.cyf(0));
     candidates.add(const SubChartIndicator.winner(0));
     candidates.add(const SubChartIndicator.trapped(0));
     candidates.add(const SubChartIndicator.cys(0));
@@ -1207,6 +1233,7 @@ bool isDefaultDrawnSub(SubChartIndicator e) {
     case SubIndicatorKind.kdj:
     case SubIndicatorKind.divergence:
     case SubIndicatorKind.chipDist:
+    case SubIndicatorKind.chipHistogram:
     case SubIndicatorKind.winner:
     case SubIndicatorKind.trapped:
     case SubIndicatorKind.cys:
@@ -1222,6 +1249,7 @@ bool isDefaultDrawnSub(SubChartIndicator e) {
     case SubIndicatorKind.shiftDown:
     case SubIndicatorKind.sideways:
     case SubIndicatorKind.ninetyThree:
+    case SubIndicatorKind.cyf:
       return false;
   }
 }

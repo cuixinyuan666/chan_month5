@@ -10418,6 +10418,7 @@ class _KlineCompositePainter extends CustomPainter {
   /// 陈浩筹码副图项（全部仅 K0）。一项一块面板，各面板独立 y 轴。
   static const Set<SubIndicatorKind> _chenhaoSubKinds = {
     SubIndicatorKind.chipDist,
+    SubIndicatorKind.chipHistogram,
     SubIndicatorKind.winner,
     SubIndicatorKind.trapped,
     SubIndicatorKind.cys,
@@ -10433,6 +10434,7 @@ class _KlineCompositePainter extends CustomPainter {
     SubIndicatorKind.shiftDown,
     SubIndicatorKind.sideways,
     SubIndicatorKind.ninetyThree,
+    SubIndicatorKind.cyf,
   };
 
   static bool _isChenhaoSubKind(SubIndicatorKind k) =>
@@ -10497,6 +10499,8 @@ class _KlineCompositePainter extends CustomPainter {
             bandField: ChenhaoField.shape,
             bandColor: IndicatorLinePalette.chipShapeBand,
           );
+        case SubIndicatorKind.chipHistogram:
+          _paintChenhaoHistogram(canvas, w, innerTop, innerH, series);
         case SubIndicatorKind.winner:
           _paintChenhaoLines(
             canvas, w, innerTop, innerH, slotW, series,
@@ -10617,6 +10621,15 @@ class _KlineCompositePainter extends CustomPainter {
             fixedMax: 1,
             stems: true,
           );
+        case SubIndicatorKind.cyf:
+          _paintChenhaoLines(
+            canvas, w, innerTop, innerH, slotW, series,
+            fields: const [ChenhaoField.cyf13],
+            colors: const [gold],
+            fixedMin: 0,
+            fixedMax: 100,
+            refs: const [20, 80],
+          );
         case SubIndicatorKind.volume:
         case SubIndicatorKind.tickCount:
         case SubIndicatorKind.fractalConfirm:
@@ -10636,6 +10649,62 @@ class _KlineCompositePainter extends CustomPainter {
         case SubIndicatorKind.divergence:
           break;
       }
+  }
+
+  /// 筹码分布直方图：价格纵轴、筹码量横轴，只画当前这一步的分布。
+  ///
+  /// 口径：横向满宽 = 本步最大一档，纵向覆盖该步全部筹码档；
+  /// 收盘价以下（获利盘）画红，以上（套牢盘）画绿，收盘价画一条黄虚线。
+  void _paintChenhaoHistogram(
+    Canvas canvas,
+    double w,
+    double innerTop,
+    double innerH,
+    ChenhaoSeries series,
+  ) {
+    final barIdx = _stepAsOfBarIdx;
+    if (barIdx == null) return;
+    final snap = series.atIdx(barIdx);
+    final bins = snap?.chipBins;
+    final edge = snap?.chipEdge;
+    final step = snap?.chipWidth;
+    final close = snap?.chipClose;
+    if (bins == null || edge == null || step == null || bins.isEmpty) return;
+    final left = KlineViewport.padL;
+    final right = w - KlineViewport.padR;
+    if (right <= left || innerH <= 0) return;
+    var peak = 0.0;
+    for (final v in bins) {
+      if (v > peak) peak = v;
+    }
+    if (peak <= 1e-12) return;
+    final n = bins.length;
+    final rowH = innerH / n;
+    final winPaint = Paint()..color = const Color(0xFFF43F5E);
+    final lockPaint = Paint()..color = const Color(0xFF22C55E);
+    for (var i = 0; i < n; i++) {
+      final v = bins[i];
+      if (v <= 0) continue;
+      final price = edge + (i + 0.5) * step;
+      final yTop = innerTop + innerH - (i + 1) * rowH;
+      final len = (v / peak) * (right - left);
+      canvas.drawRect(
+        Rect.fromLTWH(left, yTop, len, math.max(1.0, rowH - 0.4)),
+        close != null && price <= close ? winPaint : lockPaint,
+      );
+    }
+    if (close != null) {
+      final span = n * step;
+      if (span > 1e-12) {
+        final y = innerTop + innerH - ((close - edge) / span) * innerH;
+        if (y >= innerTop && y <= innerTop + innerH) {
+          final linePaint = Paint()
+            ..color = const Color(0xFFEAB308)
+            ..strokeWidth = 1;
+          _drawDashedLine(canvas, Offset(left, y), Offset(right, y), linePaint);
+        }
+      }
+    }
   }
 
   /// 博弈K线本体：开高低收四个价各自是「该价位下方筹码占比」0～1，按 K 线画法画。

@@ -69,6 +69,10 @@ class ChenhaoChip {
       '博弈K线长 = 博弈K线坐标里的「收 - 开」，单位百分点（书里天狐一号定式用 18~100）。'
       '穿过密区 / 走在稀区 = 当日价格区间穿过的筹码占比，除以这段价格占成本跨度的宽度；'
       '1.2 与 0.8 两个阈值是自定，书里只给定性说法。';
+  static const noteCyf =
+      '指南针 CYF（浮筹率/市场能量）公开口径：CYF = 100 - 100 / (1 + 换手线的 N 日 EMA)，换手线 = 换手率 × 100。'
+      '本工程没有流通股本，换手替身 = 当根量 / 近一年成交量之和（与筹码衰减同一个数）。'
+      '原文只写「用来评价股票的活跃程度」，没有给公式。';
   static const noteShape =
       '形态数字：0 发散、1 单峰低位、2 单峰高位、3 低位锁定、4 双峰。'
       '高低是相对「至今最高价、最低价」，不是相对分档自己的跨度。'
@@ -107,6 +111,7 @@ enum ChenhaoField {
   shiftDown,
   sideways,
   ninety3,
+  cyf13,
 }
 
 /// 一根 K 上能读到的筹码读数。空着的字段表示这一根还算不出来。
@@ -140,6 +145,11 @@ class ChenhaoSnap {
     this.shiftDown,
     this.sideways = 0,
     this.ninety3 = 0,
+    this.chipBins,
+    this.chipEdge,
+    this.chipWidth,
+    this.chipClose,
+    this.cyf13,
   });
 
   final double? cyc5;
@@ -172,6 +182,16 @@ class ChenhaoSnap {
   final double? shiftDown;
   final double sideways;
   final int ninety3;
+  /// 筹码分布直方图：这一根的筹码分档（只存有筹码的完整档，按价格从低到高）。
+  /// 每档代表 [chipEdge + i * chipWidth, chipEdge + (i+1) * chipWidth)，值是该档筹码量（已按换手衰减）。
+  final List<double>? chipBins;
+  final double? chipEdge;
+  final double? chipWidth;
+  /// 同一根 K 的收盘价，直方图用它分「获利盘 / 套牢盘」两段色。
+  final double? chipClose;
+  /// 浮筹率 CYF13（近似）。0 = 全被长线锁死，100 = 全是短线浮筹。
+  /// 口径见 [ChenhaoChip.noteCyf]。
+  final double? cyf13;
 
   double? read(ChenhaoField field) {
     switch (field) {
@@ -231,6 +251,8 @@ class ChenhaoSnap {
         return sideways;
       case ChenhaoField.ninety3:
         return ninety3.toDouble();
+      case ChenhaoField.cyf13:
+        return cyf13;
     }
   }
 }
@@ -395,6 +417,8 @@ ChenhaoField? chenhaoFieldOf({
       return ChenhaoField.sideways;
     case 'NINETY3':
       return ChenhaoField.ninety3;
+    case 'CYF13':
+      return ChenhaoField.cyf13;
     default:
       return null;
   }
@@ -529,6 +553,7 @@ void writeChenhaoIntoRow(Map<dynamic, dynamic> sub, ChenhaoSnap snap) {
     sub['chip_shape_name'] = chenhaoShapeName(snap.shape!);
   }
   put('cyqk_len', snap.cyqkLen);
+  put('chip_cyf', snap.cyf13);
   if (snap.cyqkZone != null) {
     sub['cyqk_zone'] = snap.cyqkZone;
     sub['cyqk_zone_name'] = chenhaoZoneName(snap.cyqkZone);
@@ -583,6 +608,12 @@ String? chenhaoReadout(String kind, Map<dynamic, dynamic> sub) {
       final conc = pctKey('chip_conc');
       final name = sub['chip_shape_name'];
       return name is String ? '$conc · $name' : conc;
+    case 'chipHistogram':
+      final conc = pctKey('chip_conc');
+      final name = sub['chip_shape_name'];
+      final win = pctKey('chip_winner');
+      final shapeText = name is String ? '$conc · $name' : conc;
+      return '$shapeText · 获利 $win';
     case 'winner':
       return pctKey('chip_winner');
     case 'trapped':
@@ -597,6 +628,8 @@ String? chenhaoReadout(String kind, Map<dynamic, dynamic> sub) {
     case 'cyqkBar':
       final text = sub['cyqk_text'];
       return text is String ? text : '无';
+    case 'cyf':
+      return scoreKey('chip_cyf');
     case 'lockFactor':
       final v = sub['chip_lock'];
       if (v is num) return v.toStringAsFixed(0);
@@ -667,6 +700,7 @@ List<({String label, String value})> chenhaoTooltipLines(Map<dynamic, dynamic>? 
           ? (sub['chip_lock'] as num).toStringAsFixed(0)
           : '无',
     ),
+    (label: '浮筹率', value: scoreKey('chip_cyf')),
     (label: '活动筹码', value: pctKey('chip_asr')),
     (label: '相对价位', value: pctKey('chip_ckdp')),
     (label: '成本重心', value: pctKey('chip_ckdw')),
@@ -748,6 +782,9 @@ class _ChenhaoEngine {
   final List<_Px> hist = [];
   int volLeft = 0;
   double volSum = 0;
+  /// 换手线的 13 根 EMA（浮筹率 CYF13 用）。
+  double _turnEma = 0;
+  bool _turnInit = false;
   final Queue<int> hiQ = Queue<int>();
   final Queue<int> loQ = Queue<int>();
   double histLow = double.infinity;
@@ -794,6 +831,15 @@ class _ChenhaoEngine {
     _pushExtreme(loQ, px, highSide: false, cut: cut);
 
     final hsl = volSum > 0 ? (volume / volSum).clamp(0.0, 0.99) : 0.0;
+    // 浮筹率 CYF13：换手线 = 换手替身 × 100，再取 13 根 EMA，
+    // CYF = 100 - 100 / (1 + EMA)。换手替身见 hsl（当根量 / 近一年量之和）。
+    final turnLine = hsl * 100;
+    if (!_turnInit) {
+      _turnEma = turnLine;
+      _turnInit = true;
+    } else {
+      _turnEma += (turnLine - _turnEma) * 2 / 14;
+    }
     if (volume > 0) {
       _ensureCover(low, high);
       if (_total() > 0) _decay(1 - hsl);
@@ -1028,6 +1074,11 @@ class _ChenhaoEngine {
       shiftDown: shiftDown,
       sideways: sideways,
       ninety3: ninety3,
+      chipBins: total > 1e-12 ? List<double>.from(bins) : null,
+      chipEdge: total > 1e-12 ? edge : null,
+      chipWidth: total > 1e-12 ? width : null,
+      chipClose: px.close,
+      cyf13: _turnInit ? 100 - 100 / (1 + _turnEma) : null,
     );
   }
 

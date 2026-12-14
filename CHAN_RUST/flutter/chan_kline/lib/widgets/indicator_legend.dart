@@ -390,6 +390,17 @@ List<IndicatorLegendGroup> buildIndicatorLegends({
           LegendLine('34日', color: Color(0xFF38BDF8)),
           LegendLine('无穷', color: Color(0xFFF97316)),
         ]));
+      case SubIndicatorKind.chipHistogram:
+        out.add(IndicatorLegendGroup(s.label, [
+          const LegendLine('获利盘', color: Color(0xFFF43F5E)),
+          const LegendLine('套牢盘', color: Color(0xFF22C55E)),
+          const LegendLine('收盘价', color: Color(0xFFEAB308)),
+        ]));
+      case SubIndicatorKind.cyf:
+        out.add(IndicatorLegendGroup(s.label, [
+          const LegendLine('浮筹率', color: Color(0xFFEAB308)),
+          const LegendLine('冷 20 / 热 80', color: Color(0x6694A3B8)),
+        ]));
       case SubIndicatorKind.chipDist:
         out.add(IndicatorLegendGroup(s.label, [
           const LegendLine('密集度', color: Color(0xFF38BDF8)),
