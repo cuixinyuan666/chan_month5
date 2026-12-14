@@ -683,7 +683,7 @@ List<({String label, String value})> chenhaoTooltipLines(Map<dynamic, dynamic>? 
     (label: '获利盘', value: pctKey('chip_winner')),
     (label: '套牢盘', value: pctKey('chip_trapped')),
     (
-      label: '筹码分布',
+      label: '筹码密集度',
       value: shape is String ? '${pctKey('chip_conc')} · $shape' : pctKey('chip_conc'),
     ),
     (

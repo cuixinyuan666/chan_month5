@@ -600,10 +600,10 @@ class SettingsHomePanel extends StatelessWidget {
     return [
       const SettingsGroupLabel('筹码与笔数'),
       SettingsSwitchRow(
-        label: '筹码 / 笔数分布',
+        label: '筹码分布·峰线 / 笔数分布',
         value: chipOn,
-        subtitle: chipOn ? '已开启（右侧筹码 + 左侧笔数，仅 K0）' : '已关闭',
-        helpTooltip: '筹码/笔数分布说明',
+        subtitle: chipOn ? '已开启（右侧峰线 + 左侧笔数，仅 K0；勾主图「筹码分布直方图」时右侧改画直方图）' : '已关闭',
+        helpTooltip: '筹码分布·峰线 说明',
         onHelp: onChipHelp,
         onChanged: onChip,
       ),
@@ -831,7 +831,7 @@ class _SettingsBucketFieldState extends State<SettingsBucketField> {
       enabled: widget.enabled,
       decoration: const InputDecoration(
         labelText: '筹码分布桶宽',
-        helperText: '最小 0.01，回车或点到外面生效；筹码和笔数分布共用',
+        helperText: '最小 0.01，回车或点到外面生效；峰线、笔数分布和主图直方图共用',
         helperMaxLines: 2,
         isDense: true,
         border: OutlineInputBorder(),

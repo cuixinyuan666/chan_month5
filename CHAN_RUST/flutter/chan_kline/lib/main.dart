@@ -7463,16 +7463,21 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
     ));
   }
 
-  /// 筹码分布说明弹窗。
+  /// 筹码分布·峰线说明弹窗。
   void _showChipHelp() {
     showDialog<void>(
       context: context,
       builder: (ctx) => SelectionArea(child: AlertDialog(
-        title: const Text('筹码分布说明'),
+        title: const Text('筹码分布·峰线 说明'),
         content: const SingleChildScrollView(
           child: Text(
             '作用：展示历史成交量在价格维度上的累积分布'
             '（上市/区间首根 → 当前步进/十字 as-of）。\n\n'
+            '命名（全项目统一）\n'
+            '· 本窗格叫「筹码分布·峰线」，是设置面板总开关控制的横向柱状峰线图；\n'
+            '· 副图「筹码密集度」是密集度+形态指标；\n'
+            '· 主图指标里的「筹码分布直方图」是陈浩模型直方图，勾了它会在同一右侧窗格里优先画直方图，'
+            '此时本峰线暂不画。\n\n'
             '怎么看\n'
             '· 主图右侧水平柱：左绿=S（卖），右红=B（买）；\n'
             '· 筹码峰：局部量峰打点，虚线延长到主图左侧；'
@@ -7485,7 +7490,7 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
             '· 仅 K0：cutoff=当前步进末根 / 十字 as-of 所在 K0。\n\n'
             '操作步骤\n'
             '1. 打开右上角设置，点左侧「分布」，打开「筹码 / 笔数分布」；\n'
-            '2. 主图右侧立即绘制 K0 筹码；\n'
+            '2. 主图右侧立即绘制 K0 筹码峰线；\n'
             '3. 桶宽在同一页的「筹码分布桶宽」里输入（最小 0.01，回车或点到外面生效，与笔数分布共用）；\n'
             '4. 可调「峰延长线（按 ±档配色）」（与笔数分布共享开关）；配置写入 .chan_chip_config.json。',
           ),
