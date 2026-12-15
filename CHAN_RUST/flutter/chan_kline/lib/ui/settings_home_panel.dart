@@ -629,7 +629,7 @@ class SettingsHomePanel extends StatelessWidget {
       SettingsSwitchRow(
         label: '筹码分布·峰线 / 笔数分布',
         value: chipOn,
-        subtitle: chipOn ? '已开启（右侧峰线 + 左侧笔数，仅 K0；勾主图「筹码分布直方图」时右侧改画直方图）' : '已关闭',
+        subtitle: chipOn ? '已开启（右侧峰线 + 左侧笔数，仅 K0；勾主图「筹码分布直方图」时右侧分两列：峰线在内、直方图在外，可同时显示）' : '已关闭',
         helpTooltip: '筹码分布·峰线 说明',
         onHelp: onChipHelp,
         onChanged: onChip,

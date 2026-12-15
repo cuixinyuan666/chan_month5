@@ -4174,13 +4174,22 @@ class _KlineCompositePainter extends CustomPainter {
     final plotBottom = mainH - KlineViewport.padB;
     final plotH = math.max(1.0, plotBottom - plotTop);
     // 筹码右 / 笔数左：叠在主图两侧；蜡烛坐标系不变。
-    // 筹码分布直方图占同一块右侧窗格：勾了它就用陈浩直方图，否则仍画「筹码分布·峰线」。
+    // 右侧窗格：峰线（内列，贴主图）与直方图（外列，含价签槽）可并排同时画，
+    // 共用同一价格纵轴；单开任一个时窗格宽仍按 paneWidth，与旧行为一致。
     final wantChipHistogram =
         mainIndicators.any((i) => i.kind == MainIndicatorKind.chipHistogram);
-    final showChip =
+    final showChipPane =
         (chipConfig.enabled || wantChipHistogram) && bars.isNotEmpty;
+    final showChipPeak = showChipPane && chipConfig.enabled;
+    final showChipHist = showChipPane && wantChipHistogram;
     final showTickDist = tickDistConfig.enabled && bars.isNotEmpty;
-    final chipPaneW = showChip ? math.max(24.0, chipConfig.paneWidth) : 0.0;
+    final chipCols = ChipPaneColumns.resolve(
+      windowWidth: size.width,
+      paneWidth: chipConfig.paneWidth,
+      showPeak: showChipPeak,
+      showHistogram: showChipHist,
+    );
+    final chipPaneW = chipCols.totalWidth;
     final tickPaneW =
         showTickDist ? math.max(24.0, tickDistConfig.paneWidth) : 0.0;
     final plotW = math.max(1.0, size.width - KlineViewport.padL - KlineViewport.padR);
@@ -4238,47 +4247,55 @@ class _KlineCompositePainter extends CustomPainter {
           peakMarks: marks,
         );
       }
-      if (wantChipHistogram) {
-        // 勾了「筹码分布直方图」：独占右侧同一窗格，优先于「筹码分布·峰线」
-        _paintChipHistogramMain(
-          canvas,
-          plotRight: plotRight,
-          plotTop: plotTop,
-          plotBottom: plotBottom,
-          yOf: yOf,
-        );
-      } else if (showChip) {
+      if (showChipPane) {
+        // 峰线与直方图同源同 cutoff：共用一份 profile，并排画在同一右侧窗格。
         final profile = ChipProfileCompute.compute(
           bars: chipBars ?? bars,
           cutoffX: cut,
           bucketStep: chipConfig.bucketStep,
         );
-        ({double b, double s, double w})? hoverBar;
-        if (crosshairEnabled &&
-            crosshairBarIdx != null &&
-            crosshairBarIdx! >= 0 &&
-            crosshairBarIdx! < bars.length) {
-          hoverBar = _singleBarChipSums(bars[crosshairBarIdx!]);
+        if (showChipPeak) {
+          ({double b, double s, double w})? hoverBar;
+          if (crosshairEnabled &&
+              crosshairBarIdx != null &&
+              crosshairBarIdx! >= 0 &&
+              crosshairBarIdx! < bars.length) {
+            hoverBar = _singleBarChipSums(bars[crosshairBarIdx!]);
+          }
+          final marks = (chipConfig.peakLineEnabled &&
+                  cutBar != null &&
+                  activeChipPeak)
+              ? _buildChipPeakMarksForActive(
+                  profile, cutBar.low, cutBar.high, cutBar.close)
+              : null;
+          ChipProfilePainter.draw(
+            canvas: canvas,
+            profile: profile,
+            config: chipConfig,
+            plotLeft: plotLeft,
+            plotRight: plotRight,
+            paneWidth: chipCols.peakWidth,
+            plotTop: plotTop,
+            plotBottom: plotBottom,
+            yOfPrice: yOf,
+            highlightKn: 0,
+            hoverBar: hoverBar,
+            peakMarks: marks,
+          );
         }
-        final marks = (chipConfig.peakLineEnabled &&
-                cutBar != null &&
-                activeChipPeak)
-            ? _buildChipPeakMarksForActive(
-                profile, cutBar.low, cutBar.high, cutBar.close)
-            : null;
-        ChipProfilePainter.draw(
-          canvas: canvas,
-          profile: profile,
-          config: chipConfig,
-          plotLeft: plotLeft,
-          plotRight: plotRight,
-          plotTop: plotTop,
-          plotBottom: plotBottom,
-          yOfPrice: yOf,
-          highlightKn: 0,
-          hoverBar: hoverBar,
-          peakMarks: marks,
-        );
+        if (showChipHist) {
+          // 直方图列在外（双列时紧贴峰线右侧），右侧价签槽留给 _drawYLabels。
+          _paintChipHistogramMain(
+            canvas,
+            profile: profile,
+            close: cutBar?.close,
+            paneLeft: plotRight + chipCols.peakWidth,
+            paneWidth: chipCols.histogramWidth,
+            plotTop: plotTop,
+            plotBottom: plotBottom,
+            yOf: yOf,
+          );
+        }
       }
       // 价签叠在筹码/笔数柱上面，允许互相挡住；始终画在主图右侧。
       _drawYLabels(canvas, size.width, plotTop, plotH, priceRange);
@@ -10677,51 +10694,34 @@ class _KlineCompositePainter extends CustomPainter {
       }
   }
 
-  /// 筹码分布直方图（主图右侧窗格）：价格纵轴与主图共用，横条右对齐向左伸。
+  /// 筹码分布直方图列（主图右侧窗格）：价格纵轴与主图共用，横条右对齐向左伸。
   ///
   /// 数据与「筹码分布·峰线」同源：`ChipProfileCompute` 的细价桶（bucketStep），
   /// 由 [ChipHistogramPainter] 按**可见价段**重采样成 histogramBins 条——柱高恒为
   /// 可见价段/档数，不受全历史价格跨度影响；获利/套牢按收盘价分色，收盘价黄虚线。
-  /// 十字线开着时跟随光标所在那根，关掉跟步进位置。
+  /// 与峰线共用 profile/cutoff；双列并排时画在外列（[paneLeft] 为峰线列右缘）。
   void _paintChipHistogramMain(
     Canvas canvas, {
-    required double plotRight,
+    required ChipProfileData profile,
+    required double? close,
+    required double paneLeft,
+    required double paneWidth,
     required double plotTop,
     required double plotBottom,
     required double Function(double) yOf,
   }) {
-    final ci = crosshairBarIdx;
-    final barIdx = (crosshairEnabled && ci != null && ci >= 0 && ci < visible.length)
-        ? visible[ci].idx
-        : _stepAsOfBarIdx;
-    if (barIdx == null) return;
-    final profile = ChipProfileCompute.compute(
-      bars: chipBars ?? bars,
-      cutoffX: barIdx,
-      bucketStep: chipConfig.bucketStep,
-    );
     if (profile.isEmpty) return;
-    double? close;
-    for (final b in bars) {
-      if (b.idx == barIdx) {
-        close = b.close;
-        break;
-      }
-    }
-    if (close == null && bars.isNotEmpty && barIdx >= bars.last.idx) {
-      close = bars.last.close;
-    }
     ChipHistogramPainter.draw(
       canvas: canvas,
       profile: profile,
       close: close,
-      plotRight: plotRight,
+      paneLeft: paneLeft,
       plotTop: plotTop,
       plotBottom: plotBottom,
       priceMin: priceRange.min,
       priceMax: priceRange.max,
       yOfPrice: yOf,
-      paneWidth: math.max(24.0, chipConfig.paneWidth),
+      paneWidth: math.max(24.0, paneWidth),
       bins: chipConfig.histogramBins,
       stretchLevel: chipConfig.stretchLevel,
     );

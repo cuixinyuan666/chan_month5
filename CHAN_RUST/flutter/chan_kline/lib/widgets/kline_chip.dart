@@ -70,6 +70,59 @@ class ChipProfileData {
   }
 }
 
+/// 右侧筹码窗格的并排分栏（「峰线」与「直方图」可同时显示，共用价格纵轴）。
+///
+/// 列序固定：**峰线在内**（贴主图，延长线直达主图不跨栏）、**直方图在外**（靠窗口右缘，
+/// 自带右侧价签槽）。单列时宽度恒为 `paneWidth`；双列时每列以 `paneWidth` 为基准宽，
+/// 总宽封顶窗口宽度的 [maxWindowFraction]（分窗窄格时两列等比缩，保证 K 线仍可读）。
+class ChipPaneColumns {
+  const ChipPaneColumns({
+    required this.peakWidth,
+    required this.histogramWidth,
+  });
+
+  final double peakWidth;
+  final double histogramWidth;
+
+  double get totalWidth => peakWidth + histogramWidth;
+  bool get isEmpty => totalWidth <= 0;
+
+  /// 双列总宽占窗口宽度的上限（单列不受此限，保持旧行为）。
+  static const double maxWindowFraction = 0.38;
+  static const double minSingleWidth = 24;
+
+  static ChipPaneColumns resolve({
+    required double windowWidth,
+    required double paneWidth,
+    required bool showPeak,
+    required bool showHistogram,
+  }) {
+    final base = math.max(minSingleWidth, paneWidth);
+    if (!showPeak && !showHistogram) {
+      return const ChipPaneColumns(peakWidth: 0, histogramWidth: 0);
+    }
+    if (showPeak && !showHistogram) {
+      return ChipPaneColumns(peakWidth: base, histogramWidth: 0);
+    }
+    if (!showPeak && showHistogram) {
+      return ChipPaneColumns(peakWidth: 0, histogramWidth: base);
+    }
+    final capped = math.max(base, windowWidth * maxWindowFraction);
+    final total = math.min(base * 2, capped);
+    final each = total / 2;
+    return ChipPaneColumns(peakWidth: each, histogramWidth: each);
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is ChipPaneColumns &&
+      other.peakWidth == peakWidth &&
+      other.histogramWidth == histogramWidth;
+
+  @override
+  int get hashCode => Object.hash(peakWidth, histogramWidth);
+}
+
 /// 主图「筹码分布直方图」画笔（价格纵轴与主图共用，横条右对齐向左伸）。
 ///
 /// 数据与「筹码分布·峰线」同源（[ChipProfileData]，按 [ChipProfileData.bucketStep]
@@ -159,12 +212,13 @@ abstract final class ChipHistogramPainter {
     ];
   }
 
-  /// 画主图右侧直方图。价格纵轴与 K 线共用：[yOfPrice] 让柱沿贴住 K 线价位。
+  /// 画直方图列。价格纵轴与 K 线共用：[yOfPrice] 让柱沿贴住 K 线价位。
+  /// [paneLeft]/[paneWidth] 为本列窗格（双列时是右侧外列，非主图右缘）。
   static void draw({
     required Canvas canvas,
     required ChipProfileData profile,
     required double? close,
-    required double plotRight,
+    required double paneLeft,
     required double plotTop,
     required double plotBottom,
     required double priceMin,
@@ -176,8 +230,7 @@ abstract final class ChipHistogramPainter {
   }) {
     if (profile.isEmpty || bins <= 0) return;
     final paneW = math.max(24.0, paneWidth);
-    final paneLeft = plotRight;
-    final paneRight = plotRight + paneW;
+    final paneRight = paneLeft + paneW;
     final plotH = plotBottom - plotTop;
     if (plotH <= 2) return;
 
@@ -304,6 +357,7 @@ abstract final class ChipHistogramPainter {
 abstract final class ChipProfilePainter {
   /// [plotLeft]/[plotRight] 为 K 线主图区。
   /// [alignLeft]=false：画在右侧 [plotRight, plotRight+pane]；true：画在左侧 [plotLeft-pane, plotLeft]。
+  /// [paneWidth] 非空时覆盖配置里的单列宽（双列并排时传本列宽）。
   /// Y 与主图价格对齐：yOfPrice(price)。
   static void draw({
     required Canvas canvas,
@@ -318,10 +372,11 @@ abstract final class ChipProfilePainter {
     // 十字悬停的单根 B/S/灰度 量（区别于累计角标）
     ({double b, double s, double w})? hoverBar,
     bool alignLeft = false,
+    double? paneWidth,
     List<({double price, String label, Color color})>? peakMarks,
   }) {
     if (!config.enabled || profile.isEmpty) return;
-    final paneW = math.max(24.0, config.paneWidth);
+    final paneW = math.max(24.0, paneWidth ?? config.paneWidth);
     if (paneW <= 4) return;
     final chipLeft = alignLeft ? plotLeft - paneW : plotRight;
     final chipRight = alignLeft ? plotLeft : plotRight + paneW;
@@ -403,8 +458,12 @@ abstract final class ChipProfilePainter {
         ..strokeWidth = 0.8,
     );
 
+    // 角标只在本列内绘制，窄列/大数也不侵入主图。
+    canvas.save();
+    canvas.clipRect(Rect.fromLTRB(chipLeft, plotTop, chipRight, plotBottom));
     _drawCornerSums(canvas, profile, chipLeft, chipRight, plotTop,
         config: config, hoverBar: hoverBar);
+    canvas.restore();
 
     if (!config.peakLineEnabled || peakMarks == null || peakMarks.isEmpty) {
       return;
@@ -493,13 +552,11 @@ abstract final class ChipProfilePainter {
       return s;
     }
 
-    // 整数或去尾零；≥10万 显示万
+    // 整数或去尾零；≥1亿 显示亿（避免「105125.35万」撑出列宽），≥10万 显示万
     String fmt(double v) {
       if (!v.isFinite) return '0';
-      if (v >= 100000) {
-        final w = v / 10000;
-        return '${_trimZeros(w)}万';
-      }
+      if (v >= 1e8) return '${_trimZeros(v / 1e8)}亿';
+      if (v >= 1e5) return '${_trimZeros(v / 1e4)}万';
       return (v - v.roundToDouble()).abs() < 1e-6
           ? v.round().toString()
           : _trimZeros(v);
@@ -513,27 +570,31 @@ abstract final class ChipProfilePainter {
     final avail = math.max(10.0, chipRight - chipLeft - 6);
     final xRight = chipRight - 3;
     var y = plotTop + 3;
-    final tp = TextPainter(
-      text: TextSpan(text: full, style: style),
-      textDirection: TextDirection.ltr,
-    )..layout();
-    if (tp.width <= avail) {
-      tp.paint(canvas, Offset(xRight - tp.width, y));
-      y += tp.height + 2;
+    TextPainter measure(String s) => TextPainter(
+          text: TextSpan(text: s, style: style),
+          textDirection: TextDirection.ltr,
+        )..layout();
+    final rows = <String>[];
+    final tpFull = measure(full);
+    if (tpFull.width <= avail) {
+      rows.add(full);
     } else {
-      // 拆两行：第一行 B/S，第二行 灰度
       final row1 = 'B:${fmt(sumB)}, S:${fmt(sumS)}';
-      final t1 = TextPainter(
-        text: TextSpan(text: row1, style: style),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      final t2 = TextPainter(
-        text: TextSpan(text: '灰度:${fmt(sumW)}', style: style),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      t1.paint(canvas, Offset(xRight - t1.width, y));
-      t2.paint(canvas, Offset(xRight - t2.width, y + t1.height + 2));
-      y += t1.height + 2 + t2.height + 2;
+      if (measure(row1).width <= avail) {
+        rows.add(row1);
+        rows.add('灰度:${fmt(sumW)}');
+      } else {
+        // 单列很窄再拆成三行，逐项都放不下时由调用处按列宽裁剪。
+        rows
+          ..add('B:${fmt(sumB)}')
+          ..add('S:${fmt(sumS)}')
+          ..add('灰度:${fmt(sumW)}');
+      }
+    }
+    for (final r in rows) {
+      final t = measure(r);
+      t.paint(canvas, Offset(xRight - t.width, y));
+      y += t.height + 2;
     }
 
     if (hoverBar == null) return;

@@ -91,7 +91,8 @@ class ChipConfig {
   final int maxInBoxRank;
   /// 纯量级筹码峰取前 N 个峰（1..12）
   final int chipPeakPureRank;
-  /// 主图右侧筹码区宽度
+  /// 主图右侧筹码区单列宽度；峰线 + 直方图双列并排时每列以此为基准宽
+  /// （双列总宽 = 2×base 且封顶窗口宽度 38%，见 [ChipPaneColumns.resolve]）。
   final double paneWidth;
 
   PeakRankConfig get peakRankConfig => PeakRankConfig(

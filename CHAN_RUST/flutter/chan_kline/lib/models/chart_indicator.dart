@@ -3,7 +3,7 @@ import 'k0_line.dart';
 import 'level_models.dart';
 
 /// 主图指标：连线 / 合并框 / KN线 / 中枢 / 延伸类 / 均线通道 / 筹码分布直方图。
-/// （「筹码分布·峰线」仍由设置面板总开关控制；主图指标只新增陈浩「筹码分布直方图」，仅 K0）
+/// （「筹码分布·峰线」仍由设置面板总开关控制；主图指标「筹码分布直方图」与峰线可并排同显，仅 K0）
 enum MainIndicatorKind {
   line,
   combine,
@@ -45,7 +45,7 @@ enum MainIndicatorKind {
   chipPeakPure,
   /// 成本均线（陈浩 CYC；仅 K0；5/13/34/无穷，量价加权，不是收盘价均线）
   costMa,
-  /// K0筹码分布直方图（与「筹码分布·峰线」同源细桶；价格纵轴、筹码量横轴，只画当前那一根；占主图右侧窗格）
+  /// K0筹码分布直方图（与「筹码分布·峰线」同源细桶；价格纵轴、筹码量横轴，只画当前那一根；右侧分两列时占外列）
   chipHistogram,
 }
 
@@ -876,7 +876,7 @@ List<MainChartIndicator> buildMainIndicatorCatalog(int maxKn) {
   out.add(MainChartIndicator.chipPeakPure(0));
   // 成本均线：只挂 K0。四条线 5/13/34/无穷，默认不勾。
   out.add(const MainChartIndicator.costMa(0));
-  // 筹码分布直方图：只挂 K0。占主图右侧窗格，默认不勾（不勾时窗格仍走「筹码分布·峰线」）。
+  // 筹码分布直方图：只挂 K0。与峰线同开时右侧分两列并排（峰线内、直方图外）；默认不勾。
   out.add(const MainChartIndicator.chipHistogram(0));
   // 回归通道（父层连线绑定：只画最新一段并外推到 asOf；归「延伸」组，与中枢同号 d=0→K0）
   for (var d = 0; d <= maxKn; d++) {
