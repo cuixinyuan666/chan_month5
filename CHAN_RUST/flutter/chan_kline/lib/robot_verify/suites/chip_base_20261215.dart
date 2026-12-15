@@ -2,7 +2,8 @@
 ///
 /// 适配本轮代码改动：默认口径改 listing、放开 test 股底座、底座同周期化、
 /// 负下标拼接只喂筹码计算；**直方图改用与「筹码分布·峰线」同源细价桶，
-/// 按可见价段重采样成 histogramBins 条（不再按全历史档高糊成整块）**。
+/// 按可见价段重采样成 histogramBins 条（不再按全历史档高糊成整块）**；
+/// **右侧窗格改双列并排：峰线在内 + 直方图在外共用价格纵轴，两者可同时显示**。
 /// 旧通用套件（e2e_20261010 等）不覆盖这些逻辑，因此单独建套件并持续追加，
 /// 把本轮改动点写成 in-process 硬断言。
 import 'package:chan_kline/compute/chip_profile_compute.dart';
@@ -304,6 +305,61 @@ Future<RobotVerifyPhase> runChipBaseInProcessPhase() async {
       'minRatio40': minRatio40,
       'maxRatio40': maxRatio40,
       'note': '30 元远端 1e9 筹码不参与可见段归一；不应退化成整块色块',
+    },
+  );
+
+  // 11) 本轮：右侧窗格双列并排（峰线内 + 直方图外），可同时显示；窄窗按其 38% 封顶等比缩。
+  final onlyPeak = ChipPaneColumns.resolve(
+    windowWidth: 853,
+    paneWidth: 88,
+    showPeak: true,
+    showHistogram: false,
+  );
+  final onlyHist = ChipPaneColumns.resolve(
+    windowWidth: 853,
+    paneWidth: 88,
+    showPeak: false,
+    showHistogram: true,
+  );
+  final dualWide = ChipPaneColumns.resolve(
+    windowWidth: 853,
+    paneWidth: 88,
+    showPeak: true,
+    showHistogram: true,
+  );
+  final dualNarrow = ChipPaneColumns.resolve(
+    windowWidth: 426,
+    paneWidth: 88,
+    showPeak: true,
+    showHistogram: true,
+  );
+  check(
+    'chip_pane_dual_columns_side_by_side',
+    onlyPeak.peakWidth == 88 &&
+        onlyPeak.histogramWidth == 0 &&
+        onlyHist.peakWidth == 0 &&
+        onlyHist.histogramWidth == 88 &&
+        dualWide.peakWidth == 88 &&
+        dualWide.histogramWidth == 88 &&
+        (dualWide.totalWidth - 176).abs() < 1e-9,
+    {
+      'onlyPeak': onlyPeak.totalWidth,
+      'onlyHist': onlyHist.totalWidth,
+      'dualPeak': dualWide.peakWidth,
+      'dualHist': dualWide.histogramWidth,
+      'note': '单列保持 paneWidth；双列并排各 paneWidth，共用价格纵轴',
+    },
+  );
+  check(
+    'chip_pane_dual_narrow_cap',
+    (dualNarrow.totalWidth - 426 * 0.38).abs() < 1e-9 &&
+        (dualNarrow.peakWidth - dualNarrow.histogramWidth).abs() < 1e-9 &&
+        dualNarrow.totalWidth > 88,
+    {
+      'narrowTotal': dualNarrow.totalWidth,
+      'narrowPeak': dualNarrow.peakWidth,
+      'narrowHist': dualNarrow.histogramWidth,
+      'note': '分窗窄格总宽封顶窗口 38%，两列等比缩、不低于单列基准',
     },
   );
 

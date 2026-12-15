@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:chan_kline/models/chip_config.dart';
 import 'package:chan_kline/widgets/kline_chip.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -160,7 +161,7 @@ void main() {
       canvas: canvas,
       profile: profile,
       close: 1.5,
-      plotRight: plotRight,
+      paneLeft: plotRight,
       plotTop: top,
       plotBottom: bottom,
       priceMin: 1.0,
@@ -204,5 +205,153 @@ void main() {
       }
     }
     expect(yellow, greaterThan(0));
+  });
+
+  test('右侧窗格分栏：单列保持 paneWidth，双列并排且窄窗按 38% 封顶', () {
+    final onlyPeak = ChipPaneColumns.resolve(
+      windowWidth: 853,
+      paneWidth: 88,
+      showPeak: true,
+      showHistogram: false,
+    );
+    expect(onlyPeak.peakWidth, 88);
+    expect(onlyPeak.histogramWidth, 0);
+    expect(onlyPeak.totalWidth, 88);
+
+    final onlyHist = ChipPaneColumns.resolve(
+      windowWidth: 853,
+      paneWidth: 88,
+      showPeak: false,
+      showHistogram: true,
+    );
+    expect(onlyHist.peakWidth, 0);
+    expect(onlyHist.histogramWidth, 88);
+
+    final none = ChipPaneColumns.resolve(
+      windowWidth: 853,
+      paneWidth: 88,
+      showPeak: false,
+      showHistogram: false,
+    );
+    expect(none.isEmpty, isTrue);
+
+    // 宽窗双列：各 88（共 176，未超封顶）。
+    final dualWide = ChipPaneColumns.resolve(
+      windowWidth: 853,
+      paneWidth: 88,
+      showPeak: true,
+      showHistogram: true,
+    );
+    expect(dualWide.peakWidth, closeTo(88, 1e-9));
+    expect(dualWide.histogramWidth, closeTo(88, 1e-9));
+    expect(dualWide.totalWidth, closeTo(176, 1e-9));
+
+    // 分窗窄格（426）：总宽 = 426×0.38 = 161.88，两列等比缩、仍等宽且 > 单列。
+    final dualNarrow = ChipPaneColumns.resolve(
+      windowWidth: 426,
+      paneWidth: 88,
+      showPeak: true,
+      showHistogram: true,
+    );
+    expect(dualNarrow.totalWidth, closeTo(426 * 0.38, 1e-9));
+    expect(dualNarrow.peakWidth, closeTo(dualNarrow.histogramWidth, 1e-9));
+    expect(dualNarrow.totalWidth, greaterThan(88));
+
+    // 极小窗：至少保底单列宽，不退化为 0。
+    final tiny = ChipPaneColumns.resolve(
+      windowWidth: 100,
+      paneWidth: 88,
+      showPeak: true,
+      showHistogram: true,
+    );
+    expect(tiny.totalWidth, closeTo(88, 1e-9));
+    expect(tiny.peakWidth, closeTo(44, 1e-9));
+    expect(tiny.histogramWidth, closeTo(44, 1e-9));
+  });
+
+  test('双列并排：峰线内列 + 直方图外列共用价轴，互不越界', () async {
+    final buckets = <(double, double)>[];
+    for (var k = 100; k < 200; k++) {
+      buckets.add((k * 0.01, 1.0));
+    }
+    final profile = _profile(step: 0.01, buckets: buckets);
+    const w = 300.0;
+    const h = 220.0;
+    const top = 10.0;
+    const bottom = 210.0;
+    const plotLeft = 10.0;
+    const plotRight = 120.0;
+    final cols = ChipPaneColumns.resolve(
+      windowWidth: 400,
+      paneWidth: 80,
+      showPeak: true,
+      showHistogram: true,
+    );
+    expect(cols.peakWidth, closeTo(76, 1e-9));
+    expect(cols.histogramWidth, closeTo(76, 1e-9));
+    double yOf(double p) => top + (2.0 - p) / 1.0 * (bottom - top);
+
+    final rec = ui.PictureRecorder();
+    final canvas = Canvas(rec);
+    canvas.drawRect(
+      const Rect.fromLTWH(0, 0, w, h),
+      Paint()..color = const Color(0xFFF6F7F9),
+    );
+    const peakCfg = ChipConfig(enabled: true, paneWidth: 80);
+    ChipProfilePainter.draw(
+      canvas: canvas,
+      profile: profile,
+      config: peakCfg,
+      plotLeft: plotLeft,
+      plotRight: plotRight,
+      paneWidth: cols.peakWidth,
+      plotTop: top,
+      plotBottom: bottom,
+      yOfPrice: yOf,
+      highlightKn: 0,
+    );
+    final histLeft = plotRight + cols.peakWidth;
+    ChipHistogramPainter.draw(
+      canvas: canvas,
+      profile: profile,
+      close: 1.5,
+      paneLeft: histLeft,
+      plotTop: top,
+      plotBottom: bottom,
+      priceMin: 1.0,
+      priceMax: 2.0,
+      yOfPrice: yOf,
+      paneWidth: cols.histogramWidth,
+      bins: 32,
+      stretchLevel: 1,
+    );
+    final img = await rec.endRecording().toImage(w.toInt(), h.toInt());
+    final data = (await img.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+    final Uint8List px = data.buffer.asUint8List();
+    ({int r, int g, int b, int a}) at(int x, int y) {
+      final i = (y * w.toInt() + x) * 4;
+      return (r: px[i], g: px[i + 1], b: px[i + 2], a: px[i + 3]);
+    }
+
+    // 主图区（峰线列左侧）未被两个窗格画笔污染。
+    final mainBg = at(60, 150);
+    expect(mainBg.r, 246);
+    expect(mainBg.g, 247);
+    expect(mainBg.b, 249);
+
+    // 峰线内列 [120, 196)：B 柱靠右红（全 B 量）——靠右像素带红。
+    final peakPix = at(190, 150);
+    expect(peakPix.r, greaterThan(peakPix.g));
+
+    // 直方图外列 [196, 272)：获利盘红在下、套牢盘绿在上（柱区 201..248）。
+    final histBelow = at(235, 150);
+    final histAbove = at(235, 70);
+    expect(histBelow.r, greaterThan(histBelow.g));
+    expect(histAbove.g, greaterThan(histAbove.r));
+
+    // 两列都画出东西（不是只有一列）。
+    expect(peakPix.a, 255);
+    expect(histBelow.a, 255);
+    expect(histAbove.a, 255);
   });
 }
