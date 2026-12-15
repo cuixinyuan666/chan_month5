@@ -2,6 +2,7 @@
 /// @brief P0-3：`GET /state` 的 math_config + `set_config` 键值校验与落地。
 import 'package:chan_kline/agent_api/agent_config_key.dart';
 import 'package:chan_kline/agent_api/agent_api_host.dart';
+import 'package:chan_kline/models/chip_config.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'agent_api_http_helper.dart';
@@ -86,6 +87,23 @@ void main() {
       expect(r.body['ok'], true);
       expect(host.tickDistConfig.bucketStep, 0.12);
       expect(host.chipConfig.bucketStep, 0.05); // 另一侧不动
+    });
+
+    test('chip_base_mode 接受 range / listing 并落地', () async {
+      final r = await h.postCommand({
+        'type': 'set_config',
+        'config_key': 'chip_base_mode',
+        'config_value': 'listing',
+      });
+      expect(r.body['ok'], true);
+      expect(host.chipConfig.baseMode, ChipBaseMode.listing);
+      final r2 = await h.postCommand({
+        'type': 'set_config',
+        'config_key': 'chip_base_mode',
+        'config_value': 'range',
+      });
+      expect(r2.body['ok'], true);
+      expect(host.chipConfig.baseMode, ChipBaseMode.range);
     });
 
     test('truncation_check 接受中文开/关', () async {

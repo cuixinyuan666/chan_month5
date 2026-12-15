@@ -60,6 +60,35 @@ void main() {
     expect(longer.atIdx(1)!.cysInf, closeTo((20 - 15) / 15, 1e-9));
   });
 
+  test('负下标全历史底座参与陈浩筹码，未来根不改历史快照', () {
+    final base = [
+      _bar(-2, 10, volume: 1000),
+      _bar(-1, 10, volume: 1000),
+    ];
+    final range = [
+      _bar(0, 20, volume: 10),
+      _bar(1, 30, volume: 10),
+    ];
+    final rangeOnly = computeChenhaoSeries(range);
+    final withBase = computeChenhaoSeries([...base, ...range]);
+    expect(withBase.atIdx(0), isNotNull);
+    expect(
+      withBase.atIdx(0)!.cycInf!,
+      lessThan(rangeOnly.atIdx(0)!.cycInf!),
+    );
+
+    // 缓存也吃负下标；后面再推未来根，不能回头改 idx=0 的快照。
+    final cached = ChenhaoSeriesCache.of([
+      ...base,
+      ...range,
+      _bar(2, 100, volume: 1),
+    ]);
+    expect(
+      cached.atIdx(0)!.cycInf,
+      closeTo(withBase.atIdx(0)!.cycInf!, 1e-9),
+    );
+  });
+
   test('价抬上去且量很安静时，90比3 为 1', () {
     final series = computeChenhaoSeries([
       _bar(0, 10, high: 10.2, low: 9.8, volume: 1000),

@@ -88,6 +88,12 @@ class MockAgentHost implements AgentApiHost {
         _tick = _tick.copyWith(enabled: change.asBool);
       case AgentConfigKey.chipBucket:
         _chip = _chip.copyWith(bucketStep: change.asNum);
+      case AgentConfigKey.chipBaseMode:
+        _chip = _chip.copyWith(
+          baseMode: change.asString == 'listing'
+              ? ChipBaseMode.listing
+              : ChipBaseMode.range,
+        );
       case AgentConfigKey.tickBucket:
         _tick = _tick.copyWith(bucketStep: change.asNum);
       case AgentConfigKey.truncationCheck:
