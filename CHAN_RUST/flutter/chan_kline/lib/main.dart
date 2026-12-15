@@ -1653,7 +1653,6 @@ class _KlineHomePageState extends State<KlineHomePage>
   Future<void> _updateChipConfig(ChipConfig cfg) async {
     final stepChanged =
         (cfg.bucketStep - _chipConfig.bucketStep).abs() > 1e-12;
-    final binsChanged = cfg.histogramBins != _chipConfig.histogramBins;
     final rankChanged = cfg.peakRankSpatialConfig.schemeId !=
             _chipConfig.peakRankSpatialConfig.schemeId ||
         cfg.peakRankVolumeConfig.schemeId !=
@@ -1676,7 +1675,7 @@ class _KlineHomePageState extends State<KlineHomePage>
       );
       return;
     }
-    if (stepChanged || binsChanged || rankChanged) {
+    if (stepChanged || rankChanged) {
       _clearChipCaches();
       if (_hasSession && _stepIdx >= 0 && _visibleBars.isNotEmpty) {
         _ingestAllChipPeakSchemes(
@@ -1933,7 +1932,8 @@ class _KlineHomePageState extends State<KlineHomePage>
     _msgHistory.append('筹码/笔数分布桶宽=${v.toStringAsFixed(2)}');
   }
 
-  /// 设置页提交「筹码直方图档数」：整数 32~200，越界夹取，变化即清陈浩缓存。
+  /// 设置页提交「筹码直方图档数」：整数 32~200，越界夹取。
+  /// 档数只决定直方图在可见价段上的柱数（重采样），不再改陈浩模型分档、不清缓存。
   void _applyHistogramBinsFromSettings(
     String text, {
     StateSetter? sheetSetState,
@@ -7921,7 +7921,7 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
             '命名（全项目统一）\n'
             '· 本窗格叫「筹码分布·峰线」，是设置面板总开关控制的横向柱状峰线图；\n'
             '· 副图「筹码密集度」是密集度+形态指标；\n'
-            '· 主图指标里的「筹码分布直方图」是陈浩模型直方图，勾了它会在同一右侧窗格里优先画直方图，'
+            '· 主图指标里的「筹码分布直方图」与「筹码分布·峰线」同源细价桶（桶宽 0.01），按可见价段重采样成档数条；勾了它会在同一右侧窗格里优先画直方图，'
             '此时本峰线暂不画。\n\n'
             '怎么看\n'
             '· 主图右侧水平柱：左绿=S（卖），右红=B（买）；\n'

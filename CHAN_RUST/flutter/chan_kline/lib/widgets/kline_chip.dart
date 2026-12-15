@@ -70,6 +70,236 @@ class ChipProfileData {
   }
 }
 
+/// 主图「筹码分布直方图」画笔（价格纵轴与主图共用，横条右对齐向左伸）。
+///
+/// 数据与「筹码分布·峰线」同源（[ChipProfileData]，按 [ChipProfileData.bucketStep]
+/// 细桶累计），渲染时把**可见价段**重采样成 [bins] 条：
+/// * 每根柱高 = 可见价段 / 档数，不再受全历史价格跨度影响（旧实现按全历史档高并
+///   clamp 60px，全历史底座一撑大就糊成整块色块）；
+/// * 获利盘（收盘价以下）红、套牢盘（以上）绿，右端实、左端渐淡；
+/// * 收盘价黄虚线；右侧留价签槽，不再压住主图价格刻度。
+abstract final class ChipHistogramPainter {
+  static const Color profitColor = Color(0xFFF43F5E);
+  static const Color trappedColor = Color(0xFF22C55E);
+  static const Color closeColor = Color(0xFFEAB308);
+
+  /// 窗格右侧给主图价签让出的槽宽（逻辑像素）。
+  static const double labelGutter = 24;
+
+  /// 把 [profile] 在 [priceMin, priceMax] 可见价段上的筹码量按价格均分成 [bins] 条
+  /// （返回低 → 高）。每条取该价段内的平均筹码密度：细桶跨档时自动平滑，档数越大越细。
+  static List<double> sampleVisibleBars({
+    required ChipProfileData profile,
+    required double priceMin,
+    required double priceMax,
+    required int bins,
+  }) {
+    if (bins <= 0 || profile.prices.isEmpty || profile.total.isEmpty) {
+      return const [];
+    }
+    final lo = math.min(priceMin, priceMax);
+    final hi = math.max(priceMin, priceMax);
+    final span = hi - lo;
+    final out = List<double>.filled(bins, 0);
+    if (!(span > 0) || !span.isFinite) return out;
+
+    final step = profile.bucketStep > 1e-9 ? profile.bucketStep : 0.01;
+    final kLo = (lo / step).floor();
+    final kHi = (hi / step).ceil();
+    final nFine = kHi - kLo + 1;
+    if (nFine <= 0 || nFine > 200000) return out;
+
+    // 可见价段内的细桶（profile.prices 是桶下沿 k*step；稀疏，缺桶为 0）。
+    final dense = List<double>.filled(nFine, 0);
+    final n = math.min(profile.prices.length, profile.total.length);
+    for (var i = 0; i < n; i++) {
+      final k = (profile.prices[i] / step).round();
+      if (k < kLo || k > kHi) continue;
+      dense[k - kLo] += profile.total[i];
+    }
+    // 前缀和：桶 k（单位：sum total）覆盖 [k*step, (k+1)*step)。
+    final pref = List<double>.filled(nFine + 1, 0);
+    for (var i = 0; i < nFine; i++) {
+      pref[i + 1] = pref[i] + dense[i];
+    }
+    double integralTo(double price) {
+      final t = price / step - kLo;
+      if (t <= 0) return 0;
+      if (t >= nFine) return pref[nFine];
+      final i = t.floor();
+      return pref[i] + (t - i) * dense[i];
+    }
+
+    final d = span / bins;
+    for (var j = 0; j < bins; j++) {
+      final a = lo + j * d;
+      final b = a + d;
+      // 该价段内平均每细桶筹码量 = 段内总量 / 段宽含细桶数。
+      final v = (integralTo(b) - integralTo(a)) * step / d;
+      out[j] = v.isFinite && v > 0 ? v : 0.0;
+    }
+    return out;
+  }
+
+  /// 对比度拉伸：与 [ChipProfilePainter] 同口径的 gamma（1/(1+stretch*0.08)），
+  /// 按可见段内峰值归一。全 0 时返回全 0。
+  static List<double> stretchRatios(List<double> values, int stretchLevel) {
+    var peak = 0.0;
+    for (final v in values) {
+      if (v > peak) peak = v;
+    }
+    if (peak <= 1e-12) return List<double>.filled(values.length, 0);
+    final stretch = stretchLevel.clamp(1, 20);
+    final gamma = 1.0 / (1.0 + stretch * 0.08);
+    return [
+      for (final v in values)
+        v <= 0
+            ? 0.0
+            : math.pow(v / peak, gamma).toDouble().clamp(0.0, 1.0).toDouble(),
+    ];
+  }
+
+  /// 画主图右侧直方图。价格纵轴与 K 线共用：[yOfPrice] 让柱沿贴住 K 线价位。
+  static void draw({
+    required Canvas canvas,
+    required ChipProfileData profile,
+    required double? close,
+    required double plotRight,
+    required double plotTop,
+    required double plotBottom,
+    required double priceMin,
+    required double priceMax,
+    required double Function(double price) yOfPrice,
+    required double paneWidth,
+    required int bins,
+    int stretchLevel = 5,
+  }) {
+    if (profile.isEmpty || bins <= 0) return;
+    final paneW = math.max(24.0, paneWidth);
+    final paneLeft = plotRight;
+    final paneRight = plotRight + paneW;
+    final plotH = plotBottom - plotTop;
+    if (plotH <= 2) return;
+
+    final gutter = math.min(labelGutter, paneW * 0.34);
+    final barLeft = paneLeft + 5;
+    final barRight = paneRight - gutter;
+    final maxBarW = barRight - barLeft;
+    if (maxBarW <= 2) return;
+
+    // 窗格底板 + 左边界（与峰线窗格同区域，但让出右侧价签槽）。
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTRB(paneLeft + 1, plotTop, paneRight - 1, plotBottom),
+        const Radius.circular(5),
+      ),
+      Paint()..color = AppPalette.surfaceAlt.withValues(alpha: 0.55),
+    );
+    canvas.drawLine(
+      Offset(paneLeft, plotTop),
+      Offset(paneLeft, plotBottom),
+      Paint()
+        ..color = AppPalette.border
+        ..strokeWidth = 1,
+    );
+
+    final values = sampleVisibleBars(
+      profile: profile,
+      priceMin: priceMin,
+      priceMax: priceMax,
+      bins: bins,
+    );
+    if (values.isEmpty) return;
+    final ratios = stretchRatios(values, stretchLevel);
+    final lo = math.min(priceMin, priceMax);
+    final hi = math.max(priceMin, priceMax);
+    final span = hi - lo;
+    if (!(span > 0)) return;
+    final d = span / bins;
+
+    // 阶梯轮廓：低 → 高 = 下 → 上，单条 path 不留柱间缝。
+    final path = Path()..moveTo(barRight, plotBottom);
+    for (var j = 0; j < bins; j++) {
+      final x = barRight - ratios[j] * maxBarW;
+      final yB = yOfPrice(lo + j * d).clamp(plotTop, plotBottom).toDouble();
+      final yT = yOfPrice(lo + (j + 1) * d).clamp(plotTop, plotBottom).toDouble();
+      path.lineTo(x, yB);
+      path.lineTo(x, yT);
+    }
+    path.lineTo(barRight, plotTop);
+    path.close();
+
+    final shaderRect = Rect.fromLTRB(barLeft, plotTop, barRight, plotBottom);
+    Paint grad(Color base) => Paint()
+      ..isAntiAlias = true
+      ..shader = LinearGradient(
+        begin: Alignment.centerLeft,
+        end: Alignment.centerRight,
+        colors: [
+          base.withValues(alpha: 0.14),
+          base.withValues(alpha: 0.88),
+        ],
+      ).createShader(shaderRect);
+
+    final cY = close == null
+        ? null
+        : yOfPrice(close).clamp(plotTop, plotBottom).toDouble();
+
+    canvas.save();
+    canvas.clipRect(Rect.fromLTRB(paneLeft, plotTop, paneRight, plotBottom));
+    if (cY == null) {
+      canvas.drawPath(path, grad(profitColor));
+    } else {
+      // 收盘价以上（套牢盘）绿，按 y 上半段裁；以下（获利盘）红，按下半段裁。
+      canvas.save();
+      canvas.clipRect(Rect.fromLTRB(paneLeft, plotTop, paneRight, cY));
+      canvas.drawPath(path, grad(trappedColor));
+      canvas.restore();
+      canvas.save();
+      canvas.clipRect(Rect.fromLTRB(paneLeft, cY, paneRight, plotBottom));
+      canvas.drawPath(path, grad(profitColor));
+      canvas.restore();
+    }
+    canvas.restore();
+
+    // 收盘价黄虚线（只画柱区，不挤右侧价签）。
+    if (close != null) {
+      final y = yOfPrice(close);
+      if (y >= plotTop && y <= plotBottom) {
+        _drawDashedSegment(
+          canvas,
+          Offset(paneLeft + 3, y),
+          Offset(barRight, y),
+          Paint()
+            ..color = closeColor
+            ..strokeWidth = 1.2,
+        );
+      }
+    }
+  }
+
+  static void _drawDashedSegment(Canvas canvas, Offset a, Offset b, Paint paint) {
+    const dash = 5.0;
+    const gap = 3.0;
+    final dx = b.dx - a.dx;
+    final dy = b.dy - a.dy;
+    final len = math.sqrt(dx * dx + dy * dy);
+    if (len < 1) return;
+    final ux = dx / len;
+    final uy = dy / len;
+    var t = 0.0;
+    while (t < len) {
+      final t2 = math.min(len, t + dash);
+      canvas.drawLine(
+        Offset(a.dx + ux * t, a.dy + uy * t),
+        Offset(a.dx + ux * t2, a.dy + uy * t2),
+        paint,
+      );
+      t += dash + gap;
+    }
+  }
+}
+
 /// 主图筹码/笔数分布 + 峰延长线（右对齐或左对齐）。
 abstract final class ChipProfilePainter {
   /// [plotLeft]/[plotRight] 为 K 线主图区。

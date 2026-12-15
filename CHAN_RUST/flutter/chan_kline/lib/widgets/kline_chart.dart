@@ -1421,10 +1421,14 @@ class _KlineChartState extends State<KlineChart> {
       }
     }
 
-    // C：大序列跳末/换股后后台预热筹码前缀（不堵 UI；口径同同步 build）
-    if ((lenChanged || seriesChanged) &&
+    // C：大序列跳末/换股/切到直方图指示后后台预热筹码前缀（不堵 UI；口径同同步 build）
+    final wantChipHistWarmup = widget.mainIndicators
+        .any((i) => i.kind == MainIndicatorKind.chipHistogram);
+    if ((lenChanged ||
+            seriesChanged ||
+            oldWidget.mainIndicators != widget.mainIndicators) &&
         widget.bars.length >= 2048 &&
-        widget.chipConfig.enabled) {
+        (widget.chipConfig.enabled || wantChipHistWarmup)) {
       unawaited(
         ChipProfileCompute.warmUpInBackground(
           widget.chipBars ?? widget.bars,
@@ -7197,7 +7201,7 @@ class _KlineCompositePainter extends CustomPainter {
     double slotW,
   ) {
     if (bars.isEmpty) return;
-    final series = ChenhaoSeriesCache.of(chipBars ?? bars, bins: chipConfig.histogramBins);
+    final series = ChenhaoSeriesCache.of(chipBars ?? bars);
     const colors = <Color>[
       Color(0xFFEAB308),
       Color(0xFF22C55E),
@@ -10475,7 +10479,7 @@ class _KlineCompositePainter extends CustomPainter {
     List<SubChartIndicator> picked,
   ) {
     if (bars.isEmpty || picked.isEmpty || innerH <= 0) return;
-    final series = ChenhaoSeriesCache.of(chipBars ?? bars, bins: chipConfig.histogramBins);
+    final series = ChenhaoSeriesCache.of(chipBars ?? bars);
     final n = picked.length;
     final gap = n > 1 ? 2.0 : 0.0;
     final bandH = math.max(6.0, (innerH - gap * (n - 1)) / n);
@@ -10675,8 +10679,10 @@ class _KlineCompositePainter extends CustomPainter {
 
   /// 筹码分布直方图（主图右侧窗格）：价格纵轴与主图共用，横条右对齐向左伸。
   ///
-  /// 口径：横向满宽 = 当前这根最大一档；收盘价以下（获利盘）红，以上（套牢盘）绿，
-  /// 收盘价画一条黄虚线。十字线开着时跟随光标所在那根，关掉跟步进位置。
+  /// 数据与「筹码分布·峰线」同源：`ChipProfileCompute` 的细价桶（bucketStep），
+  /// 由 [ChipHistogramPainter] 按**可见价段**重采样成 histogramBins 条——柱高恒为
+  /// 可见价段/档数，不受全历史价格跨度影响；获利/套牢按收盘价分色，收盘价黄虚线。
+  /// 十字线开着时跟随光标所在那根，关掉跟步进位置。
   void _paintChipHistogramMain(
     Canvas canvas, {
     required double plotRight,
@@ -10689,52 +10695,36 @@ class _KlineCompositePainter extends CustomPainter {
         ? visible[ci].idx
         : _stepAsOfBarIdx;
     if (barIdx == null) return;
-    final snap = ChenhaoSeriesCache.of(chipBars ?? bars, bins: chipConfig.histogramBins).atIdx(barIdx);
-    final bins = snap?.chipBins;
-    final edge = snap?.chipEdge;
-    final step = snap?.chipWidth;
-    final close = snap?.chipClose;
-    if (bins == null || edge == null || step == null || bins.isEmpty) return;
-    final paneW = math.max(24.0, chipConfig.paneWidth);
-    if (paneW <= 4) return;
-    var peak = 0.0;
-    for (final v in bins) {
-      if (v > peak) peak = v;
-    }
-    if (peak <= 1e-12) return;
-    final chipRight = plotRight + paneW;
-    final winPaint = Paint()..color = const Color(0xFFF43F5E);
-    final lockPaint = Paint()..color = const Color(0xFF22C55E);
-    for (var i = 0; i < bins.length; i++) {
-      final v = bins[i];
-      if (v <= 0) continue;
-      final price = edge + (i + 0.5) * step;
-      final y = yOf(price);
-      if (y < plotTop - 2 || y > plotBottom + 2) continue;
-      final yTop = yOf(price - step / 2);
-      final yBottom = yOf(price + step / 2);
-      final h = (yTop - yBottom).abs().clamp(1.0, 60.0);
-      final len = (paneW - 4) * (v / peak);
-      if (len <= 0.5) continue;
-      canvas.drawRect(
-        Rect.fromLTRB(chipRight - len, y - h / 2, chipRight, y + h / 2),
-        close != null && price <= close ? winPaint : lockPaint,
-      );
-    }
-    if (close != null) {
-      final y = yOf(close);
-      if (y >= plotTop && y <= plotBottom) {
-        final linePaint = Paint()
-          ..color = const Color(0xFFEAB308)
-          ..strokeWidth = 1;
-        _drawDashedLine(
-          canvas,
-          Offset(plotRight, y),
-          Offset(chipRight, y),
-          linePaint,
-        );
+    final profile = ChipProfileCompute.compute(
+      bars: chipBars ?? bars,
+      cutoffX: barIdx,
+      bucketStep: chipConfig.bucketStep,
+    );
+    if (profile.isEmpty) return;
+    double? close;
+    for (final b in bars) {
+      if (b.idx == barIdx) {
+        close = b.close;
+        break;
       }
     }
+    if (close == null && bars.isNotEmpty && barIdx >= bars.last.idx) {
+      close = bars.last.close;
+    }
+    ChipHistogramPainter.draw(
+      canvas: canvas,
+      profile: profile,
+      close: close,
+      plotRight: plotRight,
+      plotTop: plotTop,
+      plotBottom: plotBottom,
+      priceMin: priceRange.min,
+      priceMax: priceRange.max,
+      yOfPrice: yOf,
+      paneWidth: math.max(24.0, chipConfig.paneWidth),
+      bins: chipConfig.histogramBins,
+      stretchLevel: chipConfig.stretchLevel,
+    );
   }
 
   /// 博弈K线本体：开高低收四个价各自是「该价位下方筹码占比」0～1，按 K 线画法画。

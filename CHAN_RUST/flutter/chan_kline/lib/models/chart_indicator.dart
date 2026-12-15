@@ -45,7 +45,7 @@ enum MainIndicatorKind {
   chipPeakPure,
   /// 成本均线（陈浩 CYC；仅 K0；5/13/34/无穷，量价加权，不是收盘价均线）
   costMa,
-  /// K0筹码分布直方图（陈浩模型；价格纵轴、筹码量横轴，只画当前那一根；占主图右侧窗格）
+  /// K0筹码分布直方图（与「筹码分布·峰线」同源细桶；价格纵轴、筹码量横轴，只画当前那一根；占主图右侧窗格）
   chipHistogram,
 }
 
@@ -183,7 +183,7 @@ class MainChartIndicator {
       : kind = MainIndicatorKind.chipPeakPure;
   /// 仅 K0。四条成本：5 日、13 日、34 日、无穷。
   const MainChartIndicator.costMa(this.kn) : kind = MainIndicatorKind.costMa;
-  /// 仅 K0。筹码分布直方图（陈浩模型）。
+  /// 仅 K0。筹码分布直方图（筹码峰同源细桶，按可见价段重采样）。
   const MainChartIndicator.chipHistogram(this.kn)
       : kind = MainIndicatorKind.chipHistogram;
 

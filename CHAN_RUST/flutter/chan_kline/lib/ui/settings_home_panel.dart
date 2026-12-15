@@ -673,7 +673,7 @@ class SettingsHomePanel extends StatelessWidget {
         value: '$histogramBins',
         enabled: !busy && onHistogramBinsSubmitted != null,
         onSubmit: onHistogramBinsSubmitted ?? (_) {},
-        helper: '整数 32~200，越大柱子越细（全历史底座撑大价格跨度时更均匀）；回车或点到外面生效',
+        helper: '整数 32~200，越大柱子越细：把可见价段分成多少条（与全历史价格跨度无关，筹码形状同 0.01 元桶宽）；回车或点到外面生效',
       ),
       const SettingsGroupLabel('数学指标'),
       SettingsLinkRow(

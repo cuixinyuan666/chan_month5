@@ -28,7 +28,7 @@ ChipBaseMode chipBaseModeFromJson(Map<String, dynamic>? json) {
   );
 }
 
-/// 直方图档数范围（与 ChenhaoChip.minBins/maxBins 对齐，避免 models 反向依赖 compute）。
+/// 主图直方图可见价段重采样条数范围（与 ChenhaoChip.minBins/maxBins 对齐，避免 models 反向依赖 compute）。
 const int kMinHistogramBins = 32;
 const int kMaxHistogramBins = 200;
 int _clampHistogramBins(int n) =>
@@ -78,7 +78,8 @@ class ChipConfig {
   final ChipBaseMode baseMode;
   /// 价格桶宽（元）——峰线/笔数分布用。
   final double bucketStep;
-  /// 陈浩筹码直方图档数（32..200，越大柱子越细）——主图「筹码分布直方图」用。
+  /// 主图「筹码分布直方图」把**可见价段**重采样成多少条（32..200，越大柱子越细）。
+  /// 只在渲染层用；筹码分布/陈浩副图的数据口径不受它影响（数据与「峰线」同源细桶）。
   final int histogramBins;
   /// 对比度拉伸 1..20
   final int stretchLevel;
