@@ -5,6 +5,16 @@
 > 与 [`AGENTS.md`](AGENTS.md) 关系：**总则见 `AGENTS.md`**（含确认门禁、编译与重启、提交与推送）；本文件只管**机器人验证专属**的启停、界面与验收口径。  
 > **编译与启动按 `AGENTS.md`「完成后 · 编译与重启」节执行**：由智能体后台（detached）跑 `build_rust.ps1`，它会自动杀旧 App、编译，并在编译成功后自动拉起新 App。
 
+## 硬性要求：套件必须适配当下代码改动（2026-12-15 用户明确）
+
+> **禁止**每次都拿一个与当前改动无关的旧通用套件（如 `e2e_20261010`）跑一遍就宣称「本轮机器人验证通过」。旧套件只能证明既有链路没被破坏，**不能**证明本轮新逻辑正确。
+
+1. 每次任务开工先判断本轮改了什么，对照「当前登记套件」表：若没有覆盖本轮改动点的套件，**必须新建/更新专项套件**（suiteId 带日期，如 `chip_base_20261215`），把针对本轮新增/修改逻辑的 in-process 断言写进去。
+2. 新套件必须登记在册：① `robot_verify_registry.dart` 分发；② `robot_verify_suite_meta.dart` 能力开关（是否挂 `continuous_step_freeze`）；③ 本文件「当前登记套件」表补一行说明验什么。
+3. 只有旧套件确实覆盖本轮改动时才可复用，且结论里须写明复用理由。
+4. 验收前核对 `last_report.json` 的 `suiteId` == 本轮套件；不一致视为验证无效，必须重跑。
+5. 结论必须区分「既有失败（基线复现）」与「本轮回归」，不得用前者掩盖后者，也不得用后者否定前者。
+
 ## 人机协同（**全自动**）分工
 
 | 步骤 | 执行者 |
@@ -98,6 +108,7 @@ powershell -NoProfile -File CHAN_RUST/scripts/robot_verify_agent_finish.ps1 -NoC
 | `jiyou_keypoint_20261001` | **计优**（关键点位指标统计）2026-10-01 批次 | **是** |
 | **`e2e_20261010`** | **本轮 E2E**（S3 当下性 + 线型签名 + 工程治理），见下节 | **是** |
 | **`early_dynamic_20261105`** | **层级早生成动态单元**（预锚）2026-11-05 批次，见下节 | **是** |
+| **`chip_base_20261215`** | **筹码全历史底座专项**（默认 listing / test 股底座 / 同周期 / 负下标拼接）2026-12-15，见下节 | 否 |
 
 - 注册表：`lib/robot_verify/robot_verify_registry.dart`
 - 能力开关：`lib/robot_verify/robot_verify_suite_meta.dart`（`continuousStepFreeze: true` 时自动挂载 `continuous_step_freeze` 阶段）
@@ -127,6 +138,17 @@ powershell -NoProfile -File CHAN_RUST/scripts/robot_verify_agent_finish.ps1 -NoC
 | 3 | `continuous_step_freeze` | 002003 1m + 分笔 连续单步 vs 走完瘦包 对拍（自动挂载） |
 
 无 `a_Data/002003` 时阶段 2/3 `skipped`（`skipReason: no_verify_data`），总评仍可通过。
+
+### 筹码全历史底座专项套件（`chip_base_20261215` · 2026-12-15 增补）
+
+> 本套件因 2026-12-15 筹码口径改动而新建：**旧通用套件不覆盖本轮改动**，按本文硬性要求必须专项适配。
+
+| 阶段 | id | 验什么 |
+|------|----|--------|
+| 1 | `flutter_test_chip_base` | `chip_config_test.dart`（默认 listing / JSON 往返 / 旧配置回退）+ `chenhao_chip_compute_test.dart`（负下标底座 / 未来根不改写历史快照）+ `agent_api/agent_api_config_test.dart`（chip_base_mode 落地）。**不纳入** `chip_profile_test.dart`：其 2 条 catalog 断言在 HEAD 即失败、与本轮底座改动无关，负下标覆盖已由阶段 2 硬断言完整承接。 |
+| 2 | `inprocess_chip_base` | 7 条硬断言：①默认 baseMode=listing；②旧 JSON 缺键回退 listing；③底座(负idx)参与累计 `cutoff=0` 总量=610；④`cutoff=1` 不含未来根总量=630；⑤区间口径对照只含 10（证明起点确实变了）；⑥陈浩吃负下标底座且未来根不改写 idx=0 快照；⑦底座缓存键按周期独立（`chip_base_<period>.csv`，不映射固定 1d）。 |
+
+连续单步对拍**不挂载**（`continuousStepFreeze: false`）——该阶段验缠论结构冻结，与本轮筹码改动无关。
 
 ### 计优套件的四个阶段（`jiyou_keypoint_20261001`）
 
