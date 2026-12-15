@@ -4,6 +4,8 @@
 /// 负下标拼接只喂筹码计算。旧通用套件（e2e_20261010 等）不覆盖这些逻辑，
 /// 因此单独建套件，把本轮改动点写成 in-process 硬断言。
 import 'package:chan_kline/compute/chip_profile_compute.dart';
+import 'package:chan_kline/settings/cloud_cache_settings_store.dart';
+import 'package:chan_kline/sync/cloud_cache_sync_service.dart';
 import 'package:chan_kline/compute/tick_dist_profile_compute.dart';
 import 'package:chan_kline/compute/chenhao_chip_compute.dart';
 import 'package:chan_kline/models/chip_config.dart';
@@ -186,6 +188,41 @@ Future<RobotVerifyPhase> runChipBaseInProcessPhase() async {
     'base_without_bins_falls_back_triangle',
     _total(pNoBins) > 0,
     {'total': _total(pNoBins), 'note': '底座无 bins 走 OHLC 三角兜底'},
+  );
+
+  // 8) 云同步：设置默认开启、JSON 往返；CSV 解析 6 列缓存并 idx 重排。
+  check(
+    'cloud_sync_default_on',
+    const CloudCacheSettings().enabled == true,
+    {'default': const CloudCacheSettings().enabled},
+  );
+  final cloudCfg = const CloudCacheSettings().copyWith(
+    enabled: true,
+    proxy: '127.0.0.1:19828',
+  );
+  check(
+    'cloud_sync_settings_roundtrip',
+    CloudCacheSettings.fromJson(cloudCfg.toJson()).enabled &&
+        CloudCacheSettings.fromJson(cloudCfg.toJson()).proxy == '127.0.0.1:19828',
+    {'json': cloudCfg.toJson()},
+  );
+  const csvText = 'time,open,high,low,close,volume\n'
+      '2024/01/03 10:00,10,11,9,10.5,100\n'
+      '2024/01/02 10:00,9,10,8,9.5,80\n';
+  final cloudBars = CloudCacheSyncService.parseCacheCsv(csvText);
+  check(
+    'cloud_csv_parse_sorted_reindexed',
+    cloudBars.length == 2 &&
+        cloudBars[0].idx == 0 &&
+        cloudBars[1].idx == 1 &&
+        cloudBars[0].timeMs < cloudBars[1].timeMs &&
+        (cloudBars[0].close - 9.5).abs() < 1e-9 &&
+        (cloudBars[1].volume - 100).abs() < 1e-9,
+    {
+      'bars': cloudBars.length,
+      'firstIdx': cloudBars.isEmpty ? null : cloudBars[0].idx,
+      'firstClose': cloudBars.isEmpty ? null : cloudBars[0].close,
+    },
   );
 
   final failed = <String>[
