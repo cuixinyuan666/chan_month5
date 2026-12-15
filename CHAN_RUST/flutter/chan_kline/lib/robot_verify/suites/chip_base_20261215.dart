@@ -210,6 +210,26 @@ Future<RobotVerifyPhase> runChipBaseInProcessPhase() async {
       '2024/01/03 10:00,10,11,9,10.5,100\n'
       '2024/01/02 10:00,9,10,8,9.5,80\n';
   final cloudBars = CloudCacheSyncService.parseCacheCsv(csvText);
+  // 9) 直方图档数可调：默认 200、越界夹取、档数变化重建缓存。
+  final binsDefault = const ChipConfig().histogramBins;
+  final binsLow = ChipConfig.fromJson({'histogramBins': 10}).histogramBins;
+  final binsHigh = ChipConfig.fromJson({'histogramBins': 999}).histogramBins;
+  final binsMid = const ChipConfig().copyWith(histogramBins: 96).histogramBins;
+  check(
+    'histogram_bins_configurable_clamped',
+    binsDefault == 200 && binsLow == 32 && binsHigh == 200 && binsMid == 96,
+    {'default': binsDefault, 'low': binsLow, 'high': binsHigh, 'mid': binsMid},
+  );
+  final hbShort = ChenhaoSeriesCache.of(withBase, bins: 48);
+  final hbLong = ChenhaoSeriesCache.of(withBase, bins: 160);
+  final hbShortLen = hbShort.atIdx(0)?.chipBins?.length ?? 0;
+  final hbLongLen = hbLong.atIdx(0)?.chipBins?.length ?? 0;
+  check(
+    'histogram_bins_rebuild_cache',
+    hbShortLen == 48 && hbLongLen == 160,
+    {'bins48': hbShortLen, 'bins160': hbLongLen},
+  );
+
   check(
     'cloud_csv_parse_sorted_reindexed',
     cloudBars.length == 2 &&

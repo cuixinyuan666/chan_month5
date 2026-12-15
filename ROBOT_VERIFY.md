@@ -146,7 +146,7 @@ powershell -NoProfile -File CHAN_RUST/scripts/robot_verify_agent_finish.ps1 -NoC
 | 阶段 | id | 验什么 |
 |------|----|--------|
 | 1 | `flutter_test_chip_base` | `chip_config_test.dart`（默认 listing / JSON 往返 / 旧配置回退）+ `chenhao_chip_compute_test.dart`（负下标底座 / 未来根不改写历史快照）+ `agent_api/agent_api_config_test.dart`（chip_base_mode 落地）。**不纳入** `chip_profile_test.dart`：其 2 条 catalog 断言在 HEAD 即失败、与本轮底座改动无关，负下标覆盖已由阶段 2 硬断言完整承接。 |
-| 2 | `inprocess_chip_base` | 10 条硬断言：①默认 baseMode=listing；②旧 JSON 缺键回退 listing；③底座(负idx)参与累计 `cutoff=0` 总量=610；④`cutoff=1` 不含未来根总量=630；⑤区间口径对照只含 10；⑥陈浩吃负下标底座且未来根不改写 idx=0 快照；⑦底座缓存键按周期独立；⑧底座无 bins 三角兜底；⑨云同步设置默认开启 + JSON 往返；⑩云缓存 6 列 CSV 解析按时间排序并 idx 重排。 |
+| 2 | `inprocess_chip_base` | 12 条硬断言：①默认 baseMode=listing；②旧 JSON 缺键回退 listing；③底座(负idx)参与累计 `cutoff=0` 总量=610；④`cutoff=1` 不含未来根总量=630；⑤区间口径对照只含 10；⑥陈浩吃负下标底座且未来根不改写 idx=0 快照；⑦底座缓存键按周期独立；⑧底座无 bins 三角兜底；⑨云同步设置默认开启 + JSON 往返；⑩云缓存 6 列 CSV 解析按时间排序并 idx 重排；⑪直方图档数配置默认 200、越界夹取 32..200；⑫档数变化触发陈浩缓存重建（48/160 档生效）。 |
 
 连续单步对拍**不挂载**（`continuousStepFreeze: false`）——该阶段验缠论结构冻结，与本轮筹码改动无关。
 
