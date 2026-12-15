@@ -100,6 +100,12 @@ class SettingsHomePanel extends StatelessWidget {
     required this.onProbe,
     required this.syncLine,
     required this.onSync,
+    // 2026-12-15：GitHub 缓存云同步（可选，旧调用点不受影响）
+    this.cloudSyncEnabled = false,
+    this.onCloudSyncEnabled,
+    this.cloudProxy = '',
+    this.onCloudProxySubmitted,
+    this.cloudSyncLine = '',
     // MARKET_PATCH_20261208：行情页新增项（全部可选，旧调用点不受影响）
     this.onCodeSubmitted,
     this.nativeQuote = false,
@@ -203,6 +209,13 @@ class SettingsHomePanel extends StatelessWidget {
   final VoidCallback? onProbe;
   final String syncLine;
   final VoidCallback? onSync;
+
+  /// GitHub 缓存云同步（2026-12-15）。
+  final bool cloudSyncEnabled;
+  final ValueChanged<bool>? onCloudSyncEnabled;
+  final String cloudProxy;
+  final ValueChanged<String>? onCloudProxySubmitted;
+  final String cloudSyncLine;
 
   /// 标的栏手输代码（6 位 / test）；为空则不显示输入框。
   final ValueChanged<String>? onCodeSubmitted;
@@ -778,7 +791,51 @@ class SettingsHomePanel extends StatelessWidget {
         overflow: TextOverflow.ellipsis,
         style: TextStyle(fontSize: 11, height: 1.3, color: AppPalette.textSecondary),
       ),
+      const SettingsGroupLabel('缓存云同步（GitHub）'),
+      SettingsSwitchRow(
+        label: '自动同步缓存到 GitHub',
+        value: cloudSyncEnabled,
+        subtitle: cloudSyncEnabled
+            ? '已开：加载后自动上传缓存，加载时优先取云端缓存（离线可用）'
+            : '已关：仅本地缓存，不上传不取云端',
+        onChanged: onCloudSyncEnabled,
+      ),
+      if (cloudSyncEnabled)
+        _cloudProxyField(
+          label: 'git 代理（如 127.0.0.1:19828）',
+          value: cloudProxy,
+          onSubmitted: onCloudProxySubmitted,
+        ),
+      if (cloudSyncEnabled && cloudSyncLine.isNotEmpty)
+        Text(
+          cloudSyncLine,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: 11, height: 1.3, color: AppPalette.textSecondary),
+        ),
     ];
+  }
+
+  Widget _cloudProxyField({
+    required String label,
+    required String value,
+    required ValueChanged<String>? onSubmitted,
+  }) {
+    final ctrl = TextEditingController(text: value);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: TextField(
+        controller: ctrl,
+        enabled: onSubmitted != null,
+        decoration: InputDecoration(
+          labelText: label,
+          helperText: '留空则用进程环境代理；本机 git 凭据自动复用，无需 token',
+          isDense: true,
+          border: const OutlineInputBorder(),
+        ),
+        onSubmitted: (v) => onSubmitted?.call(v.trim()),
+      ),
+    );
   }
 
   Widget _dateField({

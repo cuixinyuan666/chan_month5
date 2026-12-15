@@ -127,6 +127,8 @@ import 'indicator_search/search_core.dart';
 import 'package:chan_kline/theme/app_palette.dart';
 import 'package:chan_kline/theme/theme_settings_store.dart';
 import 'settings/default_quote_store.dart';
+import 'settings/cloud_cache_settings_store.dart';
+import 'sync/cloud_cache_sync_service.dart';
 import 'data/kline_cache_store.dart';
 import 'package:chan_kline/theme/theme_rebuild_scope.dart';
 
@@ -589,6 +591,8 @@ class _KlineHomePageState extends State<KlineHomePage>
   /// 笔数分布配置（主图左侧；同 JSON 嵌套 tickDist）
   TickDistConfig _tickDistConfig = const TickDistConfig();
   TelegramSettings _telegramSettings = const TelegramSettings();
+  /// GitHub 缓存云同步设置（本地偏好；仓库与分支取当前工程）。
+  CloudCacheSettings _cloudCacheSettings = const CloudCacheSettings();
   // MARKET_PATCH_20261208：行情获取模式 / 上市日起前 N 笔 / 手输过的代码
   MarketSettings _marketSettings = const MarketSettings();
   /// 最近一次成功加载的 股票+周期+区间（= 默认数据；落盘 a_Data/.default_quote.json）。
@@ -1555,11 +1559,13 @@ class _KlineHomePageState extends State<KlineHomePage>
     final both = await ChipSettingsStore.loadBoth();
     final tg = await TelegramSettingsStore.load();
     final mk = await MarketSettingsStore.load(); // MARKET_PATCH_20261208
+    final cloud = CloudCacheSettingsStore.load(_dataRoot);
     if (!mounted) return;
     setState(() {
       _chipConfig = both.$1;
       _tickDistConfig = both.$2;
       _marketSettings = mk;
+      _cloudCacheSettings = cloud;
       if (tg.botToken.isNotEmpty || tg.chatId.isNotEmpty) {
         _telegramSettings = tg;
       }
@@ -3490,6 +3496,57 @@ class _KlineHomePageState extends State<KlineHomePage>
       '默认数据已更新：$code ${_periods[_period] ?? _period} $begin ~ $end'
       '${cachePath == null ? '（test 不写缓存）' : '；缓存副本 $cachePath'}',
     );
+    // 2026-12-15：成功加载后后台自动同步缓存到 GitHub（按内容哈希去重）。
+    // test 也传（用户确认）；失败静默、不阻断主流程，下次加载自动重试。
+    if (cachePath != null) {
+      unawaited(_syncCacheToCloud(cachePath, code));
+    } else if (code == 'test') {
+      // test 不写 .kline_cache 副本，但用户要求 test 也上传：
+      // 直接把 test 的源文件作为缓存同步（custom.ohlc.csv / custom.1m.csv）。
+      final src = _effectiveTestSource() == 'tick'
+          ? '$_dataRoot${Platform.pathSeparator}test${Platform.pathSeparator}custom.ohlc.csv'
+          : '$_dataRoot${Platform.pathSeparator}test${Platform.pathSeparator}custom.1m.csv';
+      if (File(src).existsSync()) unawaited(_syncCacheToCloud(src, code));
+    }
+  }
+
+  /// 后台把一份缓存文件同步到 GitHub；去重/提交/推送全在 python 脚本里。
+  /// 只写消息历史，不抛错、不弹窗，失败留待下次加载重试。
+  Future<void> _syncCacheToCloud(String filePath, String code) async {
+    if (!_cloudCacheSettings.enabled) return;
+    if (!CloudCacheSyncService.available) {
+      _msgHistory.append('云同步跳过：脚本不可用');
+      return;
+    }
+    try {
+      final out = await CloudCacheSyncService.push(
+        filePath: filePath,
+        settings: _cloudCacheSettings,
+      );
+      String? lastAt;
+      String summary;
+      if (out.ok && out.state == 'uploaded') {
+        summary = '$code 缓存已上传 GitHub（${out.rel}）';
+        lastAt = DateTime.now().toIso8601String();
+      } else if (out.skipped) {
+        summary = '$code 缓存云端已是最新，跳过';
+        lastAt = DateTime.now().toIso8601String();
+      } else {
+        summary = '$code 缓存上传未成功（${out.state}）：${out.message}';
+      }
+      _msgHistory.append('云同步：$summary');
+      if (!mounted) return;
+      setState(() {
+        _cloudCacheSettings = _cloudCacheSettings.copyWith(
+          lastSyncAt: lastAt ?? _cloudCacheSettings.lastSyncAt,
+          lastSyncOk: out.ok,
+          lastSyncSummary: summary,
+        );
+      });
+      unawaited(CloudCacheSettingsStore.save(_dataRoot, _cloudCacheSettings));
+    } catch (e) {
+      _msgHistory.append('云同步失败（不影响本地）：$e');
+    }
   }
 
   /// 设置页展示用：把缓存绝对路径压成相对 `a_Data` 的短路径。
@@ -3524,6 +3581,50 @@ class _KlineHomePageState extends State<KlineHomePage>
     }
   }
 
+  /// 云端缓存优先：查 GitHub 上是否有同代码/周期/区间的缓存，命中则下载并解析。
+  /// 返回 null = 未命中/关闭/失败，调用方照常走原加载路径；绝不抛错阻断。
+  Future<List<KlineBar>?> _tryLoadBarsFromCloud({
+    required String code,
+    required String period,
+    required String begin,
+    required String end,
+  }) async {
+    if (!_cloudCacheSettings.enabled || code == 'test') return null;
+    if (!CloudCacheSyncService.available) return null;
+    final rel = KlineCacheStore.pathFor(
+      dataRoot: _dataRoot,
+      code: code,
+      period: period,
+      begin: begin,
+      end: end,
+    );
+    try {
+      final pull = await CloudCacheSyncService.pull(
+        filePath: rel,
+        settings: _cloudCacheSettings,
+      );
+      if (!pull.ok || pull.absent || pull.state == 'git_fetch_failed') {
+        if (pull.message.isNotEmpty) {
+          _msgHistory.append('云缓存查询未命中：$code ${pull.state}');
+        }
+        return null;
+      }
+      final f = File(rel);
+      if (!f.existsSync()) return null;
+      final bars = CloudCacheSyncService.parseCacheCsv(
+        await f.readAsString(),
+      );
+      if (bars.isEmpty) return null;
+      _msgHistory.append(
+        '云缓存命中：$code ${_periods[period] ?? period} ${bars.length} 根（GitHub）',
+      );
+      return bars;
+    } catch (e) {
+      _msgHistory.append('云缓存加载失败，回落本地/协议：$e');
+      return null;
+    }
+  }
+
   Future<void> _loadKlines() async {
     final code = _selectedCode;
     if (code == null) {
@@ -3551,8 +3652,26 @@ class _KlineHomePageState extends State<KlineHomePage>
     TickQuality? quality;
     List<KlineBar> bars = const [];
     var srcHint = '';
+    // 2026-12-15：云端缓存优先——同代码/周期/区间的缓存若已同步到 GitHub，
+    // 先拉到本地并直接读取，支持离线；未命中则回落原加载路径。
+    final cloudBars = await _tryLoadBarsFromCloud(
+      code: code,
+      period: _period,
+      begin: _fmtDateTime(_beginDate),
+      end: _fmtDateTime(_endDate),
+    );
     try {
-      if (_useTelegramDaily) {
+      if (cloudBars != null && cloudBars.isNotEmpty) {
+        bars = cloudBars;
+        quality = const TickQuality(
+          source: 'cloud',
+          skipPrompts: true,
+          hasBuy: true,
+          hasSell: true,
+          hasNeutral: true,
+        );
+        srcHint = '（GitHub 云缓存）';
+      } else if (_useTelegramDaily) {
         try {
           final tg = TelegramDataSource(
             settings: _telegramSettings,
@@ -5670,6 +5789,32 @@ class _KlineHomePageState extends State<KlineHomePage>
                 if (mounted) setState(() {});
               }());
             },
+      cloudSyncEnabled: _cloudCacheSettings.enabled,
+      onCloudSyncEnabled: _busy
+          ? null
+          : (v) {
+              unawaited(() async {
+                final next = _cloudCacheSettings.copyWith(enabled: v);
+                if (mounted) setState(() => _cloudCacheSettings = next);
+                await CloudCacheSettingsStore.save(_dataRoot, next);
+                _msgHistory.append('缓存云同步=${v ? "开" : "关"}');
+              }());
+            },
+      cloudProxy: _cloudCacheSettings.proxy,
+      onCloudProxySubmitted: _busy
+          ? null
+          : (v) {
+              unawaited(() async {
+                final next = _cloudCacheSettings.copyWith(proxy: v);
+                if (mounted) setState(() => _cloudCacheSettings = next);
+                await CloudCacheSettingsStore.save(_dataRoot, next);
+                _msgHistory.append('云同步代理=${v.isEmpty ? "进程环境" : v}');
+              }());
+            },
+      cloudSyncLine: _cloudCacheSettings.hasHistory
+          ? '${_cloudCacheSettings.lastSyncOk ? "✓" : "✗"} '
+              '${_cloudCacheSettings.lastSyncSummary}'
+          : '',
     );
   }
 
