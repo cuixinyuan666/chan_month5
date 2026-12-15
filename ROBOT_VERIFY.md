@@ -108,7 +108,7 @@ powershell -NoProfile -File CHAN_RUST/scripts/robot_verify_agent_finish.ps1 -NoC
 | `jiyou_keypoint_20261001` | **计优**（关键点位指标统计）2026-10-01 批次 | **是** |
 | **`e2e_20261010`** | **本轮 E2E**（S3 当下性 + 线型签名 + 工程治理），见下节 | **是** |
 | **`early_dynamic_20261105`** | **层级早生成动态单元**（预锚）2026-11-05 批次，见下节 | **是** |
-| **`chip_base_20261215`** | **筹码全历史底座专项**（默认 listing / test 股底座 / 同周期 / 负下标拼接）2026-12-15，见下节 | 否 |
+| **`chip_base_20261215`** | **筹码全历史底座 + 直方图显示优化专项**（默认 listing / test 股底座 / 同周期 / 负下标拼接 / 可见价段重采样）2026-12-15，见下节 | 否 |
 
 - 注册表：`lib/robot_verify/robot_verify_registry.dart`
 - 能力开关：`lib/robot_verify/robot_verify_suite_meta.dart`（`continuousStepFreeze: true` 时自动挂载 `continuous_step_freeze` 阶段）
@@ -139,14 +139,14 @@ powershell -NoProfile -File CHAN_RUST/scripts/robot_verify_agent_finish.ps1 -NoC
 
 无 `a_Data/002003` 时阶段 2/3 `skipped`（`skipReason: no_verify_data`），总评仍可通过。
 
-### 筹码全历史底座专项套件（`chip_base_20261215` · 2026-12-15 增补）
+### 筹码全历史底座与直方图显示优化专项套件（`chip_base_20261215` · 2026-12-15 增补）
 
-> 本套件因 2026-12-15 筹码口径改动而新建：**旧通用套件不覆盖本轮改动**，按本文硬性要求必须专项适配。
+> 本套件因 2026-12-15 筹码口径改动而新建，同日追加「直方图显示优化」专项断言：**旧通用套件不覆盖本轮改动**，按本文硬性要求必须专项适配。
 
 | 阶段 | id | 验什么 |
 |------|----|--------|
-| 1 | `flutter_test_chip_base` | `chip_config_test.dart`（默认 listing / JSON 往返 / 旧配置回退）+ `chenhao_chip_compute_test.dart`（负下标底座 / 未来根不改写历史快照）+ `agent_api/agent_api_config_test.dart`（chip_base_mode 落地）。**不纳入** `chip_profile_test.dart`：其 2 条 catalog 断言在 HEAD 即失败、与本轮底座改动无关，负下标覆盖已由阶段 2 硬断言完整承接。 |
-| 2 | `inprocess_chip_base` | 12 条硬断言：①默认 baseMode=listing；②旧 JSON 缺键回退 listing；③底座(负idx)参与累计 `cutoff=0` 总量=610；④`cutoff=1` 不含未来根总量=630；⑤区间口径对照只含 10；⑥陈浩吃负下标底座且未来根不改写 idx=0 快照；⑦底座缓存键按周期独立；⑧底座无 bins 三角兜底；⑨云同步设置默认开启 + JSON 往返；⑩云缓存 6 列 CSV 解析按时间排序并 idx 重排；⑪直方图档数配置默认 200、越界夹取 32..200；⑫档数变化触发陈浩缓存重建（48/160 档生效）。 |
+| 1 | `flutter_test_chip_base` | `chip_config_test.dart`（默认 listing / JSON 往返 / 旧配置回退）+ `chenhao_chip_compute_test.dart`（负下标底座 / 未来根不改写历史快照）+ `chip_histogram_painter_test.dart`（直方图可见价段重采样 / 拉伸 gamma / 红绿分色与价签槽像素断言）+ `agent_api/agent_api_config_test.dart`（chip_base_mode 落地）。**不纳入** `chip_profile_test.dart`：其 2 条 catalog 断言在 HEAD 即失败、与本轮底座改动无关，负下标覆盖已由阶段 2 硬断言完整承接。 |
+| 2 | `inprocess_chip_base` | 15 条硬断言：①默认 baseMode=listing；②旧 JSON 缺键回退 listing；③底座(负idx)参与累计 `cutoff=0` 总量=610；④`cutoff=1` 不含未来根总量=630；⑤区间口径对照只含 10；⑥陈浩吃负下标底座且未来根不改写 idx=0 快照；⑦底座缓存键按周期独立；⑧底座无 bins 三角兜底；⑨云同步设置默认开启 + JSON 往返；⑩云缓存 6 列 CSV 解析按时间排序并 idx 重排；⑪直方图档数配置默认 200、越界夹取 32..200；⑫档数驱动可见价段重采样（40/200 条、条数有限且非零）；⑬远端历史大筹码（30 元 1e9）不压扁可见柱、剖面不退化为整块色块（峰位/非零柱/拉伸比例范围）。 |
 
 连续单步对拍**不挂载**（`continuousStepFreeze: false`）——该阶段验缠论结构冻结，与本轮筹码改动无关。
 

@@ -1,8 +1,10 @@
-/// 筹码全历史底座专项套件（2026-12-15）。
+/// 筹码全历史底座 + 直方图显示优化专项套件（2026-12-15）。
 ///
 /// 适配本轮代码改动：默认口径改 listing、放开 test 股底座、底座同周期化、
-/// 负下标拼接只喂筹码计算。旧通用套件（e2e_20261010 等）不覆盖这些逻辑，
-/// 因此单独建套件，把本轮改动点写成 in-process 硬断言。
+/// 负下标拼接只喂筹码计算；**直方图改用与「筹码分布·峰线」同源细价桶，
+/// 按可见价段重采样成 histogramBins 条（不再按全历史档高糊成整块）**。
+/// 旧通用套件（e2e_20261010 等）不覆盖这些逻辑，因此单独建套件并持续追加，
+/// 把本轮改动点写成 in-process 硬断言。
 import 'package:chan_kline/compute/chip_profile_compute.dart';
 import 'package:chan_kline/settings/cloud_cache_settings_store.dart';
 import 'package:chan_kline/sync/cloud_cache_sync_service.dart';
@@ -30,6 +32,7 @@ Future<RobotVerifyPhase> runChipBaseFlutterTestPhase({
     testPathArgs: [
       'test/chip_config_test.dart',
       'test/chenhao_chip_compute_test.dart',
+      'test/chip_histogram_painter_test.dart',
       'test/agent_api/agent_api_config_test.dart',
     ],
   );
@@ -210,7 +213,7 @@ Future<RobotVerifyPhase> runChipBaseInProcessPhase() async {
       '2024/01/03 10:00,10,11,9,10.5,100\n'
       '2024/01/02 10:00,9,10,8,9.5,80\n';
   final cloudBars = CloudCacheSyncService.parseCacheCsv(csvText);
-  // 9) 直方图档数可调：默认 200、越界夹取、档数变化重建缓存。
+  // 9) 直方图档数可调：默认 200、越界夹取。
   final binsDefault = const ChipConfig().histogramBins;
   final binsLow = ChipConfig.fromJson({'histogramBins': 10}).histogramBins;
   final binsHigh = ChipConfig.fromJson({'histogramBins': 999}).histogramBins;
@@ -220,14 +223,88 @@ Future<RobotVerifyPhase> runChipBaseInProcessPhase() async {
     binsDefault == 200 && binsLow == 32 && binsHigh == 200 && binsMid == 96,
     {'default': binsDefault, 'low': binsLow, 'high': binsHigh, 'mid': binsMid},
   );
-  final hbShort = ChenhaoSeriesCache.of(withBase, bins: 48);
-  final hbLong = ChenhaoSeriesCache.of(withBase, bins: 160);
-  final hbShortLen = hbShort.atIdx(0)?.chipBins?.length ?? 0;
-  final hbLongLen = hbLong.atIdx(0)?.chipBins?.length ?? 0;
+  // 10) 本轮显示优化：直方图按可见价段重采样成档数条，历史远端大筹码区不得压扁可见柱。
+  final histPrices = <double>[];
+  final histMass = <double>[];
+  for (var k = 120; k < 180; k++) {
+    final p = k * 0.01;
+    final t = 10.0 + 9.0 * (1.0 - ((p - 1.5).abs() / 0.3).clamp(0.0, 1.0));
+    histPrices.add(p);
+    histMass.add(t);
+  }
+  histPrices.add(30.0);
+  histMass.add(1e9);
+  final histProfile = ChipProfileData(
+    profileId: 'hist_visible_resample',
+    cutoffX: 0,
+    bucketStep: 0.01,
+    prices: histPrices,
+    s: List<double>.filled(histPrices.length, 0),
+    b: histMass,
+    w: List<double>.filled(histPrices.length, 0),
+    total: histMass,
+    maxTotal: 1e9,
+  );
+  final h40 = ChipHistogramPainter.sampleVisibleBars(
+    profile: histProfile,
+    priceMin: 0.5,
+    priceMax: 2.0,
+    bins: 40,
+  );
+  final h200 = ChipHistogramPainter.sampleVisibleBars(
+    profile: histProfile,
+    priceMin: 0.5,
+    priceMax: 2.0,
+    bins: 200,
+  );
+  var peak40 = 0.0;
+  var peakIdx40 = -1;
+  var nonZero40 = 0;
+  for (var i = 0; i < h40.length; i++) {
+    if (h40[i] > 0) nonZero40++;
+    if (h40[i] > peak40) {
+      peak40 = h40[i];
+      peakIdx40 = i;
+    }
+  }
+  final ratios40 = ChipHistogramPainter.stretchRatios(h40, 5);
+  var minRatio40 = 1.0;
+  var maxRatio40 = 0.0;
+  var strongBars = 0;
+  for (final r in ratios40) {
+    if (r > maxRatio40) maxRatio40 = r;
+    if (r > 0.2) strongBars++;
+    if (r > 0 && r < minRatio40) minRatio40 = r;
+  }
   check(
-    'histogram_bins_rebuild_cache',
-    hbShortLen == 48 && hbLongLen == 160,
-    {'bins48': hbShortLen, 'bins160': hbLongLen},
+    'histogram_bins_drive_visible_resample',
+    h40.length == 40 &&
+        h200.length == 200 &&
+        h40.every((v) => v.isFinite) &&
+        h200.any((v) => v > 0),
+    {
+      'len40': h40.length,
+      'len200': h200.length,
+      'peak40': peak40,
+      'note': '数据与峰线同源细桶；可见价段重采样成 histogramBins 条',
+    },
+  );
+  check(
+    'histogram_visible_resample_ignores_far_history',
+    peakIdx40 >= 24 &&
+        peakIdx40 <= 28 &&
+        nonZero40 >= 8 &&
+        strongBars >= 6 &&
+        (maxRatio40 - 1.0).abs() < 1e-9 &&
+        minRatio40 < 0.85,
+    {
+      'peakIdx40': peakIdx40,
+      'nonZero40': nonZero40,
+      'strongBars': strongBars,
+      'minRatio40': minRatio40,
+      'maxRatio40': maxRatio40,
+      'note': '30 元远端 1e9 筹码不参与可见段归一；不应退化成整块色块',
+    },
   );
 
   check(
