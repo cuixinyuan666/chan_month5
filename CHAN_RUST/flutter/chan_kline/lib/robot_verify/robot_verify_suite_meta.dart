@@ -30,6 +30,11 @@ const Map<String, RobotVerifySuiteMeta> kRobotVerifySuiteMetas = {
     id: 'early_dynamic_20261105',
     continuousStepFreeze: true,
   ),
+  // 2026-12-15 筹码全历史底座专项（不挂连续单步：与筹码改动无关）
+  'chip_base_20261215': RobotVerifySuiteMeta(
+    id: 'chip_base_20261215',
+    continuousStepFreeze: false,
+  ),
 };
 
 RobotVerifySuiteMeta? metaForSuite(String suiteId) =>

@@ -1,4 +1,5 @@
 import 'robot_verify_model.dart';
+import 'suites/chip_base_20261215.dart';
 import 'suites/early_dynamic_20261105.dart';
 import 'suites/e2e_20261010.dart';
 import 'suites/indicator_search_opt_20260930.dart';
@@ -38,6 +39,11 @@ Future<List<RobotVerifyPhase>> runRobotVerifySuitePhases({
           await runKnLinesFlutterTestPhase(klineRoot: klineRoot),
         await runKnLines20261203InProcess(klineRoot: klineRoot),
       ];
+    case kChipBase20261215SuiteId:
+      return runChipBase20261215Phases(
+        klineRoot: klineRoot,
+        skipFlutterTest: skipFlutterTest,
+      );
     default:
       return [
         RobotVerifyPhase(
