@@ -1653,6 +1653,7 @@ class _KlineHomePageState extends State<KlineHomePage>
   Future<void> _updateChipConfig(ChipConfig cfg) async {
     final stepChanged =
         (cfg.bucketStep - _chipConfig.bucketStep).abs() > 1e-12;
+    final binsChanged = cfg.histogramBins != _chipConfig.histogramBins;
     final rankChanged = cfg.peakRankSpatialConfig.schemeId !=
             _chipConfig.peakRankSpatialConfig.schemeId ||
         cfg.peakRankVolumeConfig.schemeId !=
@@ -1675,7 +1676,7 @@ class _KlineHomePageState extends State<KlineHomePage>
       );
       return;
     }
-    if (stepChanged || rankChanged) {
+    if (stepChanged || binsChanged || rankChanged) {
       _clearChipCaches();
       if (_hasSession && _stepIdx >= 0 && _visibleBars.isNotEmpty) {
         _ingestAllChipPeakSchemes(
@@ -1930,6 +1931,22 @@ class _KlineHomePageState extends State<KlineHomePage>
     _updateTickDistConfig(_tickDistConfig.copyWith(bucketStep: v));
     _panelUi(() {}, sheetSetState: sheetSetState);
     _msgHistory.append('筹码/笔数分布桶宽=${v.toStringAsFixed(2)}');
+  }
+
+  /// 设置页提交「筹码直方图档数」：整数 32~200，越界夹取，变化即清陈浩缓存。
+  void _applyHistogramBinsFromSettings(
+    String text, {
+    StateSetter? sheetSetState,
+  }) {
+    final raw = int.tryParse(text.trim());
+    if (raw == null) {
+      _showSnack('直方图档数无效：请输入 32~200 的整数');
+      return;
+    }
+    final v = raw.clamp(kMinHistogramBins, kMaxHistogramBins);
+    _updateChipConfig(_chipConfig.copyWith(histogramBins: v));
+    _panelUi(() {}, sheetSetState: sheetSetState);
+    _msgHistory.append('筹码直方图档数=$v（越大柱子越细）');
   }
 
   @override
@@ -5724,6 +5741,13 @@ class _KlineHomePageState extends State<KlineHomePage>
         text,
         sheetSetState: sheetSetState,
       ),
+      histogramBins: _chipConfig.histogramBins,
+      onHistogramBinsSubmitted: _busy
+          ? null
+          : (text) => _applyHistogramBinsFromSettings(
+                text,
+                sheetSetState: sheetSetState,
+              ),
       onMath: _busy ? null : () { _editMathIndicatorParams(); },
       onMathHelp: _showMathIndicatorHelp,
       backtestOpen: _backtestPanelOpen,

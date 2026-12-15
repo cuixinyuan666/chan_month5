@@ -131,6 +131,9 @@ build_launch_user.*
 a_Data/tmp_build_launch_*.ps1
 
 CHAN_RUST/flutter/chan_kline/.chan_theme_settings.json
+# 缓存云同步的本机偏好（开关/代理/同步状态），含本机代理地址，不入库
+.chan_cloud_cache_settings.json
+CHAN_RUST/flutter/chan_kline/.chan_cloud_cache_settings.json
 
 # Flutter iOS/macOS local generated files (machine-specific SDK path; flutter regenerates)
 CHAN_RUST/flutter/chan_kline/ios/Flutter/ephemeral/

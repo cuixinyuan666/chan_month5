@@ -12,8 +12,14 @@ import '../models/kline_bar.dart';
 class ChenhaoChip {
   ChenhaoChip._();
 
-  /// 价格分档上限。区间变宽时把旧档重新并进这 96 档，避免每根 K 无界涨内存。
-  static const maxBins = 96;
+  /// 价格分档上限。区间变宽时把旧档重新并进这些档，避免每根 K 无界涨内存。
+  /// 2026-12-15：96→200，全历史底座拉大价格跨度后保持每档够细、柱子不过粗。
+  static const maxBins = 200;
+  /// 档数可调范围（设置页「筹码直方图档数」）。档数越多柱子越细、内存越高。
+  static const minBins = 32;
+  /// 把设置值夹到 [minBins, maxBins]。
+  static int clampBins(int n) =>
+      n < minBins ? minBins : (n > maxBins ? maxBins : n);
 
   /// 「近一年」按时间戳往回一个自然年，不写死 250 根。
   static const yearMs = 365.25 * 24 * 3600 * 1000;
@@ -42,7 +48,7 @@ class ChenhaoChip {
   static const noteK0 =
       '只挂在 K0 原始成交 K 上，不套到 K1 及以上的合并 K。';
   static const noteBins =
-      '价格只分 96 档。区间变宽时旧档会重新并进去，不是指南针那种无限细的横向直方图。';
+      '价格只分 200 档。区间变宽时旧档会重新并进去，不是指南针那种无限细的横向直方图。';
   static const noteNoCapital =
       'K 线没有流通股本。筹码衰减用「近一个自然年成交量之和」当流通量替身：'
       '当根量 / 这一年的量。历史不够一年，就用已经走出的全部量。一年按时间戳往回 365 天，不写死 250 根。';
@@ -447,6 +453,8 @@ class ChenhaoSeriesCache {
   static double _lastClose = 0;
   static _ChenhaoEngine? _engine;
   static Map<int, ChenhaoSnap> _snaps = {};
+  /// 当前引擎所用档数；设置变更时与目标不符即重建。
+  static int _bins = ChenhaoChip.maxBins;
 
   static void clear() {
     _ident = 0;
@@ -456,10 +464,14 @@ class ChenhaoSeriesCache {
     _lastClose = 0;
     _engine = null;
     _snaps = {};
+    _bins = ChenhaoChip.maxBins;
   }
 
-  static ChenhaoSeries of(List<KlineBar> bars) {
+  /// [bins] 为设置的目标档数（64~200）；变化时清缓存重建。
+  static ChenhaoSeries of(List<KlineBar> bars, {int bins = ChenhaoChip.maxBins}) {
     if (bars.isEmpty) return ChenhaoSeries.empty;
+    final wantBins = ChenhaoChip.clampBins(bins);
+    if (_engine != null && wantBins != _bins) clear();
     final ident = identityHashCode(bars);
     final first = bars.first;
     final canExtend = _engine != null &&
@@ -470,7 +482,8 @@ class ChenhaoSeriesCache {
         bars[_built - 1].timeMs == _lastMs &&
         bars[_built - 1].close == _lastClose;
     if (!canExtend) {
-      _engine = _ChenhaoEngine();
+      _engine = _ChenhaoEngine(bins: wantBins);
+      _bins = wantBins;
       _snaps = {};
       _ident = ident;
       _firstMs = first.timeMs;
@@ -774,7 +787,14 @@ class _VwapWin {
 }
 
 class _ChenhaoEngine {
-  final List<double> bins = List<double>.filled(ChenhaoChip.maxBins, 0);
+  _ChenhaoEngine({int bins = ChenhaoChip.maxBins})
+      : _n = ChenhaoChip.clampBins(bins),
+        bins = List<double>.filled(ChenhaoChip.clampBins(bins), 0),
+        prevBins = List<double>.filled(ChenhaoChip.clampBins(bins), 0);
+
+  /// 本次引擎实际档数（设置页可调，[minBins, maxBins]）。
+  final int _n;
+  final List<double> bins;
   double edge = 0;
   double width = 0;
   bool ready = false;
@@ -796,7 +816,7 @@ class _ChenhaoEngine {
   double? cycInf;
 
   /// 上一根结束时的分布（博弈K线本体按书里「前日的筹码分布」算，不用当根自己）。
-  List<double> prevBins = List<double>.filled(ChenhaoChip.maxBins, 0);
+  List<double> prevBins;
   double prevEdge = 0;
   double prevWidth = 0;
   double prevTotal = 0;
@@ -884,19 +904,19 @@ class _ChenhaoEngine {
   void _ensureCover(double low, double high) {
     if (!ready || width <= 0) {
       final span = math.max(high - low, math.max(low.abs(), 1) * 0.01);
-      width = span / ChenhaoChip.maxBins;
+      width = span / _n;
       if (width <= 0) width = 0.01;
       edge = low;
       ready = true;
       return;
     }
-    final curHi = edge + width * ChenhaoChip.maxBins;
+    final curHi = edge + width * _n;
     if (low >= edge && high <= curHi) return;
     final newLo = math.min(edge, low);
     final newHi = math.max(curHi, high);
-    var newW = (newHi - newLo) / ChenhaoChip.maxBins;
+    var newW = (newHi - newLo) / _n;
     if (newW <= 0) newW = width;
-    final next = List<double>.filled(ChenhaoChip.maxBins, 0);
+    final next = List<double>.filled(_n, 0);
     for (var i = 0; i < bins.length; i++) {
       final mass = bins[i];
       if (mass <= 0) continue;

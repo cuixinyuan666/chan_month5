@@ -7197,7 +7197,7 @@ class _KlineCompositePainter extends CustomPainter {
     double slotW,
   ) {
     if (bars.isEmpty) return;
-    final series = ChenhaoSeriesCache.of(chipBars ?? bars);
+    final series = ChenhaoSeriesCache.of(chipBars ?? bars, bins: chipConfig.histogramBins);
     const colors = <Color>[
       Color(0xFFEAB308),
       Color(0xFF22C55E),
@@ -10475,7 +10475,7 @@ class _KlineCompositePainter extends CustomPainter {
     List<SubChartIndicator> picked,
   ) {
     if (bars.isEmpty || picked.isEmpty || innerH <= 0) return;
-    final series = ChenhaoSeriesCache.of(chipBars ?? bars);
+    final series = ChenhaoSeriesCache.of(chipBars ?? bars, bins: chipConfig.histogramBins);
     final n = picked.length;
     final gap = n > 1 ? 2.0 : 0.0;
     final bandH = math.max(6.0, (innerH - gap * (n - 1)) / n);
@@ -10689,7 +10689,7 @@ class _KlineCompositePainter extends CustomPainter {
         ? visible[ci].idx
         : _stepAsOfBarIdx;
     if (barIdx == null) return;
-    final snap = ChenhaoSeriesCache.of(chipBars ?? bars).atIdx(barIdx);
+    final snap = ChenhaoSeriesCache.of(chipBars ?? bars, bins: chipConfig.histogramBins).atIdx(barIdx);
     final bins = snap?.chipBins;
     final edge = snap?.chipEdge;
     final step = snap?.chipWidth;

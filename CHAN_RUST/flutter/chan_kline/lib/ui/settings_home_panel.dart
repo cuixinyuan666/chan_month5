@@ -77,6 +77,8 @@ class SettingsHomePanel extends StatelessWidget {
     required this.onPeak,
     required this.bucketStep,
     required this.onBucketSubmitted,
+    this.histogramBins = 200,
+    this.onHistogramBinsSubmitted,
     required this.onMath,
     required this.onMathHelp,
     required this.backtestOpen,
@@ -186,6 +188,9 @@ class SettingsHomePanel extends StatelessWidget {
   final ValueChanged<bool>? onPeak;
   final double bucketStep;
   final ValueChanged<String> onBucketSubmitted;
+  /// 陈浩直方图档数（32..200，越大柱子越细）。
+  final int histogramBins;
+  final ValueChanged<String>? onHistogramBinsSubmitted;
   final VoidCallback? onMath;
   final VoidCallback onMathHelp;
   final bool backtestOpen;
@@ -662,6 +667,13 @@ class SettingsHomePanel extends StatelessWidget {
         step: bucketStep,
         enabled: !busy,
         onSubmit: onBucketSubmitted,
+      ),
+      SettingsCommitField(
+        label: '筹码直方图档数',
+        value: '$histogramBins',
+        enabled: !busy && onHistogramBinsSubmitted != null,
+        onSubmit: onHistogramBinsSubmitted ?? (_) {},
+        helper: '整数 32~200，越大柱子越细（全历史底座撑大价格跨度时更均匀）；回车或点到外面生效',
       ),
       const SettingsGroupLabel('数学指标'),
       SettingsLinkRow(

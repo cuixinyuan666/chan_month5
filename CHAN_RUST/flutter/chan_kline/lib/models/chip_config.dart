@@ -28,6 +28,13 @@ ChipBaseMode chipBaseModeFromJson(Map<String, dynamic>? json) {
   );
 }
 
+/// 直方图档数范围（与 ChenhaoChip.minBins/maxBins 对齐，避免 models 反向依赖 compute）。
+const int kMinHistogramBins = 32;
+const int kMaxHistogramBins = 200;
+int _clampHistogramBins(int n) =>
+    n < kMinHistogramBins ? kMinHistogramBins
+    : (n > kMaxHistogramBins ? kMaxHistogramBins : n);
+
 /// 配置反序列化兼容：新版读 peakLineMode；旧版 peakLineDashed(bool) 映射
 /// true→dashed、false→solid；两者皆无则默认 bySign。
 PeakLineMode peakLineModeFromJson(Map<String, dynamic>? json) {
@@ -49,6 +56,7 @@ class ChipConfig {
     this.enabled = false,
     this.baseMode = ChipBaseMode.listing,
     this.bucketStep = 0.01,
+    this.histogramBins = 200,
     this.stretchLevel = 5,
     this.peakRankMode = PeakRankMode.spatial,
     this.maxOuterRank = 5,
@@ -68,8 +76,10 @@ class ChipConfig {
   final bool enabled;
   /// 筹码累计口径：当前区间 / 上市日起全历史底座。
   final ChipBaseMode baseMode;
-  /// 价格桶宽（元）
+  /// 价格桶宽（元）——峰线/笔数分布用。
   final double bucketStep;
+  /// 陈浩筹码直方图档数（32..200，越大柱子越细）——主图「筹码分布直方图」用。
+  final int histogramBins;
   /// 对比度拉伸 1..20
   final int stretchLevel;
   /// 筹码峰编号：空间序 / 量级序（与笔数峰共用；纯量级已拆为主图独立指标）
@@ -128,6 +138,7 @@ class ChipConfig {
     bool? enabled,
     ChipBaseMode? baseMode,
     double? bucketStep,
+    int? histogramBins,
     int? stretchLevel,
     PeakRankMode? peakRankMode,
     int? maxOuterRank,
@@ -146,6 +157,7 @@ class ChipConfig {
       enabled: enabled ?? this.enabled,
       baseMode: baseMode ?? this.baseMode,
       bucketStep: bucketStep ?? this.bucketStep,
+      histogramBins: histogramBins ?? this.histogramBins,
       stretchLevel: stretchLevel ?? this.stretchLevel,
       peakRankMode: peakRankMode ?? this.peakRankMode,
       maxOuterRank: maxOuterRank ?? this.maxOuterRank,
@@ -166,6 +178,7 @@ class ChipConfig {
         'enabled': enabled,
         'baseMode': baseMode.name,
         'bucketStep': bucketStep,
+        'histogramBins': histogramBins,
         'stretchLevel': stretchLevel,
         'peakRankMode': peakRankMode.name,
         'maxOuterRank': maxOuterRank,
@@ -183,6 +196,8 @@ class ChipConfig {
       enabled: json['enabled'] as bool? ?? false,
       baseMode: chipBaseModeFromJson(json),
       bucketStep: (json['bucketStep'] as num?)?.toDouble() ?? 0.01,
+      histogramBins: _clampHistogramBins(
+          (json['histogramBins'] as num?)?.toInt() ?? 200),
       stretchLevel: (json['stretchLevel'] as num?)?.toInt() ?? 5,
       peakRankMode: PeakRankConfig.fromJson(json).mode,
       maxOuterRank: (json['maxOuterRank'] as num?)?.toInt() ?? 5,
@@ -201,6 +216,7 @@ class ChipConfig {
       other.enabled == enabled &&
       other.baseMode == baseMode &&
       other.bucketStep == bucketStep &&
+      other.histogramBins == histogramBins &&
       other.stretchLevel == stretchLevel &&
       other.peakRankMode == peakRankMode &&
       other.maxOuterRank == maxOuterRank &&
@@ -220,6 +236,7 @@ class ChipConfig {
         enabled,
         baseMode,
         bucketStep,
+        histogramBins,
         stretchLevel,
         peakRankMode,
         maxOuterRank,

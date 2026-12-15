@@ -26,4 +26,12 @@ void main() {
         const ChipConfig().copyWith(baseMode: ChipBaseMode.range).toJson();
     expect(ChipConfig.fromJson(json).baseMode, ChipBaseMode.range);
   });
+
+  test('直方图档数默认 200、JSON 往返、越界夹取 32..200', () {
+    expect(const ChipConfig().histogramBins, 200);
+    final c = const ChipConfig().copyWith(histogramBins: 96);
+    expect(ChipConfig.fromJson(c.toJson()).histogramBins, 96);
+    expect(ChipConfig.fromJson({'histogramBins': 10}).histogramBins, 32);
+    expect(ChipConfig.fromJson({'histogramBins': 999}).histogramBins, 200);
+  });
 }
