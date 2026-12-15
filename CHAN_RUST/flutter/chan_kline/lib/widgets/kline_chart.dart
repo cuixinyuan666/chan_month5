@@ -153,6 +153,7 @@ class KlineChart extends StatefulWidget {
   const KlineChart({
     super.key,
     required this.bars,
+    this.chipBars,
     this.period = 'tick',
     required this.combineFrames,
     required this.k0ConfirmSignals,
@@ -251,6 +252,9 @@ class KlineChart extends StatefulWidget {
   });
 
   final List<KlineBar> bars;
+  /// 筹码专用 bars：全历史底座（负下标）+ 当前区间；null=与 [bars] 相同。
+  /// 只喂筹码直方图/峰线/陈浩副图，不改主图坐标、缠论与笔数分布。
+  final List<KlineBar>? chipBars;
   /// 加载周期键（tick=分笔画点；其它画蜡烛）
   final String period;
   final List<KlineCombineFrame> combineFrames;
@@ -1423,7 +1427,7 @@ class _KlineChartState extends State<KlineChart> {
         widget.chipConfig.enabled) {
       unawaited(
         ChipProfileCompute.warmUpInBackground(
-          widget.bars,
+          widget.chipBars ?? widget.bars,
           bucketStep: widget.chipConfig.bucketStep,
         ),
       );
@@ -2057,7 +2061,7 @@ class _KlineChartState extends State<KlineChart> {
     final cut = asOf ?? bar.idx;
     final step = widget.chipConfig.bucketStep;
     final chipProfile = ChipProfileCompute.compute(
-      bars: widget.bars,
+      bars: widget.chipBars ?? widget.bars,
       cutoffX: cut,
       bucketStep: step,
     );
@@ -3427,6 +3431,7 @@ class _KlineChartState extends State<KlineChart> {
         _KlineCompositePainter paintLayer(_ChartPaintLayer layer) =>
             _KlineCompositePainter(
               bars: widget.bars,
+              chipBars: widget.chipBars,
               period: widget.period,
               tickIdleYinYang: _tickIdleYinYang,
               combineFrames: _effectiveK0CombineFrames,
@@ -3959,6 +3964,7 @@ DisplayBuildingLine _asSolidDisplayLine(DisplayBuildingLine line) {
 class _KlineCompositePainter extends CustomPainter {
   _KlineCompositePainter({
     required this.bars,
+    this.chipBars,
     this.period = 'tick',
     this.tickIdleYinYang = false,
     required this.combineFrames,
@@ -4037,6 +4043,8 @@ class _KlineCompositePainter extends CustomPainter {
   /// 分层绘制：底图/筹码/十字 独立 shouldRepaint（计算口径不变）
   final _ChartPaintLayer layer;
   final List<KlineBar> bars;
+  /// 筹码专用 bars（底座 + 区间）；null=与 [bars] 相同。
+  final List<KlineBar>? chipBars;
   final String period;
   /// 分笔刚进图、尚未操作：画稍小阴阳鱼。
   final bool tickIdleYinYang;
@@ -4237,7 +4245,7 @@ class _KlineCompositePainter extends CustomPainter {
         );
       } else if (showChip) {
         final profile = ChipProfileCompute.compute(
-          bars: bars,
+          bars: chipBars ?? bars,
           cutoffX: cut,
           bucketStep: chipConfig.bucketStep,
         );
@@ -7189,7 +7197,7 @@ class _KlineCompositePainter extends CustomPainter {
     double slotW,
   ) {
     if (bars.isEmpty) return;
-    final series = ChenhaoSeriesCache.of(bars);
+    final series = ChenhaoSeriesCache.of(chipBars ?? bars);
     const colors = <Color>[
       Color(0xFFEAB308),
       Color(0xFF22C55E),
@@ -10467,7 +10475,7 @@ class _KlineCompositePainter extends CustomPainter {
     List<SubChartIndicator> picked,
   ) {
     if (bars.isEmpty || picked.isEmpty || innerH <= 0) return;
-    final series = ChenhaoSeriesCache.of(bars);
+    final series = ChenhaoSeriesCache.of(chipBars ?? bars);
     final n = picked.length;
     final gap = n > 1 ? 2.0 : 0.0;
     final bandH = math.max(6.0, (innerH - gap * (n - 1)) / n);
@@ -10681,7 +10689,7 @@ class _KlineCompositePainter extends CustomPainter {
         ? visible[ci].idx
         : _stepAsOfBarIdx;
     if (barIdx == null) return;
-    final snap = ChenhaoSeriesCache.of(bars).atIdx(barIdx);
+    final snap = ChenhaoSeriesCache.of(chipBars ?? bars).atIdx(barIdx);
     final bins = snap?.chipBins;
     final edge = snap?.chipEdge;
     final step = snap?.chipWidth;
@@ -12138,6 +12146,7 @@ class _KlineCompositePainter extends CustomPainter {
         oldDelegate.priceRange.min != priceRange.min ||
         oldDelegate.priceRange.max != priceRange.max;
     final dataChanged = oldDelegate.bars != bars ||
+        oldDelegate.chipBars != chipBars ||
         oldDelegate.period != period ||
         oldDelegate.tickIdleYinYang != tickIdleYinYang ||
         oldDelegate.combineFrames != combineFrames ||

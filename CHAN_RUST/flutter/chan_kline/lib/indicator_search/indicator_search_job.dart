@@ -38,6 +38,7 @@ class IndicatorSearchJobParams {
     required this.mathConfig,
     required this.chipConfig,
     required this.strategyConfig,
+    this.chipBaseBars,
     required this.resultsPath,
     this.logPath,
     this.featureLookup,
@@ -61,6 +62,9 @@ class IndicatorSearchJobParams {
   final MathIndicatorConfig mathConfig;
   final ChipConfig chipConfig;
   final StrategyConfig strategyConfig;
+
+  /// 全历史筹码底座（独立 harness 用；主图会话已含底座时可为 null）。
+  final List<KlineBar>? chipBaseBars;
 
   /// 结果 TSV 目标路径（调用方解析，GUI 与 API 各用各自路径）。
   final String resultsPath;
@@ -237,6 +241,7 @@ class IndicatorSearchJob {
           bars,
           mathConfig: p.mathConfig,
           chipConfig: p.chipConfig,
+          chipBaseBars: p.chipBaseBars,
           truncationCheck: p.truncationCheck,
           earlyDynamicUnit: p.earlyDynamicUnit,
           onProgress: (d, t) {

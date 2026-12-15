@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'package:chan_kline/models/pre_first_fractal_unit_mode.dart';
+import 'package:chan_kline/models/chip_config.dart';
 import 'package:chan_kline/settings/telegram_settings_store.dart';
 import 'package:chan_kline/theme/app_palette.dart';
 import 'package:chan_kline/theme/theme_chooser.dart';
@@ -68,6 +69,9 @@ class SettingsHomePanel extends StatelessWidget {
     required this.chipOn,
     required this.onChip,
     required this.onChipHelp,
+    this.chipBaseMode = ChipBaseMode.range,
+    this.onChipBaseMode,
+    this.chipBaseStatus = '',
     required this.peakOn,
     required this.peakEditable,
     required this.onPeak,
@@ -166,6 +170,11 @@ class SettingsHomePanel extends StatelessWidget {
   final bool chipOn;
   final ValueChanged<bool>? onChip;
   final VoidCallback onChipHelp;
+  /// 筹码累计口径：当前区间 / 上市日起全历史底座。
+  final ChipBaseMode chipBaseMode;
+  final ValueChanged<ChipBaseMode>? onChipBaseMode;
+  /// 底座状态（根数/区间/加载中/失败回退），空串不显示。
+  final String chipBaseStatus;
   final bool peakOn;
   final bool peakEditable;
   final ValueChanged<bool>? onPeak;
@@ -606,6 +615,29 @@ class SettingsHomePanel extends StatelessWidget {
         helpTooltip: '筹码分布·峰线 说明',
         onHelp: onChipHelp,
         onChanged: onChip,
+      ),
+      SettingsChoiceCards<ChipBaseMode>(
+        label: '筹码累计口径',
+        value: chipBaseMode,
+        helper: chipBaseMode == ChipBaseMode.listing
+            ? (chipBaseStatus.isEmpty
+                ? '默认：上市日起累计；同周期底座，直方图/峰线/副图/冻结仓/回测共用'
+                : chipBaseStatus)
+            : '当前区间：从本次加载的第一根开始累计（旧口径）',
+        options: const [
+          SettingsChoiceOption(
+            value: ChipBaseMode.listing,
+            title: '上市日起（默认）',
+            tooltip: '用同周期全历史底座补上区间之前的筹码：原生 TDX 上市日起全量，test 股用本地文件全量；tick 周期不适用',
+          ),
+          SettingsChoiceOption(
+            value: ChipBaseMode.range,
+            title: '当前区间',
+            tooltip: '只统计本次「加载数据」所选区间内的筹码（旧行为）',
+          ),
+        ],
+        layout: SettingsChoiceLayout.grid,
+        onChanged: onChipBaseMode,
       ),
       SettingsSwitchRow(
         label: '峰延长线',

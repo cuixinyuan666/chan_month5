@@ -84,6 +84,8 @@ class ChipPeakFreezeStore {
     required double bucketStep,
     PeakRankConfig rank = PeakRankConfig.defaults,
     String? scheme,
+    /// 笔数分布专用 bars（不含全历史底座）；null=与 [bars] 相同。
+    List<KlineBar>? tickBars,
   }) {
     final key = scheme ?? rank.schemeId;
     final sd = _schemes.putIfAbsent(key, () => _SchemeStore());
@@ -98,7 +100,14 @@ class ChipPeakFreezeStore {
     sd.rankConfig = rank;
     for (var x = 0; x <= asOf; x++) {
       if (sd.written.contains(x)) continue;
-      _ingestOne(sd, asOf: x, bars: bars, bucketStep: step, rank: rank);
+      _ingestOne(
+        sd,
+        asOf: x,
+        bars: bars,
+        tickBars: tickBars,
+        bucketStep: step,
+        rank: rank,
+      );
     }
   }
 
@@ -160,6 +169,7 @@ class ChipPeakFreezeStore {
     _SchemeStore sd, {
     required int asOf,
     required List<KlineBar> bars,
+    List<KlineBar>? tickBars,
     required double bucketStep,
     required PeakRankConfig rank,
   }) {
@@ -187,7 +197,7 @@ class ChipPeakFreezeStore {
     );
     final tick = classifyProfilePeaks(
       profile: TickDistProfileCompute.compute(
-        bars: bars,
+        bars: tickBars ?? bars,
         cutoffX: asOf,
         bucketStep: bucketStep,
       ),

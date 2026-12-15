@@ -31,6 +31,7 @@ class IndicatorSearchDialog extends StatefulWidget {
     required this.mathConfig,
     required this.chipConfig,
     required this.strategyConfig,
+    this.chipBaseBars,
     this.featureLookup,
     this.truncationCheck = true,
     this.earlyDynamicUnit = true,
@@ -55,6 +56,8 @@ class IndicatorSearchDialog extends StatefulWidget {
   final MathIndicatorConfig mathConfig;
   final ChipConfig chipConfig;
   final StrategyConfig strategyConfig;
+  /// 全历史筹码底座（独立 harness 用；主图会话已含底座时可为 null）。
+  final List<KlineBar>? chipBaseBars;
   final BarFeatureLookup? featureLookup;
   final bool truncationCheck;
   final bool earlyDynamicUnit;
@@ -200,6 +203,7 @@ class _IndicatorSearchDialogState extends State<IndicatorSearchDialog> {
         tickSource: widget.tickSource,
         mathConfig: widget.mathConfig,
         chipConfig: widget.chipConfig,
+        chipBaseBars: widget.chipBaseBars,
         strategyConfig: widget.strategyConfig,
         resultsPath: _resultsPath!,
         logPath: logPath,

@@ -13,6 +13,7 @@ import 'agent_api_host.dart';
 enum AgentConfigKey {
   chipEnabled('chip_enabled'),
   chipBucket('chip_bucket'),
+  chipBaseMode('chip_base_mode'),
   tickEnabled('tick_enabled'),
   tickBucket('tick_bucket'),
   truncationCheck('truncation_check'),
@@ -34,27 +35,37 @@ enum AgentConfigKey {
   }
 }
 
-/// 一条已校验的配置变更（三选一：bool / int / double）。
+/// 一条已校验的配置变更（四选一：bool / int / double / string）。
 class AgentConfigChange {
   final AgentConfigKey key;
   final bool? asBool;
   final int? asInt;
   final double? asNum;
+  final String? asString;
 
   const AgentConfigChange.bool(this.key, bool v)
       : asBool = v,
         asInt = null,
-        asNum = null;
+        asNum = null,
+        asString = null;
 
   const AgentConfigChange.integer(this.key, int v)
       : asBool = null,
         asInt = v,
-        asNum = null;
+        asNum = null,
+        asString = null;
 
   const AgentConfigChange.number(this.key, double v)
       : asBool = null,
         asInt = null,
-        asNum = v;
+        asNum = v,
+        asString = null;
+
+  const AgentConfigChange.text(this.key, String v)
+      : asBool = null,
+        asInt = null,
+        asNum = null,
+        asString = v;
 }
 
 /// 全部可写键（用于错误提示）。
@@ -79,6 +90,8 @@ AgentConfigChange parseAgentConfigChange(String key, String value) {
     case AgentConfigKey.chipBucket:
     case AgentConfigKey.tickBucket:
       return AgentConfigChange.number(k, _parseBucketStep(raw, k.wireName));
+    case AgentConfigKey.chipBaseMode:
+      return AgentConfigChange.text(k, _parseChipBaseMode(raw));
     case AgentConfigKey.bollN:
     case AgentConfigKey.donchianN:
       return AgentConfigChange.integer(k, _parsePeriod(raw, k.wireName));
@@ -131,4 +144,24 @@ double _parseRegressK(String raw) {
     throw AgentApiError('regress_k 需要正数（收到「$raw」），必须 > 0');
   }
   return v;
+}
+
+/// 筹码累计口径：range=当前区间 / listing=上市日起全历史底座。
+String _parseChipBaseMode(String raw) {
+  switch (raw.toLowerCase()) {
+    case 'range':
+    case 'current':
+    case '当前区间':
+      return 'range';
+    case 'listing':
+    case 'full':
+    case 'all':
+    case '上市日起':
+    case '全历史':
+      return 'listing';
+  }
+  throw AgentApiError(
+    'chip_base_mode 需要 range（当前区间）或 listing（上市日起全历史），'
+    '收到「$raw」',
+  );
 }

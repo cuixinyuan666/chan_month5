@@ -14,9 +14,11 @@ import 'bridge/chan_bridge.dart';
 import 'data/mobile_data_root.dart';
 import 'data/telegram_data_source.dart';
 import 'data/telegram_tick_source.dart';
+import 'data/chip_base_cache_store.dart';
 import 'ui/mobile/android_shell.dart';
 import 'compute/chip_profile_compute.dart';
 import 'compute/tick_dist_profile_compute.dart';
+import 'compute/chenhao_chip_compute.dart';
 import 'compute/class1_bs_compute.dart';
 import 'compute/class2_bs_compute.dart';
 import 'compute/class_n_bs_compute.dart';
@@ -572,6 +574,18 @@ class _KlineHomePageState extends State<KlineHomePage>
   KlineCombineBundle _klineDrawBundle = KlineCombineBundle.empty();
   /// 筹码分布配置（落盘 .chan_chip_config.json）
   ChipConfig _chipConfig = const ChipConfig();
+
+  /// 筹码全历史底座（仅 baseMode=listing 时生效）。
+  /// raw = 原生全量原始序；bars = 按本会话首根截断并改负数下标后的前缀。
+  List<KlineBar> _chipBaseRaw = const [];
+  List<KlineBar> _chipBaseBars = const [];
+  String? _chipBaseFor;
+  String _chipBaseStatus = '';
+  /// [_chipBars] 记忆：主图每帧重建不要造新列表，否则陈浩/前缀缓存每帧全量重算。
+  List<KlineBar>? _chipBarsMemo;
+  List<KlineBar>? _chipBarsMemoBase;
+  int _chipBarsMemoLen = -1;
+  bool _chipBarsMemoMode = false;
   /// 笔数分布配置（主图左侧；同 JSON 嵌套 tickDist）
   TickDistConfig _tickDistConfig = const TickDistConfig();
   TelegramSettings _telegramSettings = const TelegramSettings();
@@ -1610,7 +1624,14 @@ class _KlineHomePageState extends State<KlineHomePage>
           confirmedByKn[e.key] = nowSure.difference(prevSure);
           prevSureByKn[e.key] = nowSure;
         }
-        _mergeMathFreeze(bundle, bars: visible, asOf: i);
+        _mergeMathFreeze(
+          bundle,
+          bars: visible,
+          // 整段 chipBars 一次构建、全程复用：前缀索引只建一次，
+          // 陈浩缓存也靠 identityHashCode 命中，避免每步全量重建。
+          chipBars: _chipBars,
+          asOf: i,
+        );
         _mergeDivergenceFreeze(
           bundle,
           bars: visible,
@@ -1632,19 +1653,234 @@ class _KlineHomePageState extends State<KlineHomePage>
             _chipConfig.peakRankVolumeConfig.schemeId ||
         cfg.peakRankPureConfig.schemeId !=
             _chipConfig.peakRankPureConfig.schemeId;
+    final baseChanged = cfg.baseMode != _chipConfig.baseMode;
     _panelUi(() => _chipConfig = cfg);
     await ChipSettingsStore.save(cfg, tickDist: _tickDistConfig);
+    if (baseChanged) {
+      _clearChipCaches();
+      if (cfg.baseMode == ChipBaseMode.listing) {
+        await _ensureChipBase(force: true);
+      } else {
+        _panelUi(() => _clearChipBase(keepStatus: false));
+        _refreezeChipPeaksFromStart();
+      }
+      _msgHistory.append(
+        '筹码累计口径=${cfg.baseMode == ChipBaseMode.listing ? "上市日起（全历史）" : "当前区间"}',
+      );
+      return;
+    }
     if (stepChanged || rankChanged) {
-      _stepFreeze.chipPeakStore.clear();
-      ChipProfileCompute.clearCache();
-      TickDistProfileCompute.clearCache();
+      _clearChipCaches();
       if (_hasSession && _stepIdx >= 0 && _visibleBars.isNotEmpty) {
         _ingestAllChipPeakSchemes(
           asOf: _stepIdx,
-          bars: _visibleBars,
+          bars: _chipBars,
+          tickBars: _visibleBars,
           bucketStep: cfg.bucketStep,
         );
       }
+    }
+  }
+
+  /// 当前口径是否启用全历史底座。
+  bool get _chipBaseEnabled => _chipConfig.baseMode == ChipBaseMode.listing;
+
+  /// 底座与当前周期同源，避免日线成交量与分钟成交量混算换手替身。
+  /// tick 周期不启用底座（分笔一字线没有周期聚合口径）。
+  String get _chipBasePeriodKey => _period;
+
+  /// 给筹码计算用的 bars：底座（负下标）+ 当前可见区间。
+  /// 主图 K 线坐标、缠论、步进仍只用 [_visibleBars]，不受影响。
+  List<KlineBar> _chipBarsWith(List<KlineBar> bars) {
+    if (bars.isEmpty ||
+        _chipBaseBars.isEmpty ||
+        !_chipBaseEnabled ||
+        _period == 'tick') {
+      return bars;
+    }
+    return List<KlineBar>.unmodifiable([..._chipBaseBars, ...bars]);
+  }
+
+  List<KlineBar> get _chipBars {
+    final visible = _visibleBars;
+    final memo = _chipBarsMemo;
+    if (memo != null &&
+        identical(_chipBarsMemoBase, _chipBaseBars) &&
+        _chipBarsMemoLen == visible.length &&
+        _chipBarsMemoMode == _chipBaseEnabled) {
+      return memo;
+    }
+    final out = _chipBarsWith(visible);
+    _chipBarsMemo = out;
+    _chipBarsMemoBase = _chipBaseBars;
+    _chipBarsMemoLen = visible.length;
+    _chipBarsMemoMode = _chipBaseEnabled;
+    return out;
+  }
+
+  void _clearChipCaches() {
+    ChenhaoSeriesCache.clear();
+    ChipProfileCompute.clearCache();
+    TickDistProfileCompute.clearCache();
+    _stepFreeze.chipPeakStore.clear();
+  }
+
+  void _clearChipBase({bool keepStatus = false, bool keepRaw = true}) {
+    if (!keepRaw) _chipBaseRaw = const [];
+    _chipBaseBars = const [];
+    _chipBaseFor = null;
+    _chipBarsMemo = null;
+    _chipBarsMemoBase = null;
+    _chipBarsMemoLen = -1;
+    if (!keepStatus) _chipBaseStatus = '';
+  }
+
+  /// 拉取/复用原生 TDX 全量底座，并按当前会话首根截断。
+  Future<void> _ensureChipBase({bool force = false}) async {
+    final code = _selectedCode;
+    if (code == null || _period == 'tick' || !_chipBaseEnabled) {
+      if (_chipBaseBars.isNotEmpty || _chipBaseStatus.isNotEmpty) {
+        _panelUi(() => _clearChipBase(keepStatus: true));
+      }
+      if (_chipBaseEnabled && code != null && _period == 'tick') {
+        _panelUi(() => _chipBaseStatus = '分笔周期不启用全历史底座');
+      }
+      return;
+    }
+    final basePeriod = _chipBasePeriodKey;
+    final key = '$code|$basePeriod';
+    if (!force && _chipBaseFor == key && _chipBaseRaw.isNotEmpty) {
+      _applyChipBaseTruncation(key: key);
+      _refreezeChipPeaksFromStart();
+      return;
+    }
+    _panelUi(() {
+      _chipBaseStatus = '底座加载中…';
+      _chipBaseBars = const [];
+      _chipBaseFor = null;
+    });
+    _clearChipCaches();
+    // 让「加载中」先画出来，再进同步 FFI。
+    await Future<void>.delayed(Duration.zero);
+    try {
+      final raw = await _loadChipBaseRaw(code: code, period: basePeriod);
+      if (!mounted ||
+          code != _selectedCode ||
+          basePeriod != _chipBasePeriodKey) {
+        return;
+      }
+      _chipBaseRaw = raw;
+      _chipBaseFor = key;
+      _applyChipBaseTruncation(key: key);
+      _msgHistory.append(
+        '筹码全历史底座就绪：$code ${_periods[_period] ?? _period} '
+        '${_chipBaseBars.length} 根'
+        '${_chipBaseBars.isEmpty ? '' : "（${_chipBaseBars.first.timeText} ~ ${_chipBaseBars.last.timeText}）"}',
+      );
+    } catch (e) {
+      if (!mounted) return;
+      _panelUi(() {
+        _chipBaseRaw = const [];
+        _chipBaseBars = const [];
+        _chipBaseFor = null;
+        _chipBaseStatus = '底座不可用，按当前区间计算';
+      });
+      _msgHistory.append('筹码全历史底座加载失败：$e（回退当前区间）');
+    }
+    _refreezeChipPeaksFromStart();
+  }
+
+  Future<List<KlineBar>> _loadChipBaseRaw({
+    required String code,
+    required String period,
+  }) async {
+    final cached = await ChipBaseCacheStore.read(
+      dataRoot: _dataRoot,
+      code: code,
+      period: period,
+      requireFresh: true,
+    );
+    if (cached != null && cached.isNotEmpty) return cached;
+    try {
+      // test 股走本地全量文件（load_klines_with_source 按 begin/end 过滤），
+      // 其余代码走原生 TDX；full_history 只在原生日线生效，
+      // 其余周期用 1990 起的宽区间拉同周期全量。
+      final loaded = _bridge.loadKlinesEx(
+        dataRoot: _dataRoot,
+        code: code,
+        beginDate: '1990/01/01 09:30:00',
+        endDate: _fmtDateTime(DateTime.now()),
+        period: period,
+        tickSource: _tickSourceFor(code),
+        quoteMode: code == 'test' ? 'tick' : 'native',
+        fullHistory: code != 'test' && period == '1d',
+      );
+      if (loaded.bars.isEmpty) {
+        throw StateError('原生全量返回空');
+      }
+      await ChipBaseCacheStore.write(
+        dataRoot: _dataRoot,
+        code: code,
+        period: period,
+        bars: loaded.bars,
+      );
+      return loaded.bars;
+    } catch (e) {
+      final stale = await ChipBaseCacheStore.read(
+        dataRoot: _dataRoot,
+        code: code,
+        period: period,
+        requireFresh: false,
+      );
+      if (stale != null && stale.isNotEmpty) {
+        _msgHistory.append('全历史底座在线拉取失败，改用本地缓存：$e');
+        return stale;
+      }
+      rethrow;
+    }
+  }
+
+  void _applyChipBaseTruncation({required String key}) {
+    final truncated = _truncateChipBase(_chipBaseRaw);
+    if (!mounted) return;
+    _panelUi(() {
+      _chipBaseBars = truncated;
+      _chipBaseFor = key;
+      _chipBaseStatus = truncated.isEmpty
+          ? '区间首根之前没有更早的历史'
+          : '底座 ${truncated.length} 根：'
+              '${truncated.first.timeText} ~ ${truncated.last.timeText}';
+    });
+    _clearChipCaches();
+  }
+
+  /// 只保留严格早于会话首根的底座，并改负数下标。
+  /// 底座与当前周期同源，直接按时间戳截断即可，不会与区间首根重复。
+  List<KlineBar> _truncateChipBase(List<KlineBar> raw) {
+    if (raw.isEmpty || _allBars.isEmpty) return const [];
+    final cutoffMs = _allBars.first.timeMs;
+    final kept = [
+      for (final b in raw)
+        if (b.timeMs < cutoffMs) b,
+    ];
+    final n = kept.length;
+    if (n == 0) return const [];
+    return [for (var i = 0; i < n; i++) kept[i].withIdx(i - n)];
+  }
+
+  /// 口径切换后：从 0 到当前步重新冻结筹码峰（每步只带该步可见区间）。
+  void _refreezeChipPeaksFromStart() {
+    final end = _stepIdx;
+    if (end < 0 || _allBars.isEmpty) return;
+    _stepFreeze.chipPeakStore.clear();
+    final chipBars = _chipBars;
+    for (var i = 0; i <= end; i++) {
+      _ingestAllChipPeakSchemes(
+        asOf: i,
+        bars: chipBars,
+        tickBars: _allBars.sublist(0, i + 1),
+        bucketStep: _chipConfig.bucketStep,
+      );
     }
   }
 
@@ -1653,11 +1889,13 @@ class _KlineHomePageState extends State<KlineHomePage>
     required int asOf,
     required List<KlineBar> bars,
     required double bucketStep,
+    List<KlineBar>? tickBars,
   }) {
     StepFreezeMerger.ingestAllChipPeakSchemes(
       state: _stepFreeze,
       asOf: asOf,
       bars: bars,
+      tickBars: tickBars ?? bars,
       chipConfig: _chipConfig,
     );
   }
@@ -1955,6 +2193,12 @@ class _KlineHomePageState extends State<KlineHomePage>
         await _updateChipConfig(_chipConfig.copyWith(enabled: v));
         _msgHistory.append('筹码开关=${v ? "开" : "关"}（Agent API）');
         return 'chip_enabled=$v';
+      case AgentConfigKey.chipBaseMode:
+        final v = change.asString! == 'listing'
+            ? ChipBaseMode.listing
+            : ChipBaseMode.range;
+        await _updateChipConfig(_chipConfig.copyWith(baseMode: v));
+        return 'chip_base_mode=${v.name}';
       case AgentConfigKey.tickEnabled:
         final v = change.asBool!;
         await _updateTickDistConfig(_tickDistConfig.copyWith(enabled: v));
@@ -2150,6 +2394,8 @@ class _KlineHomePageState extends State<KlineHomePage>
       tickSource: _tickSourceFor(curCode),
       mathConfig: _mathIndicatorConfig,
       chipConfig: _chipConfig,
+      chipBaseBars:
+          _chipConfig.baseMode == ChipBaseMode.listing ? _chipBaseBars : null,
       strategyConfig: _strategyConfig,
       resultsPath: resultsPath,
       logPath: logPath,
@@ -3291,6 +3537,8 @@ class _KlineHomePageState extends State<KlineHomePage>
       _tickYinYangCover = _period == 'tick' && _yinYangEnabled;
       _chipTickDepsAllowed = true;
       _tickDistSessionAllowed = true;
+      // 换数据即换底座：raw 也清掉，避免沿用上一只/上一区间。
+      _clearChipBase(keepRaw: false);
     });
     _disposePipelineSession();
     // 2026-12-08：显式「加载数据」需明确反馈——开始/成功/失败都写历史，
@@ -3439,6 +3687,10 @@ class _KlineHomePageState extends State<KlineHomePage>
       );
       // 2026-12-12：成功加载即把本次 股票+周期+区间 定为默认数据 + 写缓存副本。
       unawaited(_persistLoadedQuoteAsDefault(bars: bars));
+      // 全历史筹码底座：必须在 _rebuildCombine / 预热前就绪，冻结仓与主图取同一份。
+      if (_chipBaseEnabled) {
+        await _ensureChipBase();
+      }
       if (_chipOnlyMode) {
         // 仅筹码分布：跳过缠论合并/线段/中枢/BS 计算，清空相关数据
         ChipProfileCompute.clearCache();
@@ -3466,7 +3718,7 @@ class _KlineHomePageState extends State<KlineHomePage>
         // 预热全量前缀（即便当前只显示首根，跳末后即可秒切）
         unawaited(
           ChipProfileCompute.warmUpInBackground(
-            bars,
+            _chipBarsWith(bars),
             bucketStep: _chipConfig.bucketStep,
           ),
         );
@@ -3662,19 +3914,22 @@ class _KlineHomePageState extends State<KlineHomePage>
   void _mergeMathFreeze(
     KlineCombineBundle bundle, {
     List<KlineBar>? bars,
+    List<KlineBar>? chipBars,
     int? asOf,
     bool ingestChip = true,
   }) {
+    final visible = bars ?? _visibleBars;
     StepFreezeMerger.mergeMathFreeze(
       state: _stepFreeze,
       bundle: bundle,
-      bars: bars ?? _visibleBars,
+      bars: visible,
       stepIdx: _stepIdx,
       truncationCheck: _truncationCheck,
       mathConfig: _mathIndicatorConfig,
       chipConfig: _chipConfig,
       ingestChip: ingestChip,
       asOf: asOf,
+      chipBars: ingestChip ? (chipBars ?? _chipBarsWith(visible)) : null,
     );
   }
 
@@ -4330,7 +4585,8 @@ class _KlineHomePageState extends State<KlineHomePage>
       final chipAsOf = growing.isEmpty ? end : growing.last.idx;
       _ingestAllChipPeakSchemes(
         asOf: chipAsOf,
-        bars: growing,
+        bars: _chipBarsWith(growing),
+        tickBars: growing,
         bucketStep: _chipConfig.bucketStep,
       );
       // 循环里已逐 K 合并冻结，末态只刷查表和画面，避免再合一遍
@@ -5325,6 +5581,14 @@ class _KlineHomePageState extends State<KlineHomePage>
               _msgHistory.append('筹码/笔数分布总开关=${value ? "开" : "关"}');
             },
       onChipHelp: _showChipHelp,
+      chipBaseMode: _chipConfig.baseMode,
+      chipBaseStatus: _chipBaseStatus,
+      onChipBaseMode: _busy
+          ? null
+          : (value) {
+              if (value == _chipConfig.baseMode) return;
+              unawaited(_updateChipConfig(_chipConfig.copyWith(baseMode: value)));
+            },
       peakOn: _chipConfig.peakLineEnabled && _tickDistConfig.peakLineEnabled,
       peakEditable: (_chipConfig.enabled || _tickDistConfig.enabled) && !_busy,
       onPeak: _busy
@@ -5507,6 +5771,9 @@ class _KlineHomePageState extends State<KlineHomePage>
         tickSource: _tickSourceFor(code),
         mathConfig: _mathIndicatorConfig,
         chipConfig: _chipConfig,
+        chipBaseBars: _chipConfig.baseMode == ChipBaseMode.listing
+            ? _chipBaseBars
+            : null,
         strategyConfig: _strategyConfig,
         featureLookup: _pipelineSession?.cache.lookup,
         truncationCheck: _truncationCheck,
@@ -5625,6 +5892,9 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
         tickSource: _tickSourceFor(code),
         mathConfig: _mathIndicatorConfig,
         chipConfig: _chipConfig,
+        chipBaseBars: _chipConfig.baseMode == ChipBaseMode.listing
+            ? _chipBaseBars
+            : null,
         strategyConfig: _strategyConfig,
         featureLookup: _pipelineSession?.cache.lookup,
         truncationCheck: _truncationCheck,
@@ -5694,6 +5964,9 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
         tickSource: _tickSourceFor(snap.code),
         mathConfig: _mathIndicatorConfig,
         chipConfig: _chipConfig,
+        chipBaseBars: matches && _chipConfig.baseMode == ChipBaseMode.listing
+            ? _chipBaseBars
+            : null,
         strategyConfig: _strategyConfig,
         featureLookup: _pipelineSession?.cache.lookup,
         truncationCheck: _truncationCheck,
@@ -6351,6 +6624,9 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
       // 副图恒定占位：各窗几何一致，十字横线才能对到同一行。
       forceSubPane: split,
       bars: _visibleBars,
+      // 筹码累计口径底座（负下标前缀）；所有窗口共享同一份，
+      // 避免陈浩缓存因列表身份不同被反复重建。主图坐标/缠论仍只用 bars。
+      chipBars: _chipBars,
       period: _period,
       combineFrames: _combineFrames,
       k0ConfirmSignals: _k0ConfirmSignals,
@@ -7484,6 +7760,12 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
             '按 ±档自动配色：+1/-1 同色、+2/-2 同色…，框内 INn 另色；\n'
             '· 由设置面板总开关控制，不参与主图指标勾选；仅 K0 分支。\n\n'
             '数据与当下性\n'
+            '· 筹码累计口径（设置「分布」页）：默认「上市日起（全历史）」——无论加载哪个区间，都先补上该区间首根之前的筹码再接区间；\n'
+            '· 底座与当前周期同源：原生 TDX 上市日起全量（日线走 full_history、其余周期走宽区间），test 股用本地文件全量；\n'
+            '· 全历史底座只进筹码计算（直方图/峰线/陈浩副图/冻结仓/回测），主图坐标与缠论仍用所选区间；\n'
+            '· 底座按时间戳严格早于会话首根截断，避免与区间首根重复；分笔(tick)周期不启用底座；\n'
+            '· 切「当前区间」即恢复旧口径：只统计本次加载区间内的筹码；\n'
+            '· 底座缓存 a_Data/.kline_cache/<code>/chip_base_<period>.csv，12 小时内复用；\n'
             '· 离线分笔写入 chip_tick_bins（价量直加）；tick 禁止三角；'
             '非一字且无 bins 时才 OHLC 三角估算；\n'
             '· 逐K只累加已喂入 K 线；十字悬停回滚到该日累积，不回写历史；\n'
@@ -7492,7 +7774,8 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
             '1. 打开右上角设置，点左侧「分布」，打开「筹码 / 笔数分布」；\n'
             '2. 主图右侧立即绘制 K0 筹码峰线；\n'
             '3. 桶宽在同一页的「筹码分布桶宽」里输入（最小 0.01，回车或点到外面生效，与笔数分布共用）；\n'
-            '4. 可调「峰延长线（按 ±档配色）」（与笔数分布共享开关）；配置写入 .chan_chip_config.json。',
+            '4. 默认按上市日起累计；只想统计本次区间时，把「筹码累计口径」切到「当前区间」；\n'
+            '5. 可调「峰延长线（按 ±档配色）」（与笔数分布共享开关）；配置写入 .chan_chip_config.json。',
           ),
         ),
         actions: [

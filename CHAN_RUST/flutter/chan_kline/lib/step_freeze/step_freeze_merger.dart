@@ -72,6 +72,7 @@ class StepFreezeMerger {
     ChipConfig chipConfig = const ChipConfig(),
     bool copyForPaint = true,
     bool ingestChip = true,
+    List<KlineBar>? chipBars,
   }) {
     mergeJudgmentHistory(
       state: state,
@@ -113,6 +114,7 @@ class StepFreezeMerger {
       mathConfig: mathConfig,
       chipConfig: chipConfig,
       ingestChip: ingestChip,
+      chipBars: chipBars,
     );
     mergeDivergenceFreeze(
       state: state,
@@ -383,6 +385,8 @@ class StepFreezeMerger {
     required ChipConfig chipConfig,
     bool ingestChip = true,
     int? asOf,
+    /// 筹码专用 bars（全历史底座 + 当前区间）；null=与 [bars] 相同。
+    List<KlineBar>? chipBars,
   }) {
     if (bars.isEmpty) return;
     final displayX = asOf ?? (stepIdx < 0 ? 0 : stepIdx);
@@ -401,7 +405,8 @@ class StepFreezeMerger {
     ingestAllChipPeakSchemes(
       state: state,
       asOf: displayX,
-      bars: bars,
+      bars: chipBars ?? bars,
+      tickBars: chipBars == null ? null : bars,
       chipConfig: chipConfig,
     );
   }
@@ -411,23 +416,28 @@ class StepFreezeMerger {
     required int asOf,
     required List<KlineBar> bars,
     required ChipConfig chipConfig,
+    /// 笔数分布专用 bars（不含底座）；null=与 [bars] 相同。
+    List<KlineBar>? tickBars,
   }) {
     final bucketStep = chipConfig.bucketStep;
     state.chipPeakStore.ingestThrough(
       asOf: asOf,
       bars: bars,
+      tickBars: tickBars,
       bucketStep: bucketStep,
       rank: chipConfig.peakRankSpatialConfig,
     );
     state.chipPeakStore.ingestThrough(
       asOf: asOf,
       bars: bars,
+      tickBars: tickBars,
       bucketStep: bucketStep,
       rank: chipConfig.peakRankVolumeConfig,
     );
     state.chipPeakStore.ingestThrough(
       asOf: asOf,
       bars: bars,
+      tickBars: tickBars,
       bucketStep: bucketStep,
       rank: chipConfig.peakRankPureConfig,
     );

@@ -10,6 +10,24 @@ enum PeakLineMode {
   bySign,
 }
 
+/// 筹码累计口径。
+/// - [listing]：默认。先用全历史底座补区间首根之前的筹码，再接到区间；
+///   原生 TDX 走真上市日全量，test 股走本地文件全量。
+/// - [range]：从本次「加载数据」所选区间的第一根开始累计（旧行为）。
+enum ChipBaseMode {
+  range,
+  listing,
+}
+
+ChipBaseMode chipBaseModeFromJson(Map<String, dynamic>? json) {
+  final name = json?['baseMode'] as String?;
+  if (name == null) return ChipBaseMode.listing;
+  return ChipBaseMode.values.firstWhere(
+    (e) => e.name == name,
+    orElse: () => ChipBaseMode.listing,
+  );
+}
+
 /// 配置反序列化兼容：新版读 peakLineMode；旧版 peakLineDashed(bool) 映射
 /// true→dashed、false→solid；两者皆无则默认 bySign。
 PeakLineMode peakLineModeFromJson(Map<String, dynamic>? json) {
@@ -29,6 +47,7 @@ PeakLineMode peakLineModeFromJson(Map<String, dynamic>? json) {
 class ChipConfig {
   const ChipConfig({
     this.enabled = false,
+    this.baseMode = ChipBaseMode.listing,
     this.bucketStep = 0.01,
     this.stretchLevel = 5,
     this.peakRankMode = PeakRankMode.spatial,
@@ -47,6 +66,8 @@ class ChipConfig {
 
   /// 总开关（与副图勾选叠加：关则不画）
   final bool enabled;
+  /// 筹码累计口径：当前区间 / 上市日起全历史底座。
+  final ChipBaseMode baseMode;
   /// 价格桶宽（元）
   final double bucketStep;
   /// 对比度拉伸 1..20
@@ -105,6 +126,7 @@ class ChipConfig {
 
   ChipConfig copyWith({
     bool? enabled,
+    ChipBaseMode? baseMode,
     double? bucketStep,
     int? stretchLevel,
     PeakRankMode? peakRankMode,
@@ -122,6 +144,7 @@ class ChipConfig {
   }) {
     return ChipConfig(
       enabled: enabled ?? this.enabled,
+      baseMode: baseMode ?? this.baseMode,
       bucketStep: bucketStep ?? this.bucketStep,
       stretchLevel: stretchLevel ?? this.stretchLevel,
       peakRankMode: peakRankMode ?? this.peakRankMode,
@@ -141,6 +164,7 @@ class ChipConfig {
 
   Map<String, dynamic> toJson() => {
         'enabled': enabled,
+        'baseMode': baseMode.name,
         'bucketStep': bucketStep,
         'stretchLevel': stretchLevel,
         'peakRankMode': peakRankMode.name,
@@ -157,6 +181,7 @@ class ChipConfig {
     if (json == null) return const ChipConfig();
     return ChipConfig(
       enabled: json['enabled'] as bool? ?? false,
+      baseMode: chipBaseModeFromJson(json),
       bucketStep: (json['bucketStep'] as num?)?.toDouble() ?? 0.01,
       stretchLevel: (json['stretchLevel'] as num?)?.toInt() ?? 5,
       peakRankMode: PeakRankConfig.fromJson(json).mode,
@@ -174,6 +199,7 @@ class ChipConfig {
   bool operator ==(Object other) =>
       other is ChipConfig &&
       other.enabled == enabled &&
+      other.baseMode == baseMode &&
       other.bucketStep == bucketStep &&
       other.stretchLevel == stretchLevel &&
       other.peakRankMode == peakRankMode &&
@@ -192,6 +218,7 @@ class ChipConfig {
   @override
   int get hashCode => Object.hash(
         enabled,
+        baseMode,
         bucketStep,
         stretchLevel,
         peakRankMode,

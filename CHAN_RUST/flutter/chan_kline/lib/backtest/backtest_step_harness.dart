@@ -141,22 +141,26 @@ void _ingestChipPeakSchemes({
   required int asOf,
   required List<KlineBar> bars,
   required ChipConfig chipConfig,
+  List<KlineBar>? tickBars,
 }) {
   store.ingestThrough(
     asOf: asOf,
     bars: bars,
+    tickBars: tickBars,
     bucketStep: chipConfig.bucketStep,
     rank: chipConfig.peakRankSpatialConfig,
   );
   store.ingestThrough(
     asOf: asOf,
     bars: bars,
+    tickBars: tickBars,
     bucketStep: chipConfig.bucketStep,
     rank: chipConfig.peakRankVolumeConfig,
   );
   store.ingestThrough(
     asOf: asOf,
     bars: bars,
+    tickBars: tickBars,
     bucketStep: chipConfig.bucketStep,
     rank: chipConfig.peakRankPureConfig,
   );
@@ -167,6 +171,7 @@ Future<BacktestStepHarnessResult> driveStepHarness(
   List<KlineBar> bars, {
   MathIndicatorConfig mathConfig = const MathIndicatorConfig(),
   ChipConfig? chipConfig,
+  List<KlineBar>? chipBaseBars,
   bool truncationCheck = true,
   bool earlyDynamicUnit = true,
 }) {
@@ -174,6 +179,7 @@ Future<BacktestStepHarnessResult> driveStepHarness(
     bars,
     mathConfig: mathConfig,
     chipConfig: chipConfig,
+    chipBaseBars: chipBaseBars,
     truncationCheck: truncationCheck,
     earlyDynamicUnit: earlyDynamicUnit,
     uiYield: false,
@@ -185,6 +191,8 @@ Future<BacktestStepHarnessResult> driveStepHarnessWithProgress(
   List<KlineBar> bars, {
   MathIndicatorConfig mathConfig = const MathIndicatorConfig(),
   ChipConfig? chipConfig,
+  /// 全历史筹码底座（负下标前缀，严格早于 [bars] 首根）；null=当前区间口径。
+  List<KlineBar>? chipBaseBars,
   bool truncationCheck = true,
   bool earlyDynamicUnit = true,
   void Function(int done, int total)? onProgress,
@@ -383,7 +391,10 @@ Future<BacktestStepHarnessResult> driveStepHarnessWithProgress(
       _ingestChipPeakSchemes(
         store: chipPeaks,
         asOf: step,
-        bars: growing,
+        bars: chipBaseBars == null
+            ? growing
+            : <KlineBar>[...chipBaseBars, ...growing],
+        tickBars: growing,
         chipConfig: chipConfig,
       );
     }
