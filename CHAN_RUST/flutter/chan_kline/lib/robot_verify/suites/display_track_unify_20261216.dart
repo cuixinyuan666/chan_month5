@@ -8,9 +8,14 @@ import 'dart:io';
 
 import 'package:chan_kline/bridge/chan_bridge.dart';
 import 'package:chan_kline/compute/adjacent_ratio_compute.dart';
+import 'package:chan_kline/compute/chart_view_compute.dart';
+import 'package:chan_kline/compute/display_track_compute.dart';
+import 'package:chan_kline/compute/fractal_judgment_compute.dart';
 import 'package:chan_kline/compute/line_slope_compute.dart';
+import 'package:chan_kline/compute/math_classic_compute.dart';
 import 'package:chan_kline/compute/step_rhythm_compute.dart';
 import 'package:chan_kline/data/kline_cache_store.dart';
+import 'package:chan_kline/models/kline_combine_frame.dart';
 import 'package:chan_kline/models/pre_first_fractal_mode.dart';
 import 'package:chan_kline/robot_verify/robot_verify_data.dart';
 import 'package:chan_kline/step_freeze/step_freeze_merger.dart';
@@ -82,24 +87,26 @@ Future<RobotVerifyPhase> runDisplayTrackUnifyInProcessPhase({
         ratioSrc.contains('poleUnits: poleUnits') &&
         slopeSrc.contains('displayFrames: displayTrack?.displayFrames(kn)') &&
         rhythmSrc.contains('displayFrames: displayTrack?.displayFrames(kn)') &&
-        mathSrc.contains('displayFrames: displayFramesAt?.call(x)') &&
-        mathSrc.contains('poleUnits: poleUnitsAt?.call(x)') &&
+        mathSrc.contains('track?.displayFrames(displayKn + 1)') &&
+        mathSrc.contains('track?.poleUnitsOfLevel(displayKn + 1)') &&
+        mathSrc.contains('DisplayTrackComputer Function(int asOf)? displayTrackAt') &&
         featureSrc.contains('DisplayTrackComputer(') &&
-        featureSrc.contains('displayFrames: displayTrack.displayFrames(dkn)') &&
+        featureSrc.contains('displayFrames: displayTrack.displayFrames(dkn + 1)') &&
+        featureSrc.contains('displayTrackAt: (x) => DisplayTrackComputer(') &&
         incSrc.contains('DisplayTrackComputer(') &&
-        incSrc.contains('displayFrames: regressTrack.displayFrames(dkn)') &&
-        incSrc.contains('displayFrames: displayTrack.displayFrames(dkn)') &&
-        catalogSrc.contains('displayTrack?.displayFrames(displayKn)') &&
+        incSrc.contains('displayFrames: regressTrack.displayFrames(dkn + 1)') &&
+        incSrc.contains('displayFrames: displayTrack.displayFrames(dkn + 1)') &&
+        catalogSrc.contains('displayTrack?.displayFrames(displayKn + 1)') &&
         harnessSrc.contains('DisplayTrackComputer(') &&
         mainSrc.contains('earlyDynamicUnit: _earlyDynamicUnit') &&
         mainSrc.contains('preFirstFractalMode: _preFirstFractalMode');
     wiringDetail = 'merger=${mergerSrc.contains('DisplayTrackComputer(')} '
         'state=${stateSrc.contains('currentRatioRhythmCacheVersion = 2')} '
         'ratio=${ratioSrc.contains('displayFrames: displayFrames')} '
-        'math=${mathSrc.contains('displayFramesAt?.call(x)')} '
-        'feature=${featureSrc.contains('DisplayTrackComputer(')} '
-        'inc=${incSrc.contains('DisplayTrackComputer(')} '
-        'catalog=${catalogSrc.contains('displayFrames(displayKn)')} '
+        'math=${mathSrc.contains('track?.displayFrames(displayKn + 1)')} '
+        'feature=${featureSrc.contains('displayTrack.displayFrames(dkn + 1)')} '
+        'inc=${incSrc.contains('regressTrack.displayFrames(dkn + 1)')} '
+        'catalog=${catalogSrc.contains('displayFrames(displayKn + 1)')} '
         'harness=${harnessSrc.contains('DisplayTrackComputer(')}';
   } catch (e) {
     wiringDetail = '$e';
@@ -193,9 +200,180 @@ Future<RobotVerifyPhase> runDisplayTrackUnifyInProcessPhase({
   }
   check('default_ratio_slope_rhythm_uses_display_track', defaultOk, defaultDetail);
 
+  // 2b) 默认 002269 步进 68：K1 最新框模拟盖 TOP，盖章框极点回映后与开口终点同为 67@1.14。
+  var refineOk = false;
+  var refineDetail = <String, Object?>{};
+  try {
+    final planRepo =
+        RobotVerifyPaths.resolveRepoRoot(klineRoot: klineRoot) ?? '';
+    final path = '$planRepo${Platform.pathSeparator}a_Data'
+        '${Platform.pathSeparator}.kline_cache${Platform.pathSeparator}002269'
+        '${Platform.pathSeparator}1d_20260901093000_20261216093000.csv';
+    final raw = await KlineCacheStore.readBars(path);
+    if (raw == null || raw.length < 69) {
+      refineDetail = {'path': path, 'bars': raw?.length ?? 0};
+    } else {
+      ChanBridge.instance.ensureInitialized();
+      final bars = raw.sublist(0, 69);
+      final bundle = ChanBridge.instance.buildKlineCombineBundle(
+        bars,
+        truncationCheck: true,
+        earlyDynamicUnit: true,
+        preFirstHighHigh: true,
+      );
+      final track = DisplayTrackComputer(
+        bars: bars,
+        levels: bundle.levels,
+        barFeatures: bundle.barFeatures,
+        combineFrames: bundle.frames,
+        k1CombineFrames: bundle.k1CombineFrames,
+        segAsOf: 68,
+        earlyDynamicUnit: true,
+        preFirstFractalMode: PreFirstFractalMode.highHigh,
+        truncationCheck: true,
+      );
+      final frames = track.displayFrames(1);
+      final units = track.poleUnitsOfLevel(1);
+      final openTip = linesFromStampedFrames(
+        bars: bars,
+        asOf: 68,
+        frames: frames,
+        poleUnits: units,
+        refineUnitEndpointToFirstBar: true,
+      ).lastWhere((l) => l.isOpenTip);
+      final latest = frames.last;
+      final topFrame = KlineCombineFrame(
+        x1: latest.x1,
+        x2: latest.x2,
+        t1: latest.t1,
+        t2: latest.t2,
+        high: latest.high,
+        low: latest.low,
+        fx: 'TOP',
+        count: latest.count,
+        endAtLeftHalf: latest.endAtLeftHalf,
+        startAtRightHalf: latest.startAtRightHalf,
+        beforeFirstStandardFx: latest.beforeFirstStandardFx,
+        firstBoxWasSingle: latest.firstBoxWasSingle,
+      );
+      final noRefine = framePoleForLines(bars, topFrame, 68, units);
+      final refined = framePoleForLines(
+        bars,
+        topFrame,
+        68,
+        units,
+        refineUnitEndpointToFirstBar: true,
+      );
+      final stampedSolid = linesFromStampedFrames(
+        bars: bars,
+        asOf: 68,
+        frames: [...frames.sublist(0, frames.length - 1), topFrame],
+        poleUnits: units,
+        refineUnitEndpointToFirstBar: true,
+      ).where((l) => !l.isOpenTip).toList();
+      final solidEnd = stampedSolid.isEmpty ? null : stampedSolid.last.end;
+      refineOk = openTip.end.barIdx == 67 &&
+          (openTip.end.price - 1.14).abs() < 1e-9 &&
+          noRefine?.barIdx == 68 &&
+          refined?.barIdx == 67 &&
+          (refined!.price - 1.14).abs() < 1e-9 &&
+          solidEnd?.barIdx == 67 &&
+          (solidEnd!.price - 1.14).abs() < 1e-9;
+      refineDetail = {
+        'bars': bars.length,
+        'latestFrame': '${latest.x1}..${latest.x2}:${latest.fx}',
+        'openTip': '${openTip.end.barIdx}@${openTip.end.price}',
+        'noRefinePole': '${noRefine?.barIdx}@${noRefine?.price}',
+        'refinedPole': '${refined?.barIdx}@${refined?.price}',
+        'solidEnd': '${solidEnd?.barIdx}@${solidEnd?.price}',
+      };
+    }
+  } catch (e) {
+    refineOk = false;
+    refineDetail = {'error': '$e'};
+  }
+  check('k1_pole_refine_default_002269', refineOk, refineDetail);
+
+  // 2c) 默认 002269 步进 67：K0 回归基准 = 主图 K1 连线最后一段（父层 +1）。
+  var regressBasisOk = false;
+  var regressBasisDetail = <String, Object?>{};
+  try {
+    final baseRepo =
+        RobotVerifyPaths.resolveRepoRoot(klineRoot: klineRoot) ?? '';
+    final path = '$baseRepo${Platform.pathSeparator}a_Data'
+        '${Platform.pathSeparator}.kline_cache${Platform.pathSeparator}002269'
+        '${Platform.pathSeparator}1d_20260901093000_20261216093000.csv';
+    final raw = await KlineCacheStore.readBars(path);
+    if (raw == null || raw.length < 68) {
+      regressBasisDetail = {'path': path, 'bars': raw?.length ?? 0};
+    } else {
+      ChanBridge.instance.ensureInitialized();
+      final bars = raw.sublist(0, 68);
+      final bundle = ChanBridge.instance.buildKlineCombineBundle(
+        bars,
+        truncationCheck: true,
+        earlyDynamicUnit: true,
+        preFirstHighHigh: true,
+      );
+      final track = DisplayTrackComputer(
+        bars: bars,
+        levels: bundle.levels,
+        barFeatures: bundle.barFeatures,
+        combineFrames: bundle.frames,
+        k1CombineFrames: bundle.k1CombineFrames,
+        segAsOf: 67,
+        earlyDynamicUnit: true,
+        preFirstFractalMode: PreFirstFractalMode.highHigh,
+        truncationCheck: true,
+      );
+      final k1Frames = track.displayFrames(1);
+      final k1Units = track.poleUnitsOfLevel(1);
+      final solid = linesFromStampedFrames(
+        bars: bars,
+        asOf: 67,
+        frames: k1Frames,
+        poleUnits: k1Units,
+        refineUnitEndpointToFirstBar: true,
+      ).where((l) => !l.isOpenTip).toList();
+      final lineBegin = solid.isEmpty ? null : solid.last.begin;
+      final reg = computeRegressionChannelForLevel(
+        displayKn: 0,
+        bars: bars,
+        levels: bundle.levels,
+        barFeatures: bundle.barFeatures,
+        liveJudgments: collectFractalJudgmentEvents(
+          kn: 1,
+          bars: bars,
+          levels: bundle.levels,
+          barFeatures: bundle.barFeatures,
+          asOf: 67,
+          truncationCheck: true,
+        ),
+        k: 2.0,
+        asOf: 67,
+        displayFrames: k1Frames,
+        poleUnits: k1Units,
+      );
+      regressBasisOk =
+          lineBegin != null && reg.basisX1 == lineBegin.barIdx;
+      regressBasisDetail = {
+        'bars': bars.length,
+        'k1LastLineBegin': '${lineBegin?.barIdx}@${lineBegin?.price}',
+        'regressionBasisX1': reg.basisX1,
+      };
+    }
+  } catch (e) {
+    regressBasisOk = false;
+    regressBasisDetail = {'error': '$e'};
+  }
+  check('regression_basis_parent_layer_default_002269',
+      regressBasisOk, regressBasisDetail);
+
   // 3) 002003 分笔长数据耗时对比：旧路径（不传统一展示轨） vs 新路径（统一展示轨 + 缓存）。
   var perfOk = true;
   var perfDetail = <String, Object?>{'available': false};
+  var histPerfOk = true;
+  var histPerfDetail = <String, Object?>{'available': false};
   try {
     final plan =
         await resolveRobotVerify002003LoadPlan(klineRoot: klineRoot);
@@ -281,13 +459,81 @@ Future<RobotVerifyPhase> runDisplayTrackUnifyInProcessPhase({
           'oldMs': oldMs,
           'newMs': newMs,
         };
+
+        // 4) 回归历史路径：旧双轨（每根 K 新建 2 个展示轨）vs 新单轨（1 个）。
+        DisplayTrackComputer trackAt(int x) => DisplayTrackComputer(
+              bars: tickBars,
+              levels: bundle.levels,
+              barFeatures: bundle.barFeatures,
+              combineFrames: bundle.frames,
+              k1CombineFrames: bundle.k1CombineFrames,
+              segAsOf: x,
+              earlyDynamicUnit: true,
+              preFirstFractalMode: PreFirstFractalMode.highHigh,
+              truncationCheck: true,
+            );
+        RegressionChannelHistory runHistNew() =>
+            computeRegressionChannelHistoryForLevel(
+              displayKn: 0,
+              bars: tickBars,
+              levels: bundle.levels,
+              barFeatures: bundle.barFeatures,
+              displayTrackAt: trackAt,
+            );
+        RegressionChannelHistory runHistOld() =>
+            computeRegressionChannelHistoryForLevel(
+              displayKn: 0,
+              bars: tickBars,
+              levels: bundle.levels,
+              barFeatures: bundle.barFeatures,
+              displayFramesAt: (x) => trackAt(x).displayFrames(1),
+              poleUnitsAt: (x) => trackAt(x).poleUnitsOfLevel(1),
+            );
+        runHistOld();
+        runHistNew();
+        final histSw = Stopwatch()..start();
+        RegressionChannelHistory histNew = runHistNew();
+        for (var i = 1; i < repeats; i++) {
+          histNew = runHistNew();
+        }
+        final histNewMs = histSw.elapsedMilliseconds;
+        histSw.reset();
+        RegressionChannelHistory histOld = runHistOld();
+        for (var i = 1; i < repeats; i++) {
+          histOld = runHistOld();
+        }
+        final histOldMs = histSw.elapsedMilliseconds;
+        var histEq = histNew.span.length == histOld.span.length;
+        for (var i = 0; histEq && i < histNew.span.length; i++) {
+          if (histNew.span[i] != histOld.span[i] ||
+              histNew.mid[i] != histOld.mid[i] ||
+              histNew.up[i] != histOld.up[i] ||
+              histNew.down[i] != histOld.down[i]) {
+            histEq = false;
+          }
+        }
+        final histOk =
+            histEq && histNewMs <= 15000 && histNewMs <= histOldMs * 2 + 800;
+        histPerfOk = histOk;
+        histPerfDetail = {
+          'available': true,
+          'bars': tickBars.length,
+          'repeats': repeats,
+          'oldMs': histOldMs,
+          'newMs': histNewMs,
+          'eq': histEq,
+          'nonEmpty': histNew.span.where((s) => s >= 0).length,
+        };
       }
     }
   } catch (e) {
     perfOk = true;
     perfDetail = {'available': false, 'error': '$e'};
+    histPerfOk = true;
+    histPerfDetail = {'available': false, 'error': '$e'};
   }
   check('perf_002003_tick_ratio_rhythm', perfOk, perfDetail);
+  check('perf_002003_tick_regression_history', histPerfOk, histPerfDetail);
 
   final failed = <String>[
     for (final c in checks)
