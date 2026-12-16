@@ -1,5 +1,13 @@
 import 'dart:io';
 
+import 'package:chan_kline/backtest/backtest_run.dart';
+import 'package:chan_kline/backtest/catalog_lookup.dart';
+import 'package:chan_kline/backtest/condition_ast.dart';
+import 'package:chan_kline/backtest/signal_event.dart';
+import 'package:chan_kline/backtest/cross_eval.dart';
+import 'package:chan_kline/backtest/strategy_config.dart';
+import 'package:chan_kline/backtest/trade_operand.dart';
+import 'package:chan_kline/backtest/trade_var_diagnose.dart';
 import 'package:chan_kline/bridge/chan_bridge.dart';
 import 'package:chan_kline/compute/adjacent_ratio_compute.dart';
 import 'package:chan_kline/compute/chart_view_compute.dart';
@@ -7,9 +15,13 @@ import 'package:chan_kline/compute/display_track_compute.dart';
 import 'package:chan_kline/compute/fractal_judgment_compute.dart';
 import 'package:chan_kline/compute/line_slope_compute.dart';
 import 'package:chan_kline/compute/math_classic_compute.dart';
+import 'package:chan_kline/compute/math_series_freeze_store.dart';
 import 'package:chan_kline/compute/step_rhythm_compute.dart';
 import 'package:chan_kline/data/kline_cache_store.dart';
 import 'package:chan_kline/models/bar_crosshair_feature.dart';
+import 'package:chan_kline/models/bar_feature_lookup.dart';
+import 'package:chan_kline/models/chart_indicator.dart';
+import 'package:chan_kline/models/incremental_lookup.dart';
 import 'package:chan_kline/models/k1_bar.dart';
 import 'package:chan_kline/models/kline_bar.dart';
 import 'package:chan_kline/models/kline_combine_frame.dart';
@@ -361,8 +373,8 @@ void main() {
         levels: bundle.levels,
         barFeatures: bundle.barFeatures,
         judgmentsAt: judgmentsAt,
-        displayFramesAt: (x) => trackAt(x).displayFrames(1),
-        poleUnitsAt: (x) => trackAt(x).poleUnitsOfLevel(1),
+        parentDisplayFramesAt: (x) => trackAt(x).displayFrames(1),
+        parentPoleUnitsAt: (x) => trackAt(x).poleUnitsOfLevel(1),
       );
       expect(mergedHist.mid, legacyHist.mid);
       expect(mergedHist.up, legacyHist.up);
@@ -467,6 +479,259 @@ void main() {
         refineUnitEndpointToFirstBar: true,
       );
       expect(poleIdx.contains(67), isTrue);
+    });
+
+    test('默认数据：回测/十字/增量/诊断同源，回归基准为 (5, 53)', () async {
+      ChanBridge.instance.ensureInitialized();
+      final repo = RobotVerifyPaths.resolveRepoRoot(
+        klineRoot: Directory.current.path,
+      );
+      expect(repo, isNotNull);
+      final path = '$repo${Platform.pathSeparator}a_Data${Platform.pathSeparator}'
+          '.kline_cache${Platform.pathSeparator}002269${Platform.pathSeparator}'
+          '1d_20260901093000_20261216093000.csv';
+      final all = await KlineCacheStore.readBars(path);
+      expect(all, isNotNull);
+      final bars = all!.sublist(0, 68);
+      final bundle = ChanBridge.instance.buildKlineCombineBundle(
+        bars,
+        truncationCheck: true,
+        earlyDynamicUnit: true,
+        preFirstHighHigh: true,
+      );
+      DisplayTrackComputer trackAt(int x) => DisplayTrackComputer(
+            bars: bars,
+            levels: bundle.levels,
+            barFeatures: bundle.barFeatures,
+            combineFrames: bundle.frames,
+            k1CombineFrames: bundle.k1CombineFrames,
+            segAsOf: x,
+            earlyDynamicUnit: true,
+            preFirstFractalMode: PreFirstFractalMode.highHigh,
+            truncationCheck: true,
+          );
+      final subs = buildSubIndicatorCatalog(
+        chartMaxKn(levels: bundle.levels, k0Lines: bundle.k0Lines),
+        truncationCheck: true,
+      ).toSet();
+      final track67 = trackAt(67);
+
+      // 1) 十字查询：父层回归基准段必须是 K1 连线最后一段 (5, 53)。
+      final span = lastLevelLineSpanAtAsOf(
+        bars: bars,
+        levels: bundle.levels,
+        barFeatures: bundle.barFeatures,
+        level: 1,
+        asOf: 67,
+        displayFrames: track67.displayFrames(1),
+        poleUnits: track67.poleUnitsOfLevel(1),
+      );
+      expect(span, isNotNull);
+      expect(span!.x1, 5);
+      expect(span.x2, 53);
+      final k1Lines = linesFromStampedFrames(
+        bars: bars,
+        asOf: 67,
+        frames: track67.displayFrames(1),
+        poleUnits: track67.poleUnitsOfLevel(1),
+        refineUnitEndpointToFirstBar: true,
+      );
+      final solid = k1Lines.where((l) => !l.isOpenTip).toList();
+      expect(solid, isNotEmpty);
+      expect(solid.last.begin.barIdx, 5);
+      expect(solid.last.end.barIdx, 53);
+
+      final cross = lookupTradeNumeric(
+        variableId: 'MAIN.K0.REGRESS.MID',
+        asOf: 67,
+        bars: bars,
+        levels: bundle.levels,
+        barFeatures: bundle.barFeatures,
+        displayTrack: track67,
+      );
+      expect(cross.isAvailable, isTrue);
+      final v67 = cross.value!;
+      final features = BarFeatureLookup.build(
+        bars: bars,
+        combineFrames: bundle.frames,
+        k0Confirms: bundle.k0Confirms,
+        barFeatures: bundle.barFeatures,
+        k0Lines: bundle.k0Lines,
+        k1Analysis: bundle.k1Analysis,
+        levels: bundle.levels,
+        k1CombineFrames: bundle.k1CombineFrames,
+        subIndicators: subs,
+        asOf: 67,
+        zsK0Frames: bundle.zsK0Frames,
+      );
+      expect(features.at(67)?['sub']?['regress_span_0'], 5);
+      expect(
+        features.at(67)?['sub']?['regress_mid_0'] as double?,
+        closeTo(v67, 1e-9),
+      );
+
+      // 2) 变量诊断（readEvalClockSeries / lookupTradeNumeric 调用方）同值。
+      final diag = diagnoseTradeVariable(
+        variableId: 'MAIN.K0.REGRESS.MID',
+        asOf: 67,
+        bars: bars,
+        levels: bundle.levels,
+        displayTrackAt: trackAt,
+      );
+      expect(diag.plotValue.value, closeTo(v67, 1e-9));
+      expect(diag.evalPoint, isNotNull);
+      expect(diag.evalPoint!.value, closeTo(v67, 1e-9));
+
+      // 3) 增量查询：逐根 applyStep 到 67，与十字槽位同值。
+      final inc = IncrementalBarFeatureLookup();
+      inc.configurePreFirstFractal(
+        mode: PreFirstFractalMode.highHigh,
+        subWindow: false,
+        earlyDynamicUnit: true,
+      );
+      const seedN = 64;
+      final seedBars = bars.sublist(0, seedN);
+      final seedBundle = ChanBridge.instance.buildKlineCombineBundle(
+        seedBars,
+        truncationCheck: true,
+        earlyDynamicUnit: true,
+        preFirstHighHigh: true,
+      );
+      inc.seedFromFull(
+        bars: seedBars,
+        bundle: seedBundle,
+        subIndicators: subs,
+        truncationCheck: true,
+      );
+      for (var n = seedN + 1; n <= bars.length; n++) {
+        final vis = bars.sublist(0, n);
+        final b = n == bars.length
+            ? bundle
+            : ChanBridge.instance.buildKlineCombineBundle(
+                vis,
+                truncationCheck: true,
+                earlyDynamicUnit: true,
+                preFirstHighHigh: true,
+              );
+        inc.applyStep(
+          bars: vis,
+          bundle: b,
+          subIndicators: subs,
+          truncationCheck: true,
+        );
+      }
+      expect(inc.byIdx[67]?['sub']?['regress_span_0'], 5);
+      expect(
+        inc.byIdx[67]?['sub']?['regress_mid_0'] as double?,
+        closeTo(v67, 1e-9),
+      );
+
+      // 4) 回测：真实入口 executeStrategyBacktest 在 67 报出的 regress_mid_0 与十字一致。
+      final prev = lookupTradeNumeric(
+        variableId: 'MAIN.K0.REGRESS.MID',
+        asOf: 66,
+        bars: bars,
+        levels: bundle.levels,
+        barFeatures: bundle.barFeatures,
+        displayTrack: trackAt(66),
+      );
+      expect(prev.isAvailable, isTrue);
+      final v66 = prev.value!;
+      expect((v66 - v67).abs() > 1e-12, isTrue);
+      final threshold = (v66 + v67) / 2;
+      final buyOp = v67 > v66 ? TradeBinaryOp.gt : TradeBinaryOp.lt;
+      final run = executeStrategyBacktest(
+        config: StrategyConfig(
+          buyAst: TradeCmpAst(
+            left: TradeVarRef('MAIN.K0.REGRESS.MID'),
+            right: TradeConstRef(threshold),
+            op: buyOp,
+          ),
+          sellAst: const TradeCmpAst(
+            left: TradeVarRef('RAW.K0.CLOSE'),
+            right: TradeConstRef(1e12),
+            op: TradeBinaryOp.gt,
+          ),
+        ),
+        scope: BacktestDataScope(
+          code: '002269',
+          period: '1d',
+          barCount: bars.length,
+          asOfX: 67,
+          beginText: '',
+          endText: '',
+        ),
+        bars: bars,
+        levels: bundle.levels,
+        mathFreeze: MathSeriesFreezeStore(),
+        barFeatures: bundle.barFeatures,
+        displayTrackAt: trackAt,
+        computeRulePerf: false,
+      );
+      expect(run.error, isNull);
+      final sigs = run.result!.signals
+          .where((s) => s.side == TradeSide.buy && s.availableAt == 67)
+          .toList();
+      expect(sigs, isNotEmpty);
+      expect(sigs.first.leftValue, closeTo(v67, 1e-9));
+
+      // 5) 穿越求值（evalCross 两处 readEvalClockSeries 调用）同样透传展示轨。
+      var crossRes = evalCross(
+        leftId: 'MAIN.K0.REGRESS.MID',
+        rightId: 'RAW.K0.CLOSE',
+        op: TradeBinaryOp.crossAbove,
+        asOf: 67,
+        bars: bars,
+        levels: bundle.levels,
+        barFeatures: bundle.barFeatures,
+        displayTrackAt: trackAt,
+      );
+      if (crossRes is! CrossEvalOk || crossRes.events.isEmpty) {
+        crossRes = evalCross(
+          leftId: 'MAIN.K0.REGRESS.MID',
+          rightId: 'RAW.K0.CLOSE',
+          op: TradeBinaryOp.crossBelow,
+          asOf: 67,
+          bars: bars,
+          levels: bundle.levels,
+          barFeatures: bundle.barFeatures,
+          displayTrackAt: trackAt,
+        );
+      }
+      expect(crossRes, isA<CrossEvalOk>());
+      final crossEvents = (crossRes as CrossEvalOk).events;
+      expect(crossEvents, isNotEmpty);
+      final chk = crossEvents.last;
+      final lk = lookupTradeNumeric(
+        variableId: 'MAIN.K0.REGRESS.MID',
+        asOf: chk.availableAt,
+        bars: bars,
+        levels: bundle.levels,
+        barFeatures: bundle.barFeatures,
+        displayTrack: trackAt(chk.availableAt),
+      );
+      expect(chk.leftValue, closeTo(lk.value!, 1e-9));
+
+      // 6) 反向对照：故意把本层 K0 自己的框当父层框传入，基准不再 (5, 53)。
+      final wrong = computeRegressionChannelForLevel(
+        displayKn: 0,
+        bars: bars,
+        levels: bundle.levels,
+        barFeatures: bundle.barFeatures,
+        liveJudgments: collectFractalJudgmentEvents(
+          kn: 1,
+          bars: bars,
+          levels: bundle.levels,
+          barFeatures: bundle.barFeatures,
+          asOf: 67,
+          truncationCheck: true,
+        ),
+        k: 2.0,
+        asOf: 67,
+        displayFrames: track67.displayFrames(0),
+        poleUnits: track67.poleUnitsOfLevel(0),
+      );
+      expect(wrong.basisX1, isNot(5));
     });
   });
 }
