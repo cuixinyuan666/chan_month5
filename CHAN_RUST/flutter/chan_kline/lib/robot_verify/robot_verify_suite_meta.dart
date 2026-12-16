@@ -45,6 +45,11 @@ const Map<String, RobotVerifySuiteMeta> kRobotVerifySuiteMetas = {
     id: 'kline_cache_20261216',
     continuousStepFreeze: false,
   ),
+  // 2026-12-16 K1 窗口 K 蜡烛闸门修复（与合并框轨共用判据）专项
+  'k1_candle_gate_20261216': RobotVerifySuiteMeta(
+    id: 'k1_candle_gate_20261216',
+    continuousStepFreeze: false,
+  ),
 };
 
 RobotVerifySuiteMeta? metaForSuite(String suiteId) =>

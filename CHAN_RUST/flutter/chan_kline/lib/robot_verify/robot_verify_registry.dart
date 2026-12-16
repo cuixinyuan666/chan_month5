@@ -7,6 +7,7 @@ import 'suites/indicator_search_opt_20260930.dart';
 import 'suites/jiyou_keypoint_20261001.dart';
 import 'suites/kn_lines_20261203.dart';
 import 'suites/kline_cache_20261216.dart';
+import 'suites/k1_candle_gate_20261216.dart';
 
 /// 机器人验证套件注册（suiteId 须与 ROBOT_VERIFY.md 和 session.json 一致）
 Future<List<RobotVerifyPhase>> runRobotVerifySuitePhases({
@@ -53,6 +54,11 @@ Future<List<RobotVerifyPhase>> runRobotVerifySuitePhases({
       );
     case kKlineCache20261216SuiteId:
       return runKlineCache20261216Phases(
+        klineRoot: klineRoot,
+        skipFlutterTest: skipFlutterTest,
+      );
+    case kK1CandleGate20261216SuiteId:
+      return runK1CandleGate20261216Phases(
         klineRoot: klineRoot,
         skipFlutterTest: skipFlutterTest,
       );
