@@ -2,6 +2,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../compute/step_rhythm_compute.dart';
+import '../data/crawler_levels.dart';
 import '../models/chart_indicator.dart';
 import '../models/math_indicator_config.dart';
 import 'chart_level_line_style.dart';
@@ -23,6 +24,10 @@ class LegendLine {
   /// 图例小样按它画，图上就按它画 —— 不会「图上是长虚线、图例画三个点」。
   final List<double>? dashPattern;
 
+  /// 百度价位专用线型（实心点线/空心点线）；非 null 时按点线画小样，
+  /// 与主图 `_drawBaiduLevels` 同源（[BaiduLevelStyle.patternOf]）。
+  final BaiduLinePattern? baiduPattern;
+
   /// 柱状元素（MACD 柱、背驰 ±1 柱）。
   final bool bar;
 
@@ -33,12 +38,15 @@ class LegendLine {
     this.label, {
     required this.color,
     this.dashPattern,
+    this.baiduPattern,
     this.bar = false,
     this.color2,
   });
 
-  /// 是否虚线（供绘制与测试判定）。
-  bool get dashed => dashPattern != null;
+  /// 是否虚线/点线（供绘制与测试判定）。
+  bool get dashed =>
+      dashPattern != null ||
+      (baiduPattern != null && baiduPattern != BaiduLinePattern.solid);
 }
 
 /// 各类线条的**线型签名**，图上与图例共用的唯一落点。
@@ -187,6 +195,7 @@ List<IndicatorLegendGroup> buildIndicatorLegends({
   required Set<SubChartIndicator> subs,
   required MathIndicatorConfig mathConfig,
   Map<int, List<StepRhythmLinePoint>> stepRhythmByKn = const {},
+  Map<BaiduLevelField, double> baiduValues = const {},
 }) {
   final out = <IndicatorLegendGroup>[];
 
@@ -216,6 +225,16 @@ List<IndicatorLegendGroup> buildIndicatorLegends({
           LegendLine('13日', color: Color(0xFF22C55E)),
           LegendLine('34日', color: Color(0xFF38BDF8)),
           LegendLine('无穷', color: Color(0xFFF97316)),
+        ]));
+      case MainIndicatorKind.baiduLevels:
+        out.add(IndicatorLegendGroup(m.label, [
+          for (final f in BaiduLevelField.values)
+            LegendLine(
+                baiduValues[f] == null
+                    ? f.label
+                    : '${f.label} ${baiduValues[f]!.toStringAsFixed(2)}',
+                color: BaiduLevelStyle.colorOf(f),
+                baiduPattern: BaiduLevelStyle.patternOf(f)),
         ]));
       case MainIndicatorKind.chipHistogram:
         out.add(IndicatorLegendGroup(m.label, const [
@@ -554,6 +573,7 @@ class LegendLineSwatch extends StatelessWidget {
       painter: LegendLineSwatchPainter(
         color: line.color,
         dashPattern: line.dashPattern,
+        baiduPattern: line.baiduPattern,
       ),
     );
   }
@@ -564,19 +584,37 @@ class LegendLineSwatchPainter extends CustomPainter {
   const LegendLineSwatchPainter({
     required this.color,
     required this.dashPattern,
+    this.baiduPattern,
   });
 
   final Color color;
   final List<double>? dashPattern;
+  final BaiduLinePattern? baiduPattern;
 
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
       ..color = color
-      ..strokeWidth = 1.6
+      ..strokeWidth =
+          baiduPattern == BaiduLinePattern.solid ? 2.6 : 1.6
       ..strokeCap = StrokeCap.round
       ..style = PaintingStyle.stroke;
     final y = size.height / 2;
+    // 百度价位点线小样：实心点=填满圆，空心点=描边圆圈。
+    if (baiduPattern == BaiduLinePattern.solidDot ||
+        baiduPattern == BaiduLinePattern.hollowDot) {
+      final hollow = baiduPattern == BaiduLinePattern.hollowDot;
+      final dotPaint = Paint()
+        ..color = color
+        ..style = hollow ? PaintingStyle.stroke : PaintingStyle.fill
+        ..strokeWidth = 1.3;
+      final r = hollow ? 2.1 : BaiduLevelStyle.solidDotRadius;
+      final step = hollow ? 5.6 : BaiduLevelStyle.solidDotStep;
+      for (var x = r; x <= size.width - r + 0.5; x += step) {
+        canvas.drawCircle(Offset(x, y), r, dotPaint);
+      }
+      return;
+    }
     final pattern = dashPattern;
     if (pattern == null) {
       canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
@@ -602,7 +640,7 @@ class LegendLineSwatchPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant LegendLineSwatchPainter old) {
-    if (old.color != color) return true;
+    if (old.color != color || old.baiduPattern != baiduPattern) return true;
     final a = old.dashPattern;
     final b = dashPattern;
     if (a == null || b == null) return a != b;

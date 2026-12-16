@@ -1,0 +1,228 @@
+import 'package:chan_kline/data/crawler_levels.dart';
+import 'package:chan_kline/models/chart_indicator.dart';
+import 'package:chan_kline/models/math_indicator_config.dart';
+import 'package:chan_kline/widgets/indicator_legend.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'dart:ui' show Color;
+
+const _csv = '''
+effective_date,crawl_date,short_support,short_resistance,long_support,long_resistance,stop_loss_bull,stop_loss_bear
+2026-09-04,2026-09-03,1.40,1.52,1.40,1.91,,
+2026-09-13,2026-09-12,1.40,1.46,1.40,1.91,,
+2026-12-16,2026-12-15,1.10,1.27,1.10,1.91,1.24,0.99
+''';
+
+// 2026-09-01 起连续自然日充当 K 线日期（对齐逻辑只看日期先后）。
+List<DateTime> _bars(int n) =>
+    [for (var i = 0; i < n; i++) DateTime(2026, 9, 1).add(Duration(days: i))];
+
+void main() {
+  group('parseBaiduLevelsCsv', () {
+    test('解析行数、空值与排序', () {
+      final rows = parseBaiduLevelsCsv(_csv);
+      expect(rows.length, 3);
+      expect(rows.first.shortResistance, 1.52);
+      expect(rows.first.stopLossBull, isNull); // 9月无止损
+      expect(rows.last.stopLossBull, 1.24);
+      expect(rows.last.stopLossBear, 0.99);
+      // 生效日恒晚于爬取日
+      for (final r in rows) {
+        expect(r.effectiveDate.isAfter(r.crawlDate), isTrue);
+      }
+    });
+  });
+
+  group('防未来对齐', () {
+    final rows = parseBaiduLevelsCsv(_csv);
+    final bars = _bars(120); // 2026-09-01 .. 2026-12-29
+
+    test('生效日前不显示：步进在 9/3（爬取日）无任何线段', () {
+      final segs = baiduLevelSegments(rows: rows, barDates: bars, stepBarIdx: 2);
+      expect(segs, isEmpty);
+    });
+
+    test('生效日后显示：步进到 9/4 出现第一组，起点=9/4', () {
+      final segs = baiduLevelSegments(rows: rows, barDates: bars, stepBarIdx: 3);
+      expect(segs.length, 4); // 短支/短压/长支/长压，无止损
+      expect(segs.every((s) => s.startBarIdx == 3 && s.endBarIdx == 3), isTrue);
+      final res = segs.firstWhere((s) => s.field == BaiduLevelField.shortResistance);
+      expect(res.price, 1.52);
+    });
+
+    test('有数据才画：每组只画一槽，空档不连线不延伸', () {
+      // 步进到 9/20（下标19）：只有 9/4、9/13 两槽有线
+      final segs = baiduLevelSegments(rows: rows, barDates: bars, stepBarIdx: 19);
+      final res = segs
+          .where((s) => s.field == BaiduLevelField.shortResistance)
+          .toList();
+      expect(res.length, 2);
+      expect(res[0].price, 1.52);
+      expect(res[0].startBarIdx, 3); // 9/4
+      expect(res[0].endBarIdx, 3); // 只一槽，不拉到 9/12
+      expect(res[1].price, 1.46);
+      expect(res[1].startBarIdx, 12); // 9/13
+      expect(res[1].endBarIdx, 12);
+      // 空档（9/5..9/12、9/14..9/20）无任何线段
+      expect(segs.every((e) => e.startBarIdx == 3 || e.startBarIdx == 12),
+          isTrue);
+      expect(segs.every((e) => e.startBarIdx == e.endBarIdx), isTrue);
+    });
+
+    test('相邻日连续爬取：相邻槽位相接成连续线', () {
+      final daily = parseBaiduLevelsCsv('''
+effective_date,crawl_date,short_support,short_resistance,long_support,long_resistance,stop_loss_bull,stop_loss_bear
+2026-12-15,2026-12-14,1.10,1.27,1.10,1.91,1.21,1.02
+2026-12-16,2026-12-15,1.10,1.27,1.10,1.91,1.24,0.99
+2026-12-17,2026-12-16,1.09,1.27,1.09,1.91,1.28,0.97
+''');
+      final decBars = [
+        for (var i = 0; i < 6; i++) DateTime(2026, 12, 14).add(Duration(days: i)),
+      ];
+      final segs =
+          baiduLevelSegments(rows: daily, barDates: decBars, stepBarIdx: 5);
+      final sup = segs
+          .where((e) => e.field == BaiduLevelField.shortSupport)
+          .map((e) => e.startBarIdx)
+          .toList();
+      expect(sup, [1, 2, 3]); // 12/15,16,17 三槽相接，12/14 与 12/18+ 无线
+    });
+
+    test('12月组含止损；步进未到12月时止损不出现', () {
+      final sep = baiduLevelSegments(rows: rows, barDates: bars, stepBarIdx: 30);
+      expect(sep.any((s) => s.field == BaiduLevelField.stopLossBull), isFalse);
+      final dec = baiduLevelSegments(rows: rows, barDates: bars, stepBarIdx: 119);
+      final bull = dec.firstWhere((s) => s.field == BaiduLevelField.stopLossBull);
+      expect(bull.price, 1.24);
+      expect(bars[bull.startBarIdx], DateTime(2026, 12, 16));
+    });
+  });
+
+  group('验收修复（2026-12-16）', () {
+    test('爬取12/1→12/2那根K起显示，12/1那根不显示，不延伸', () {
+      final rows = parseBaiduLevelsCsv('''
+effective_date,crawl_date,short_support,short_resistance,long_support,long_resistance,stop_loss_bull,stop_loss_bear
+2026-12-02,2026-12-01,1.10,1.27,1.10,1.91,1.24,0.99
+''');
+      final bars = [
+        DateTime(2026, 11, 30),
+        DateTime(2026, 12, 1),
+        DateTime(2026, 12, 2),
+        DateTime(2026, 12, 3),
+      ];
+      // 步进到 12/1（爬取日）：无任何线段
+      expect(baiduLevelSegments(rows: rows, barDates: bars, stepBarIdx: 1),
+          isEmpty);
+      // 步进到 12/2：六线齐，起点=12/2下标2，右端截到当步2（不延伸到12/3）
+      final segs = baiduLevelSegments(rows: rows, barDates: bars, stepBarIdx: 2);
+      expect(segs.length, 6);
+      expect(segs.every((e) => e.startBarIdx == 2 && e.endBarIdx == 2), isTrue);
+      // 步进到 12/3：仍只画 12/2 一槽，不延伸到 12/3（无数据不画）
+      final segs3 = baiduLevelSegments(rows: rows, barDates: bars, stepBarIdx: 3);
+      expect(segs3.every((e) => e.startBarIdx == 2 && e.endBarIdx == 2), isTrue);
+    });
+
+    test('任意步进下所有线段右端不超出当步（无未来延伸）', () {
+      final rows = parseBaiduLevelsCsv(_csv);
+      final bars = _bars(120);
+      for (var step = 0; step < 120; step++) {
+        final segs =
+            baiduLevelSegments(rows: rows, barDates: bars, stepBarIdx: step);
+        expect(segs.every((e) => e.endBarIdx <= step), isTrue,
+            reason: 'step=$step');
+        expect(
+            segs.every((e) =>
+                !bars[e.startBarIdx].isBefore(
+                    rows.firstWhere((r) =>
+                        r.valueOf(e.field) == e.price &&
+                        !r.effectiveDate.isAfter(bars[e.startBarIdx]))
+                        .effectiveDate)),
+            isTrue,
+            reason: 'step=$step start before effective');
+      }
+    });
+
+    test('顶部图例六线齐全：颜色+线型+当步有数据才显数值', () {
+      final rows = parseBaiduLevelsCsv(_csv);
+      final bars = _bars(120);
+      final dec16 = bars.indexOf(DateTime(2026, 12, 16));
+      final values = baiduLevelValuesAtBar(rows, bars, dec16);
+      expect(values.length, 6);
+      expect(values[BaiduLevelField.shortResistance], 1.27);
+      // 当步无数据（10月空档/生效日前）只显名称：数值为空
+      expect(baiduLevelValuesAtBar(rows, bars, 40), isEmpty);
+      expect(baiduLevelValuesAtBar(rows, bars, 2), isEmpty);
+      final groups = buildIndicatorLegends(
+        mains: {const MainChartIndicator.baiduLevels(0)},
+        subs: const {},
+        mathConfig: const MathIndicatorConfig(),
+        baiduValues: values,
+      );
+      expect(groups.length, 1);
+      expect(groups.single.lines.length, 6);
+      final labels = groups.single.lines.map((l) => l.label).toList();
+      expect(labels, contains('短期压力 1.27'));
+      expect(labels, contains('多头止损 1.24'));
+      // 线型：短期实线、长期实心点线、止损空心点线
+      final byLabel = {for (final l in groups.single.lines) l.label: l};
+      expect(byLabel['短期支撑 1.10']!.dashed, isFalse);
+      expect(byLabel['长期压力 1.91']!.baiduPattern, BaiduLinePattern.solidDot);
+      expect(byLabel['空头止损 0.99']!.baiduPattern, BaiduLinePattern.hollowDot);
+    });
+
+    test('六线样式一眼可分：实线短期/实心点长期/空心点止损，颜色互不相同', () {
+      expect(BaiduLevelStyle.patternOf(BaiduLevelField.shortSupport),
+          BaiduLinePattern.solid);
+      expect(BaiduLevelStyle.patternOf(BaiduLevelField.shortResistance),
+          BaiduLinePattern.solid);
+      expect(BaiduLevelStyle.patternOf(BaiduLevelField.longSupport),
+          BaiduLinePattern.solidDot);
+      expect(BaiduLevelStyle.patternOf(BaiduLevelField.longResistance),
+          BaiduLinePattern.solidDot);
+      expect(BaiduLevelStyle.patternOf(BaiduLevelField.stopLossBull),
+          BaiduLinePattern.hollowDot);
+      expect(BaiduLevelStyle.patternOf(BaiduLevelField.stopLossBear),
+          BaiduLinePattern.hollowDot);
+      final colors = {
+        for (final f in BaiduLevelField.values) BaiduLevelStyle.colorOf(f)
+      };
+      expect(colors.length, 6);
+      expect(BaiduLevelStyle.colorOf(BaiduLevelField.shortSupport),
+          const Color(0xFF00C853));
+      expect(BaiduLevelStyle.colorOf(BaiduLevelField.longSupport),
+          const Color(0xFF00838F));
+      expect(BaiduLevelStyle.colorOf(BaiduLevelField.shortResistance),
+          const Color(0xFFFF1744));
+      expect(BaiduLevelStyle.colorOf(BaiduLevelField.longResistance),
+          const Color(0xFFC51162));
+    });
+
+    test('同值重叠：短期支撑段存在且绘制顺序在长期点线之下、实线更粗', () {
+      final rows = parseBaiduLevelsCsv(_csv);
+      final bars = _bars(120);
+      final dec16 = bars.indexOf(DateTime(2026, 12, 16));
+      final segs = baiduLevelSegments(rows: rows, barDates: bars, stepBarIdx: dec16)
+          .where((e) => e.startBarIdx == dec16)
+          .toList();
+      final short = segs.firstWhere((e) => e.field == BaiduLevelField.shortSupport);
+      final long = segs.firstWhere((e) => e.field == BaiduLevelField.longSupport);
+      expect(short.price, 1.10);
+      expect(long.price, 1.10); // 同值重叠场景
+      expect(segs.indexOf(short), lessThan(segs.indexOf(long)));
+      // 实线粗于点直径、点间留缝：同值时短期色边与点间实线均可见
+      expect(BaiduLevelStyle.solidStrokeWidth,
+          greaterThan(BaiduLevelStyle.solidDotRadius * 2));
+      expect(BaiduLevelStyle.solidDotStep,
+          greaterThan(BaiduLevelStyle.solidDotRadius * 2 + 1.5));
+    });
+  });
+
+  group('指标注册', () {
+    test('catalog 含百度价位且默认开启', () {
+      final catalog = buildMainIndicatorCatalog(1);
+      expect(catalog, contains(const MainChartIndicator.baiduLevels(0)));
+      expect(defaultMainIndicatorsK0(),
+          contains(const MainChartIndicator.baiduLevels(0)));
+      expect(const MainChartIndicator.baiduLevels(0).label, '百度价位');
+    });
+  });
+}

@@ -41,6 +41,7 @@ import '../compute/divergence_compute.dart';
 import '../compute/divergence_freeze_store.dart';
 import '../compute/math_series_freeze_store.dart';
 import '../compute/step_rhythm_compute.dart';
+import '../data/crawler_levels.dart';
 import '../models/divergence_algo.dart';
 import '../models/math_indicator_config.dart';
 import '../compute/level_unit_bar_view_compute.dart';
@@ -202,6 +203,7 @@ class KlineChart extends StatefulWidget {
     this.diverFreezeStore,
     this.chipPeakStore,
     this.chipOnlyMode = false,
+    this.baiduLevels = const [],
     this.lookupEngine,
     this.sessionAsOfBundle,
     this.strategySignals = const [],
@@ -338,6 +340,8 @@ class KlineChart extends StatefulWidget {
   final ChipPeakFreezeStore? chipPeakStore;
   /// chip 分支：仅显示筹码分布，关闭所有缠论渲染
   final bool chipOnlyMode;
+  /// 百度价位爬虫数据（按当前股票代码读 CSV；空=不画）。
+  final List<BaiduLevelRow> baiduLevels;
   /// 会话增量 Lookup；Painter / 十字 / chip 复用同一份，禁止各画一次 Full build。
   final IncrementalBarFeatureLookup? lookupEngine;
   /// 步进当步仓：十字 asOf 优先取这份（与当时管道仓同构），未命中才回落 Full FFI。
@@ -3493,6 +3497,7 @@ class _KlineChartState extends State<KlineChart> {
               diverFreezeStore: widget.diverFreezeStore,
               chipPeakStore: widget.chipPeakStore,
               chipOnlyMode: widget.chipOnlyMode,
+              baiduLevels: widget.baiduLevels,
               layer: layer,
               featureLookup: layer == _ChartPaintLayer.chip
                   ? BarFeatureLookup.empty()
@@ -4024,6 +4029,7 @@ class _KlineCompositePainter extends CustomPainter {
     this.diverFreezeStore,
     this.chipPeakStore,
     this.chipOnlyMode = false,
+    this.baiduLevels = const [],
     this.layer = _ChartPaintLayer.base,
     required this.featureLookup,
     this.strategySignals = const [],
@@ -4146,6 +4152,7 @@ class _KlineCompositePainter extends CustomPainter {
   final ChipPeakFreezeStore? chipPeakStore;
   /// chip 分支：仅显示筹码分布，关闭所有缠论渲染
   final bool chipOnlyMode;
+  final List<BaiduLevelRow> baiduLevels;
 
   /// 策略买/卖：跟蜡烛同一套柱心，平移时一起走
   final List<SignalEvent> strategySignals;
@@ -4528,6 +4535,8 @@ class _KlineCompositePainter extends CustomPainter {
             slotW,
             ind.kn,
           );
+        } else if (ind.kind == MainIndicatorKind.baiduLevels) {
+          _drawBaiduLevels(canvas, size.width, plotTop, plotH, slotW);
         } else if (ind.kind.isChipPeak) {
           _drawChipPeakLines(
             canvas,
@@ -6266,6 +6275,80 @@ class _KlineCompositePainter extends CustomPainter {
   }
 
   /// 主图 Kn均线（kn=显示层；收盘价滑窗 MEAN）。
+
+  /// 百度价位阶梯线（爬虫）：防未来对齐见 crawler_levels.dart。
+  /// 绘图区不画文字（名称/数值在顶部图例）；线段横向取所覆盖 K 线的
+  /// 槽位左右边缘——单根 K 的段也有一个槽宽可见，且右端不超出当步
+  /// K 线槽位，不向未来延伸。
+  void _drawBaiduLevels(
+    Canvas canvas,
+    double w,
+    double plotTop,
+    double plotH,
+    double slotW,
+  ) {
+    if (bars.isEmpty || baiduLevels.isEmpty) return;
+    final barDates = [
+      for (final b in bars)
+        DateTime.fromMillisecondsSinceEpoch(b.timeMs).copyWith(
+          hour: 0, minute: 0, second: 0, millisecond: 0, microsecond: 0),
+    ];
+    var stepPos = bars.length - 1;
+    if (stepIdx >= 0) {
+      final i = bars.indexWhere((b) => b.idx == stepIdx);
+      if (i >= 0) stepPos = i;
+    }
+    if (segAsOf != null) {
+      final i = bars.lastIndexWhere((b) => b.idx <= segAsOf!);
+      if (i >= 0 && i < stepPos) stepPos = i;
+    }
+    final segs = baiduLevelSegments(
+      rows: baiduLevels,
+      barDates: barDates,
+      stepBarIdx: stepPos,
+    );
+    for (final seg in segs) {
+      final y = priceRange.yOf(seg.price, plotTop, plotH);
+      if (y < plotTop - 2 || y > plotTop + plotH + 2) continue;
+      final x1 = _barCenterX(bars[seg.startBarIdx].idx, w, slotW) - slotW / 2;
+      final x2 = _barCenterX(bars[seg.endBarIdx].idx, w, slotW) + slotW / 2;
+      final color = BaiduLevelStyle.colorOf(seg.field);
+      switch (BaiduLevelStyle.patternOf(seg.field)) {
+        case BaiduLinePattern.solid:
+          canvas.drawLine(
+            Offset(x1, y),
+            Offset(x2, y),
+            Paint()
+              ..color = color
+              ..strokeWidth = BaiduLevelStyle.solidStrokeWidth
+              ..strokeCap = StrokeCap.round
+              ..style = PaintingStyle.stroke,
+          );
+        case BaiduLinePattern.solidDot:
+          // 长期：实心圆点沿线排列（粗点，单槽内至少两点可见）。
+          final dotPaint = Paint()
+            ..color = color
+            ..style = PaintingStyle.fill;
+          const r = BaiduLevelStyle.solidDotRadius;
+          const step = BaiduLevelStyle.solidDotStep;
+          for (var x = x1 + r; x <= x2 - r + 0.5; x += step) {
+            canvas.drawCircle(Offset(x, y), r, dotPaint);
+          }
+        case BaiduLinePattern.hollowDot:
+          // 止损：空心圆圈沿线排列，与长期实心点一眼分开。
+          final ringPaint = Paint()
+            ..color = color
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.4;
+          const r = 2.2;
+          const step = 5.2;
+          for (var x = x1 + r; x <= x2 - r + 0.5; x += step) {
+            canvas.drawCircle(Offset(x, y), r, ringPaint);
+          }
+      }
+    }
+  }
+
   void _drawMeanLine(
     Canvas canvas,
     double w,
@@ -11186,6 +11269,7 @@ class _KlineCompositePainter extends CustomPainter {
         oldDelegate.subChipBarHeight != subChipBarHeight ||
         oldDelegate.defaultK0Policy != defaultK0Policy ||
         oldDelegate.stepIdx != stepIdx ||
+        oldDelegate.baiduLevels != baiduLevels ||
         oldDelegate.judgmentHistoryByKn != judgmentHistoryByKn ||
         oldDelegate.zsJudgmentHistoryByKn != zsJudgmentHistoryByKn ||
         oldDelegate.zsConfirmHistoryByKn != zsConfirmHistoryByKn ||

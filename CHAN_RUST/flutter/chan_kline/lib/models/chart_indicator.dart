@@ -47,6 +47,8 @@ enum MainIndicatorKind {
   costMa,
   /// K0筹码分布直方图（与「筹码分布·峰线」同源细桶；价格纵轴、筹码量横轴，只画当前那一根；右侧分两列时占外列）
   chipHistogram,
+  /// 百度价位（爬虫：支撑/压力短长 + 多空止损；仅挂 K0，K0/K1 窗口都画；防未来见 crawler_levels.dart）
+  baiduLevels,
 }
 
 /// 是否筹码峰类主图指标（三种编号模式同属一组，UI 与冻结仓按方案区分）。
@@ -94,6 +96,8 @@ extension MainIndicatorKindMeta on MainIndicatorKind {
       case MainIndicatorKind.costMa:
       case MainIndicatorKind.chipHistogram:
         return '筹码';
+      case MainIndicatorKind.baiduLevels:
+        return '爬虫';
     }
   }
 
@@ -133,6 +137,8 @@ extension MainIndicatorKindMeta on MainIndicatorKind {
         return 8;
       case MainIndicatorKind.chipHistogram:
         return 9;
+      case MainIndicatorKind.baiduLevels:
+        return 10;
     }
   }
 }
@@ -186,6 +192,9 @@ class MainChartIndicator {
   /// 仅 K0。筹码分布直方图（筹码峰同源细桶，按可见价段重采样）。
   const MainChartIndicator.chipHistogram(this.kn)
       : kind = MainIndicatorKind.chipHistogram;
+  /// 仅挂 K0。百度价位阶梯线（数据按股票代码读 crawler CSV）。
+  const MainChartIndicator.baiduLevels(this.kn)
+      : kind = MainIndicatorKind.baiduLevels;
 
   String get label {
     switch (kind) {
@@ -236,6 +245,8 @@ class MainChartIndicator {
         return '成本均线';
       case MainIndicatorKind.chipHistogram:
         return '筹码分布直方图';
+      case MainIndicatorKind.baiduLevels:
+        return '百度价位';
     }
   }
 
@@ -293,6 +304,8 @@ class MainChartIndicator {
         return 21;
       case MainIndicatorKind.chipHistogram:
         return 22;
+      case MainIndicatorKind.baiduLevels:
+        return 23;
     }
   }
 
@@ -878,6 +891,8 @@ List<MainChartIndicator> buildMainIndicatorCatalog(int maxKn) {
   out.add(const MainChartIndicator.costMa(0));
   // 筹码分布直方图：只挂 K0。与峰线同开时右侧分两列并排（峰线内、直方图外）；默认不勾。
   out.add(const MainChartIndicator.chipHistogram(0));
+  // 百度价位：只挂 K0（爬虫数据按代码读；无 CSV 的股票不画）。
+  out.add(const MainChartIndicator.baiduLevels(0));
   // 回归通道（父层连线绑定：只画最新一段并外推到 asOf；归「延伸」组，与中枢同号 d=0→K0）
   for (var d = 0; d <= maxKn; d++) {
     out.add(MainChartIndicator.regressionChannel(d));
@@ -1026,6 +1041,7 @@ List<MainChartIndicator> mainIndicatorsForLevel(
       MainChartIndicator.chipPeakPure(0),
       const MainChartIndicator.costMa(0),
       const MainChartIndicator.chipHistogram(0),
+      const MainChartIndicator.baiduLevels(0),
     ],
   ];
   return candidates.where(allow.contains).toList();
@@ -1143,6 +1159,8 @@ Set<MainChartIndicator> defaultLevelWindowMainIndicators(
       MainChartIndicator.combine(lv),
       MainChartIndicator.line(lv),
     ],
+    // 百度价位默认开（无 CSV 不画）；各窗都画，见 drawnMainIndicatorsForLevel。
+    const MainChartIndicator.baiduLevels(0),
   };
 }
 
@@ -1162,6 +1180,9 @@ Set<MainChartIndicator> drawnMainIndicatorsForLevel({
       .difference(muted);
   final allowed = catalog.toSet();
   final out = base.where(allowed.contains).toSet();
+  // 百度价位是价格线、与层级无关：勾选后每个主图窗口都画（K0/K1 同显）。
+  const baidu = MainChartIndicator.baiduLevels(0);
+  if (selected.contains(baidu) && !muted.contains(baidu)) out.add(baidu);
   final own = MainChartIndicator.kn(level);
   // 兜底只防「没勾选导致整窗没有 K 线」；用户在本窗点掉（静音）本层 Kn 时必须尊重，
   // 与单图 `showK0`（未含 kn(0) 就不画）同口径（2026-12-07 用户明确 · 全层同构）。
@@ -1191,6 +1212,8 @@ bool isDefaultDrawnMain(MainChartIndicator e) {
     case MainIndicatorKind.combine:
     case MainIndicatorKind.zs:
     case MainIndicatorKind.line:
+    // 百度价位默认开：无爬虫 CSV 的股票自动不画，有数据的直接可见。
+    case MainIndicatorKind.baiduLevels:
       return true;
     case MainIndicatorKind.fxTripleParallel:
     case MainIndicatorKind.fxQuadPair:
