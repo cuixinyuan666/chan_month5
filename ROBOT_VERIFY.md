@@ -111,6 +111,7 @@ powershell -NoProfile -File CHAN_RUST/scripts/robot_verify_agent_finish.ps1 -NoC
 | **`chip_base_20261215`** | **筹码全历史底座 + 直方图显示优化/右侧双列并排专项**（默认 listing / test 股底座 / 同周期 / 负下标拼接 / 可见价段重采样 / 峰线+直方图同显）2026-12-15，见下节 | 否 |
 | **`chip_decay_20261216`** | **筹码换手衰减 + 流通股本时间线 + FFI 测试库路径/配色测试修复专项**（衰减公式与 k 系数、配置开关默认/夹取/API 键、流通股本按日期二分、ABI 6 + chan_load_float_shares 符号、`flutter test` 无 LD_LIBRARY_PATH 跑通）2026-12-16 | 否 |
 | **`kline_cache_20261216`** | **K 线缓存本地化专项**（移除 APP 内 GitHub 云同步开关/代理/自动 push/加载时 pull；加载后的 CSV 缓存写进仓库目录随正常提交上传；加载优先读本地缓存、其它机器 pull 后可直接命中）2026-12-16 | 否 |
+| **`k1_candle_gate_20261216`** | **K1 窗口 K 蜡烛闸门修复专项**（`_withK2Dynamic` 与合并框轨共用同一判据：K1 窗口/关闭档/统一取轨不再追加父层续接腿或第二根动态 K；默认 002269 日线 K1 25 根单元不被吃掉）2026-12-16 | 否 |
 
 - 注册表：`lib/robot_verify/robot_verify_registry.dart`
 - 能力开关：`lib/robot_verify/robot_verify_suite_meta.dart`（`continuousStepFreeze: true` 时自动挂载 `continuous_step_freeze` 阶段）
@@ -167,6 +168,15 @@ powershell -NoProfile -File CHAN_RUST/scripts/robot_verify_agent_finish.ps1 -NoC
 | 2 | `inprocess_kline_cache_local` | 5 条硬断言：①CSV 解析按时间升序并重排 idx；②写盘路径落在 `.kline_cache/<代码>/<周期>_<起>_<止>.csv` 且 `readBars` 读回一致；③仓库内 002269/1d/2024 全年默认缓存可被 `readBars` 命中（其它机器 pull 后可加载）；④缓存路径 `git check-ignore` 返回未忽略（随下次正常提交上传）；⑤云同步服务/设置/脚本文件已删，主界面与工作台面板不再含云同步入口或调用 |
 
 连续单步对拍**不挂载**（`continuousStepFreeze: false`）——衰减/换手率改动不涉及缠论冻结结构。
+
+### K1 窗口 K 蜡烛闸门修复专项套件（`k1_candle_gate_20261216` · 2026-12-16 增补）
+
+| 阶段 | id | 验什么 |
+|------|----|--------|
+| 1 | `flutter_test_k1_candle_gate` | `k1_candle_gate_20261216_test.dart`（K1/关闭档/统一取轨/多根/单根/动态链多根六类闸门判定）+ `k2_box_gate_isomorphism_test.dart` + `k2_dyn_legs_append_test.dart` |
+| 2 | `inprocess_k1_candle_gate` | 4 条硬断言：①K1 窗口（`unitLevel=0`）多根与单根闸门均为 `none`；②关闭档（经典口径）K2 及以上多根/单根闸门均为 `none`；③K2 开启档多根走 `appendLegs`、单根且引擎≤1 走 `dynamicSecond`、动态链撑出多根不追加续接腿、统一取轨已接管为 `none`；④源码 `_withK2Dynamic` 三处调用点均传入 `engineUnitCount/unifiedApplied` 且入口调用 `preFirstCandleDynamicGate`；另用默认 002269 日线真实数据核验 K1 层 25 个虚拟单元（24 确认 + 1 进行中）、K2 层 3 个单元及对应闸门 |
+
+连续单步对拍**不挂载**（`continuousStepFreeze: false`）——展示轨闸门修复不涉及缠论冻结结构。
 
 ### 计优套件的四个阶段（`jiyou_keypoint_20261001`）
 
