@@ -276,6 +276,9 @@ List<RatioChild> buildRatioChildren({
     asOf: asOf,
     truncationCheck: truncationCheck,
   );
+  // 注意（2026-12-16）：此处未传 displayFrames，走的是旧极点链（开口端点仍按旧扫价）；
+  // 主图连线已改为「最新合并框内取极值首现根」，两者口径暂不一致，已在 AGENTS.md 记为
+  // 待统一项，避免主图已按新口径画线、相邻比值仍按旧端点计算。
   final building = computeDisplayBuildingLines(
     bars: bars,
     asOf: asOf,

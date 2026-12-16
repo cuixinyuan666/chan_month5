@@ -5764,6 +5764,27 @@ class _KlineCompositePainter extends CustomPainter {
   }
 
   /// K0 构建中虚线：动态 K1 bar（asOfK1Bars）当确认段画虚线；确认纠正/改实线。
+  /// 末段开口端点取「最后盖章框之后最右一只合并框」（2026-12-16 口径）。
+  /// 若最后盖章框右侧出现两只及以上未盖章框，记一条调试日志（CHAN_DBG=1 时落盘），
+  /// 便于排查「最新框切换导致开口端点跳价 / 回退」的问题。
+  void _logOpenTipMultiUnstampedFrames(
+    int displayKn,
+    List<KlineCombineFrame> frames,
+  ) {
+    if (!_dbgOn || frames.isEmpty) return;
+    var lastStamped = -1;
+    for (var i = 0; i < frames.length; i++) {
+      final fx = frames[i].fx;
+      if (fx == 'TOP' || fx == 'BOTTOM') lastStamped = i;
+    }
+    if (lastStamped < 0) return;
+    final unstamped = frames.length - 1 - lastStamped;
+    if (unstamped <= 1) return;
+    _dbgPipe('OPEN_TIP_MULTI_UNSTAMPED kn=$displayKn lastStamped=$lastStamped '
+        'unstamped=$unstamped frames='
+        '${frames.map((f) => '${f.x1}..${f.x2}:${f.fx}').join('|')}');
+  }
+
   void _drawBuildingK0Line(
     Canvas canvas,
     double w,
@@ -5805,6 +5826,8 @@ class _KlineCompositePainter extends CustomPainter {
     // 顶点只增不减：极点来源 = 累积判定历史 ∪ 展示轨重放事件；皆空退回当步重放。
     final poleJudgments =
         _poleJudgmentEvents(0, liveFallback: () => liveJudgments);
+    final displayFrames = _displayCombineFrames(0);
+    _logOpenTipMultiUnstampedFrames(0, displayFrames);
     final lines = computeDisplayBuildingLines(
       bars: bars,
       asOf: tailIdx,
@@ -5813,7 +5836,7 @@ class _KlineCompositePainter extends CustomPainter {
       k0Confirms: k0ConfirmSignals,
       liveJudgments: poleJudgments,
       // 全层同构：K0 也走「顶点只认展示轨盖章框」口径。
-      displayFrames: _displayCombineFrames(0),
+      displayFrames: displayFrames,
     );
     // 历史记录调试摘要（内容变才追加，便于复制排查）。这是 K0 通道，kn 记 0。
     MsgHistory.instance.appendDisplayBuildingLinesRuntime(
@@ -8470,6 +8493,7 @@ class _KlineCompositePainter extends CustomPainter {
     }
     // S4 信号：展示轨首框是否仍处「首分型前」（beforeFirstStandardFx true→false 即正式成立）
     final pinFrames = _displayCombineFrames(level);
+    _logOpenTipMultiUnstampedFrames(level, pinFrames);
     final beforeFirstStdFx =
         pinFrames.isNotEmpty && pinFrames.first.beforeFirstStandardFx;
     var freshLines = computeDisplayBuildingLines(

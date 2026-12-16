@@ -371,6 +371,9 @@ List<LevelSegmentN> asOfLevelSegments({
 /// 冻段取 beginPoleX/endPoleX；构建中虚线取 [computeDisplayBuildingLines] 的首尾端点
 /// （虚线是 pole→pole→开口尾端 一串，取末段即「倒数第二极点 → 末极点」）。
 /// 供 K{n}回归通道当基准区间（父层 = level = displayKn+1；全层同构）。
+/// 注意（2026-12-16）：此处调用 [computeDisplayBuildingLines] 未传 `displayFrames`，
+/// 走旧极点链（开口端点仍按旧扫价）；主图已改为「最新合并框内取极值首现根」，
+/// 两者口径暂不一致，已在 AGENTS.md 记为待统一项。开口段只在无结构线时兜底。
 /// 返回 null = 该层此刻还没有能当基准的连线。
 ({int x1, int x2})? lastLevelLineSpanAtAsOf({
   required List<KlineBar> bars,
@@ -2171,7 +2174,8 @@ LevelLineEndpoint? stampedFramePole(
 /// 展示轨盖章框口径（2026-12-05 用户确认 · 全层同构）：
 /// **顶点只认展示轨上盖了 TOP/BOTTOM 章的合并框**，每只盖章框贡献一个顶点
 /// （框内极值），相邻两只盖章框之间有且仅有一条线；末段从最后盖章框极点
-/// 扫到 asOf 画开口虚线。
+/// 连到「最后盖章框之后最新合并框内的开口方向极值首现根」画开口虚线
+/// （2026-12-16 口径：终点在最新合并框内取，不回分型自身框内扫价）。
 ///
 /// 由此「一顶一底分型之间只存在一条连线」由结构保证，不再依赖
 /// `_poleAdvancesInSameDir` / 链尾纠偏 / 钉住链拼接那一套补丁；
@@ -2187,13 +2191,16 @@ List<DisplayBuildingLine> linesFromStampedFrames({
 }) {
   final poles = <LevelLineEndpoint>[];
   final fxs = <String>[];
-  for (final f in frames) {
+  var lastStampedFrameIndex = -1;
+  for (var fi = 0; fi < frames.length; fi++) {
+    final f = frames[fi];
     if (f.fx != 'TOP' && f.fx != 'BOTTOM') continue;
     final ep = framePoleForLines(bars, f, asOf, poleUnits);
     if (ep == null) continue;
     if (poles.isNotEmpty && poles.last.barIdx == ep.barIdx) continue;
     poles.add(ep);
     fxs.add(f.fx);
+    lastStampedFrameIndex = fi;
   }
   if (poles.isEmpty) return const [];
 
@@ -2226,28 +2233,32 @@ List<DisplayBuildingLine> linesFromStampedFrames({
     ));
   }
 
-  // 开口尖端：最后盖章框极点 → asOf 的方向极值（首次出现根），虚线。
+  // 开口尖端：最后盖章框极点 → 最后盖章框之后最新合并框内的开口方向极值首现根，虚线。
   final last = poles.last;
   final openDir = fxs.last == 'BOTTOM' ? 1 : -1;
-  var tip = buildingTailEndpoint(
-    bars: bars,
-    afterConfirmX: last.barIdx,
-    asOfX: asOf,
-    buildingDir: openDir,
-  );
-  // 首分型前二元素章阶段（唯一盖章框 = 首框，且右侧还有一只未盖章的右组框）：
-  // 「盖章框极点 → asOf 方向极值」的扫价会落回首框内部（首框内的真实低/高点已被
-  // 并框吸收，扫出来会让连线两端同框），必须改取**右组框的反向极值**：
-  // 顶分型 → 右组框内最低，底分型 → 右组框内最高（框内首现根，与盖章框极点同口径）。
-  // 002003 1m K0 idx=58 复现：K1 首框 0..55 盖 TOP 章，现终点 46@11.92 落在首框内，
-  // 应为右组框 55..58 的最低 55@11.94。
-  if (poles.length == 1) {
-    final rightTip = preFirstStampedTipEndpoint(
+  final hasNewerFrame = lastStampedFrameIndex >= 0 &&
+      lastStampedFrameIndex + 1 < frames.length;
+  LevelLineEndpoint? tip;
+  if (hasNewerFrame) {
+    // 2026-12-16 口径：终点在分型之后的最新合并框内取，不再从最后极点扫回分型自身框。
+    // 有更新框时即使新框里只剩与起点同一根（交界 K 恰好是分型极点）也不回退旧扫价——
+    // 旧扫价会扫回分型自身框，违反本次口径；此时 helper 返回 null，即不画这条虚线。
+    tip = latestFrameOpenTipEndpoint(
       bars: bars,
       frames: frames,
+      lastStampedFrameIndex: lastStampedFrameIndex,
+      openDir: openDir,
       asOf: asOf,
+      startPoleBarIdx: last.barIdx,
     );
-    if (rightTip != null) tip = rightTip;
+  } else {
+    // 防御兜底：最后盖章框右侧暂无更新框（正常展示轨通常不会出现），沿用旧扫价。
+    tip = buildingTailEndpoint(
+      bars: bars,
+      afterConfirmX: last.barIdx,
+      asOfX: asOf,
+      buildingDir: openDir,
+    );
   }
   if (tip != null && tip.barIdx != last.barIdx) {
     out.add(DisplayBuildingLine(
@@ -2266,36 +2277,53 @@ List<DisplayBuildingLine> linesFromStampedFrames({
   return out;
 }
 
-/// 首分型前二元素章阶段：末段开口尖端的终点（2026-12-06 用户明确 · 全层同构）。
+/// 末段开口尖端终点（2026-12-16 用户确认 · 全层同构）。
 ///
-/// 适用条件：展示轨**只有首框盖章**（TOP/BOTTOM，且仍处首分型前），且首框右侧还有
-/// 一只**未盖章的右组框**（右组 = 紧挨首框右侧、把二元素盖章完成的那只合并框）。
+/// 规则：最后盖章框之后**最右一只合并框**（`frames.last`，通常即当前未盖章框）内，
+/// 按开口方向取方向极值首次出现根——底分型向上取最高价首现根，顶分型向下取最低价首现根；
+/// 扫描区间用最新框自身的 `[x1, x2]` 全段（含与前框的交界 K），截到 asOf；同价取先出现根。
+/// 不再从最后分型极点一路扫到 asOf（那会扫进分型自身合并框内部，终点停在旧极值上）。
 ///
-/// 此时「盖章框极点 → asOf 方向极值」的扫价区间跨越首框内部，首框内的真实低/高点
-/// 已被并框吸收（框沿 ≠ 内部真实极值），扫出来的终点会落回首框 → 连线两端同框。
-/// 正确口径：终点取**右组框的反向极值**——顶分型取右组框内最低，底分型取最高，
-/// 框内首现根（与 [stampedFramePole] 同口径：框自身的 [x1, x2] 全段，含交界 K）。
+/// 边界：跳过与起点同一根（`startPoleBarIdx`）——最新框与分型框共用交界 K、且该 K 恰是
+/// 分型极点时，避免画成零长度线；若框内除了起点这根再无别的 K，返回 null（本条虚线不画）。
+/// 无更新框（最后盖章框就是最右框）时返回 null，由调用方退回旧扫价兜底。
+/// 若最后盖章框右侧有多只未盖章框，本函数只取最右一只（`frames.last`），
+/// 调用方在主图侧另有调试日志记录该情形。
 ///
-/// 不适用时返回 null（调用方退回原扫价口径）。
-LevelLineEndpoint? preFirstStampedTipEndpoint({
+/// 注意：终点仍按 K0 原始 K 取价（未改承载单元口径），连线起点则走 `framePoleForLines`
+/// 优先按承载单元取；该差异保留在 AGENTS.md「Kn 连线口径」的待定项中。
+LevelLineEndpoint? latestFrameOpenTipEndpoint({
   required List<KlineBar> bars,
   required List<KlineCombineFrame> frames,
+  required int lastStampedFrameIndex,
+  required int openDir,
   required int asOf,
+  required int startPoleBarIdx,
 }) {
-  if (bars.isEmpty || frames.length < 2) return null;
-  final head = frames.first;
-  if (head.fx != 'TOP' && head.fx != 'BOTTOM') return null;
-  if (!head.beforeFirstStandardFx) return null;
-  final right = frames[1];
-  if (right.fx == 'TOP' || right.fx == 'BOTTOM') return null;
-  var x1 = right.x1 < 0 ? 0 : right.x1;
-  var x2 = right.x2 >= bars.length ? bars.length - 1 : right.x2;
+  if (bars.isEmpty || frames.isEmpty || openDir == 0) return null;
+  if (lastStampedFrameIndex < 0 || lastStampedFrameIndex + 1 >= frames.length) {
+    return null;
+  }
+  final latest = frames.last;
+  var x1 = latest.x1 < 0 ? 0 : latest.x1;
+  var x2 = latest.x2 >= bars.length ? bars.length - 1 : latest.x2;
   if (x2 > asOf) x2 = asOf;
   if (x1 > x2 || x1 >= bars.length) return null;
-  final top = head.fx == 'TOP';
-  final ext = preFirstTrueExtreme(bars, x1, x2, high: !top);
-  if (ext == null) return null;
-  return LevelLineEndpoint(barIdx: ext.idx, price: ext.price);
+  final wantHigh = openDir > 0;
+  int? bestIdx;
+  double? bestPrice;
+  for (final b in bars) {
+    if (b.idx < x1 || b.idx > x2) continue;
+    // 交界 K 恰好是分型极点（与起点同根）：跳过，避免零长度线。
+    if (b.idx == startPoleBarIdx) continue;
+    final p = wantHigh ? b.high : b.low;
+    if (bestPrice == null || (wantHigh ? p > bestPrice : p < bestPrice)) {
+      bestPrice = p;
+      bestIdx = b.idx;
+    }
+  }
+  if (bestIdx == null || bestPrice == null) return null;
+  return LevelLineEndpoint(barIdx: bestIdx, price: bestPrice);
 }
 
 /// 首分型前（展示轨无盖章框）：按本层未冻虚拟单元方向扫区间首次极值。
