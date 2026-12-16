@@ -139,8 +139,9 @@ Future<RobotVerifyPhase> runOpenTipLatestFrameInProcessPhase({
         oldPreFirstRemoved &&
         chartSrc.contains('_logOpenTipMultiUnstampedFrames(0, displayFrames)') &&
         chartSrc.contains('_logOpenTipMultiUnstampedFrames(level, pinFrames)') &&
-        ratioSrc.contains('未传 displayFrames') &&
-        computeSrc.contains('未传 `displayFrames`');
+        ratioSrc.contains('displayFrames: displayFrames') &&
+        ratioSrc.contains('poleUnits: poleUnits') &&
+        computeSrc.contains('displayFrames: displayFrames');
     wiringDetail = 'linesIdx=$linesIdx helperIdx=$helperIdx '
         'preFirstRemoved=$oldPreFirstRemoved '
         'k0Log=${chartSrc.contains('_logOpenTipMultiUnstampedFrames(0, displayFrames)')} '
@@ -293,6 +294,7 @@ Future<RobotVerifyPhase> runOpenTipLatestFrameInProcessPhase({
               asOf: step,
               frames: frames,
               poleUnits: poleUnits,
+              refineUnitEndpointToFirstBar: true,
             );
             final solid = lines.where((l) => !l.isOpenTip).toList();
             final opens = lines.where((l) => l.isOpenTip).toList();

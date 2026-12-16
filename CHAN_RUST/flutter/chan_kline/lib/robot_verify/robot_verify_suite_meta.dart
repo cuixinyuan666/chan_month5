@@ -55,6 +55,21 @@ const Map<String, RobotVerifySuiteMeta> kRobotVerifySuiteMetas = {
     id: 'open_tip_latest_frame_20261216',
     continuousStepFreeze: false,
   ),
+  // 2026-12-16 步骤 A：展示框与承载单元公共入口抽取（行为零变化）
+  'display_track_extract_20261216': RobotVerifySuiteMeta(
+    id: 'display_track_extract_20261216',
+    continuousStepFreeze: false,
+  ),
+  // 2026-12-16 步骤 B：开口端点按承载单元取价 + 同根极点去重边界
+  'open_tip_pole_units_20261216': RobotVerifySuiteMeta(
+    id: 'open_tip_pole_units_20261216',
+    continuousStepFreeze: false,
+  ),
+  // 2026-12-16 步骤 C：比值/斜率/节奏/回归/回测共用统一展示轨
+  'display_track_unify_20261216': RobotVerifySuiteMeta(
+    id: 'display_track_unify_20261216',
+    continuousStepFreeze: false,
+  ),
 };
 
 RobotVerifySuiteMeta? metaForSuite(String suiteId) =>
