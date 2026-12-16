@@ -5,6 +5,7 @@ import '../models/k1_bar.dart';
 import '../models/kline_bar.dart';
 import '../models/kline_combine_frame.dart';
 import '../models/level_models.dart';
+import '../models/pre_first_fractal_mode.dart';
 
 /// 纯视图组装（十字线 as-of 重绘）：全部数据来自 Rust 冻结产物 + 逐K快照，
 /// Dart 端不做缠论计算（无回退实现）。
@@ -300,14 +301,25 @@ bool preFirstEngineUnitsUseParentHead({
   return engineUnitCount >= 2;
 }
 
+/// 首分型前动态链的档位闸门：只有「开启·高高」「开启·低低」才走动态链；
+/// 「开启·种子框」按引擎原框画、经典关闭档不走本节（2026-12-16 与合并框轨同源）。
+bool preFirstDynamicChainModeAllowed(PreFirstFractalMode mode) =>
+    mode == PreFirstFractalMode.highHigh ||
+    mode == PreFirstFractalMode.lowLow;
+
 /// 蜡烛展示轨 [_withK2Dynamic] 的闸门判定（2026-12-16 补：与合并框轨共用同一判据）。
 ///
+/// 调用前 [_levelUnitViewsForLevel] 已在「统一取轨已接管」时提前返回，所以这里
+/// 只处理未接管分支（2026-12-16 复核删除永远为 false 的死参数 unifiedApplied）。
+///
 /// - [PreFirstCandleDynamicGate.appendLegs]：窗内已有 ≥2 根，只把续接腿追加到 idx≥2，
-///   判定完全复用 [preFirstEngineUnitsUseParentHead]（开启档、未走统一取轨、本层结构层≥1、
-///   引擎单元≥2）；
+///   判定完全复用 [preFirstEngineUnitsUseParentHead]（开启档、本层结构层≥1、引擎单元≥2）；
+///   与合并框轨同口径，种子框档同样适用；
 /// - [PreFirstCandleDynamicGate.dynamicSecond]：窗内只有 1 根，补第二根动态 K，
-///   判定复用 [preFirstDynChainAllowed]（开启档、未走统一取轨、引擎单元≤1）；
-/// - [PreFirstCandleDynamicGate.none]：其余情况原样返回，包括 K1 窗口（unitLevel<1）与关闭档。
+///   判定复用 [preFirstDynChainAllowed]（开启档、引擎单元≤1）且档位必须是高高/低低
+///   （[preFirstDynamicChainModeAllowed]；合并框轨在种子框档不生成动态链）；
+/// - [PreFirstCandleDynamicGate.none]：其余情况原样返回，包括 K1 窗口（unitLevel<1）、
+///   关闭档与种子框档的 dynamicSecond。
 enum PreFirstCandleDynamicGate { none, appendLegs, dynamicSecond }
 
 PreFirstCandleDynamicGate preFirstCandleDynamicGate({
@@ -315,7 +327,7 @@ PreFirstCandleDynamicGate preFirstCandleDynamicGate({
   required int engineUnitCount,
   required int viewCount,
   required bool earlyDynamicUnit,
-  required bool unifiedApplied,
+  required PreFirstFractalMode preFirstFractalMode,
 }) {
   if (unitLevel < 1 || viewCount <= 0) {
     return PreFirstCandleDynamicGate.none;
@@ -325,15 +337,18 @@ PreFirstCandleDynamicGate preFirstCandleDynamicGate({
       unitLevel: unitLevel,
       engineUnitCount: engineUnitCount,
       earlyDynamicUnit: earlyDynamicUnit,
-      unifiedApplied: unifiedApplied,
+      unifiedApplied: false,
     )
         ? PreFirstCandleDynamicGate.appendLegs
         : PreFirstCandleDynamicGate.none;
   }
+  if (!preFirstDynamicChainModeAllowed(preFirstFractalMode)) {
+    return PreFirstCandleDynamicGate.none;
+  }
   return preFirstDynChainAllowed(
     ownUnitCount: engineUnitCount,
     earlyDynamicUnit: earlyDynamicUnit,
-    unifiedApplied: unifiedApplied,
+    unifiedApplied: false,
   )
       ? PreFirstCandleDynamicGate.dynamicSecond
       : PreFirstCandleDynamicGate.none;

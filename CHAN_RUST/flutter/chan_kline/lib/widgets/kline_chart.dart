@@ -5471,8 +5471,7 @@ class _KlineCompositePainter extends CustomPainter {
         );
         if (dyn.isNotEmpty) {
           final parentHead = parentFrames.first;
-          if (preFirstFractalMode == PreFirstFractalMode.highHigh ||
-              preFirstFractalMode == PreFirstFractalMode.lowLow) {
+          if (preFirstDynamicChainModeAllowed(preFirstFractalMode)) {
             virtualUnits = _dropDegenerateSeed(virtualUnits);
             if (unitLevel >= 1) {
               // Kn>=2：本层 K 线就是动态链/开口跨度（动态、确认态都算），
@@ -6185,10 +6184,11 @@ class _KlineCompositePainter extends CustomPainter {
     // 本层引擎单元数（动态链 / 统一取轨替换之前），与合并框轨同一个数；
     // _withK2Dynamic 的闸门必须与合并框轨共用同一判据（2026-12-16）。
     final engineUnitCount = virtualUnits.length;
+    final dynChainModeAllowed =
+        preFirstDynamicChainModeAllowed(preFirstFractalMode);
     // 首分型前各层统一取轨（全层同构 · 2026-11-26 用户确认）：与合并框轨同一个函数。
     final asOfU = asOf ?? (bars.isEmpty ? -1 : bars.last.idx);
     final unified = _preFirstUnits(unitLevel + 1, asOfU, virtualUnits);
-    final unifiedApplied = unified != null;
     if (unified != null) {
       if (unified.isEmpty) return const [];
       return _levelUnitViewsFromVirtualK1Bars(
@@ -6226,40 +6226,43 @@ class _KlineCompositePainter extends CustomPainter {
           //    动态 K」第 4 条）；引擎若冻结了零长度首段，该一字单元一律不画，
           //    两种取轨路径（asOf 重算 / bundle）都回到 dyn；
           // 3) 首框多于 1 根且已出二元素章 → 末根夹到框右端并补第二根。
-          virtualUnits = _dropDegenerateSeed(virtualUnits);
-          final parentSingleBar = parentHead.x2 <= parentHead.x1;
-          if (dyn.isNotEmpty && parentSingleBar && virtualUnits.length <= 1) {
-            candleDyn = dyn;
-            virtualUnits = dyn;
-          } else if (dyn.isNotEmpty &&
-              !parentPreFirst &&
-              virtualUnits.length == 1 &&
-              dyn.length >= 2 &&
-              !fxIsUnknownCodeUnit(parentHead.fx)) {
-            final end = parentHead.x2;
-            virtualUnits = [
-              for (final u in virtualUnits)
-                if (u.x1 <= end && u.x2 > end)
-                  K1Bar(
-                    idx: u.idx,
-                    dir: u.dir,
-                    x1: u.x1,
-                    x2: end,
-                    open: u.open,
-                    high: u.high,
-                    low: u.low,
-                    close: u.close,
-                    confirmX: u.confirmX,
-                  )
-                else
-                  u,
-            ];
-            final hasSecond = virtualUnits.any((u) => u.x1 >= end);
-            if (!hasSecond) {
-              virtualUnits = <K1Bar>[...virtualUnits, dyn[1]];
+          // 档位闸门与合并框轨一致：只有高高/低低走这里，种子框按引擎原框画。
+          if (dynChainModeAllowed) {
+            virtualUnits = _dropDegenerateSeed(virtualUnits);
+            final parentSingleBar = parentHead.x2 <= parentHead.x1;
+            if (dyn.isNotEmpty && parentSingleBar && virtualUnits.length <= 1) {
+              candleDyn = dyn;
+              virtualUnits = dyn;
+            } else if (dyn.isNotEmpty &&
+                !parentPreFirst &&
+                virtualUnits.length == 1 &&
+                dyn.length >= 2 &&
+                !fxIsUnknownCodeUnit(parentHead.fx)) {
+              final end = parentHead.x2;
+              virtualUnits = [
+                for (final u in virtualUnits)
+                  if (u.x1 <= end && u.x2 > end)
+                    K1Bar(
+                      idx: u.idx,
+                      dir: u.dir,
+                      x1: u.x1,
+                      x2: end,
+                      open: u.open,
+                      high: u.high,
+                      low: u.low,
+                      close: u.close,
+                      confirmX: u.confirmX,
+                    )
+                  else
+                    u,
+              ];
+              final hasSecond = virtualUnits.any((u) => u.x1 >= end);
+              if (!hasSecond) {
+                virtualUnits = <K1Bar>[...virtualUnits, dyn[1]];
+              }
             }
           }
-        } else if (dyn.isNotEmpty) {
+        } else if (dyn.isNotEmpty && dynChainModeAllowed) {
           candleDyn = dyn;
           // 与合并框轨同一条闸门（preFirstDynChainAllowed）：本层已有 2 根及以上
           // 单元时不得再用动态链整轨替换，否则蜡烛停在首链末端、框与连线却继续
@@ -6297,9 +6300,13 @@ class _KlineCompositePainter extends CustomPainter {
           earlyDynamicUnit: earlyDynamicUnit,
           unifiedApplied: false,
         );
-        if (dynAllowed && spanned != null) {
+        // 档位闸门与合并框轨一致：种子框档不生成/不替换动态链。
+        if (dynChainModeAllowed && dynAllowed && spanned != null) {
           virtualUnits = spanned;
-        } else if (dynAllowed && candleDyn != null && candleDyn.isNotEmpty) {
+        } else if (dynChainModeAllowed &&
+            dynAllowed &&
+            candleDyn != null &&
+            candleDyn.isNotEmpty) {
           virtualUnits = candleDyn;
         }
       }
@@ -6331,7 +6338,6 @@ class _KlineCompositePainter extends CustomPainter {
         ),
         asOf,
         engineUnitCount: engineUnitCount,
-        unifiedApplied: unifiedApplied,
       );
     } else if (subWindow && !bars.isEmpty) {
       // 子窗口展示轨：蜡烛必须与合并框同源。
@@ -6371,7 +6377,6 @@ class _KlineCompositePainter extends CustomPainter {
         ),
         tail,
         engineUnitCount: engineUnitCount,
-        unifiedApplied: unifiedApplied,
       );
     } else {
       final tail = bars.isNotEmpty ? bars.last.idx : 0;
@@ -6390,7 +6395,6 @@ class _KlineCompositePainter extends CustomPainter {
         ),
         tail,
         engineUnitCount: engineUnitCount,
-        unifiedApplied: unifiedApplied,
       );
     }
   }
@@ -6411,14 +6415,14 @@ class _KlineCompositePainter extends CustomPainter {
   /// 价位不动，时间收到互不覆盖：前一根的右端收到后一根的左端，交界那根 K 左右各一半。
   ///
   /// 闸门与合并框轨共用同一判据（2026-12-16）：K1 窗口（unitLevel==0）沿用自己的分支、
-  /// 关闭档（earlyDynamicUnit=false）以及统一取轨已接管时直接原样返回；
-  /// 窗内 ≥2 根走 [preFirstEngineUnitsUseParentHead]，1 根走 [preFirstDynChainAllowed]。
+  /// 关闭档（earlyDynamicUnit=false）直接原样返回（统一取轨已接管时调用方已提前返回）；
+  /// 窗内 ≥2 根走 [preFirstEngineUnitsUseParentHead]，1 根走 [preFirstDynChainAllowed]
+  /// 且档位须为高高/低低（种子框档不补第二根动态 K，与合并框轨一致）。
   List<LevelUnitBarView> _withK2Dynamic(
     int unitLevel,
     List<LevelUnitBarView> views,
     int asOf, {
     required int engineUnitCount,
-    required bool unifiedApplied,
   }) {
     if (views.isEmpty || asOf < 0) return views;
     final gate = preFirstCandleDynamicGate(
@@ -6426,7 +6430,7 @@ class _KlineCompositePainter extends CustomPainter {
       engineUnitCount: engineUnitCount,
       viewCount: views.length,
       earlyDynamicUnit: earlyDynamicUnit,
-      unifiedApplied: unifiedApplied,
+      preFirstFractalMode: preFirstFractalMode,
     );
     if (gate == PreFirstCandleDynamicGate.none) return views;
     if (gate == PreFirstCandleDynamicGate.appendLegs) {
@@ -12247,6 +12251,63 @@ class _KlineCompositePainter extends CustomPainter {
             oldDelegate.bars != bars;
     }
   }
+}
+
+/// 机器人验证/测试用：跑真实 painter 的展示轨计算，返回某窗口实际画出的
+/// K 蜡烛 view 列表与合并框列表（不绘制、不写盘）。
+///
+/// [unitLevel] 是结构层：K1 窗口=0，K2 窗口=1，K3 窗口=2；
+/// 合并框取 `_displayCombineFrames(unitLevel + 1)` 与蜡烛走同一份 painter 状态。
+/// 2026-12-16 复核整改：机器人验证必须直接断言这里的 `views.length`，
+/// 才能锁住「引擎 25 根、画出来 3 根」这类展示轨症状。
+typedef DebugWindowDisplayForVerify = ({
+  List<LevelUnitBarView> views,
+  List<KlineCombineFrame> frames,
+});
+
+DebugWindowDisplayForVerify debugComputeWindowDisplayForVerify({
+  required int unitLevel,
+  required List<KlineBar> bars,
+  required KlineCombineBundle bundle,
+  PreFirstFractalMode preFirstFractalMode = PreFirstFractalMode.defaultMode,
+  int? segAsOf,
+  bool earlyDynamicUnit = true,
+  bool truncationCheck = true,
+  bool subWindow = true,
+}) {
+  final painter = _KlineCompositePainter(
+    bars: bars,
+    combineFrames: bundle.frames,
+    k0ConfirmSignals: bundle.k0Confirms,
+    barFeatures: bundle.barFeatures,
+    k0Lines: bundle.k0Lines,
+    k1BarViews: const [],
+    k1CombineFrames: bundle.k1CombineFrames,
+    k1Analysis: bundle.k1Analysis,
+    levels: bundle.levels,
+    mainIndicators: const {},
+    subIndicators: const {},
+    viewport: KlineViewport(),
+    priceRange: const PriceRange(0, 1),
+    visible: bars,
+    mainH: 400,
+    volH: 100,
+    crosshairEnabled: false,
+    crosshairShowTooltip: false,
+    crosshairX: null,
+    crosshairY: null,
+    crosshairBarIdx: null,
+    truncationCheck: truncationCheck,
+    earlyDynamicUnit: earlyDynamicUnit,
+    subWindow: subWindow,
+    preFirstFractalMode: preFirstFractalMode,
+    segAsOf: segAsOf,
+    featureLookup: BarFeatureLookup.empty(),
+  );
+  return (
+    views: painter._levelUnitViewsForLevel(unitLevel),
+    frames: painter._displayCombineFrames(unitLevel + 1),
+  );
 }
 
 /// 临时调试落盘（定位连线消失用；只有 CHAN_DBG=1 时才写，验证完删除）。
