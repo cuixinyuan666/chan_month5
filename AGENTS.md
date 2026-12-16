@@ -150,9 +150,9 @@
 - 连线合法性只由**分型序列**决定：相邻两个分型之间一条线。
 - 端点取**展示轨盖章框极点**（12-05 盖章框口径，`stampedFramePole`）：只认盖了 TOP/BOTTOM 章的框，每框一个顶点（框内极值），不认引擎 `poleX`。
 - **端点按承载单元取（2026-12-08 用户明确 · 全层同构）**：盖章框的极值由框内哪根**本层蜡烛单元**承载，端点的位置和价位就取该单元极值所在的那一端（升单元高点在 x2、低点在 x1，降单元相反，单根单元就是那一根；并列取框内第一个单元；价取单元的 high/low）。K1 的单元是 K0 极点之间的腿，结果与 K0 原始 K 的框内极值一致；K2 及以上单元有跨度，端点落在蜡烛的端点上，不再悬在单元内部某根 K0 上（旧口径）。取不到单元时退回 `stampedFramePole`。连线与 `_LevelLineGate` 的盖章框极点集合必须用**同一份单元**（`poleUnits`），否则实线会被闸门拒绝。实现：`lib/compute/chart_view_compute.dart` → `stampedFramePoleByUnits` / `framePoleForLines`，`lib/widgets/kline_chart.dart` → `_poleUnitsOfLevel`。复现：002003 1m K0 idx=148——K2 首框 `0..136` TOP，起点原为 `93@12.33`，应为 `104@12.33`（K2 idx=0 `0..104` 升单元的高点端）。
-- **待统一（2026-12-16 注明，尚未改）**：
-  1. 末段开口尖端的终点（`latestFrameOpenTipEndpoint`；无更新框兜底 `buildingTailEndpoint`）仍按 K0 原始 K 取价，没有改成承载单元口径，连线起点与终点的口径暂不一致。
-  2. `adjacent_ratio_compute.dart` 的 `buildRatioChildren`（相邻比值）与 `lastLevelLineSpanAtAsOf`（K{n}回归通道基准）调用 `computeDisplayBuildingLines` 时未传 `displayFrames`，仍走旧极点链（开口端点仍按旧扫价）；主图连线已按「最新合并框内取极值首现根」，这两处暂未同步，后续单独统一。
+- **承载单元口径统一（2026-12-16 步骤 B/C 已落地）**：
+  1. 末段开口尖端终点同样按承载单元取价：`latestFrameOpenTipEndpoint` 接受 `poleUnits`，优先取**完整落在最新框 `[x1,x2]`（截到 asOf）内的单元**，没有则取左端落在框内的单元（正在形成的单元也算），一个单元都没有才退回 K0 原始 K 扫价；有单元但只剩起点同根时返回 null、不回退 K0。单元端点与 `stampedFramePoleByUnits` 同规则（升单元高点 x2/低点 x1，降单元相反，单根取本根，同价取先出现，跳过起点同根）。更新框必须是未盖章框；相邻盖章框极点落在同一根交界 K 时只保留一个顶点，但最后盖章框索引/分型/起点端点必须推进到后框。实现：`lib/compute/chart_view_compute.dart` → `latestFrameOpenTipEndpoint` / `_openTipEndpointFromUnit` / `linesFromStampedFrames`。
+  2. 相邻比值 `buildRatioChildren`、连线斜率、步进节奏、`lastLevelLineSpanAtAsOf`（K{n}回归通道基准）及回测/十字回归路径全部接入统一展示轨 `DisplayTrackComputer` 的 `displayFrames + poleUnits`；冻结仓比值/斜率/节奏缓存带版本号（`StepFreezeSessionState.currentRatioRhythmCacheVersion`），旧版本整仓失效重算。**K1 窗口专用回映**：K1 承载单元是 K0 腿，单元极值价若先在单元内部某根 K 出现（默认 002269 步进 68：K0 idx67/68 同为 1.14），端点回映到该单元跨度内同价首现的 K0 根（`refineUnitEndpointToFirstBar`，仅 `level == 1` 开启），保证 K1 开口端点仍为 `67@1.14`；K2 及以上仍落单元端点。实现：`lib/compute/display_track_compute.dart`（主图与各指标共用入口）、`lib/compute/adjacent_ratio_compute.dart`、`lib/compute/math_classic_compute.dart` 等。
 - **冻结段（实线）**：两端都必须是本层盖章框极点，否则不画（`acceptFrozen`）。端点非盖章框极点的段 = 凭空线，用户判为 bug（002003 1m K0 idx=189 的 `44→162`）。
 - 合并框只是显示单位，**不作为几何约束**：不要求两端框相邻、不把端点吸附到框沿、也不按「最后结构段终点」丢弃历史线。这三条是 12-03 加的，已被 12-05 口径推翻（12-03 曾因跨框拒掉 `44→162` 与 `587→636`，K1 在 103..180、595..642 整段无线）。
 - **框只以「顶点身份」参与约束**（端点是不是盖章框极点），**不以「框几何关系」参与**（相邻/跨框一律不算）。12-05 的「跨框」判据已废：它把**未盖章的 UNKNOWN 框**也算进框序列，误杀 `571..610`(BOTTOM，极点 587) ↔ `622..643`(TOP，极点 636) 这对**相邻盖章框**之间的连线 —— 002003 1m K0 idx=645 复现：该线刚变实线就整条消失（冻结通道被拒、构建通道又被 `_frozenCoversPoles` 跳过，两通道都不画）。
@@ -183,12 +183,12 @@
 - **极点来源**：分型极点 = 确认段端点（`levelConfirms`/`k0Confirms`，永久）+ **累积判定事件历史** `judgmentHistoryByKn[kn]` 里 `x <= asOf` 的事件（`step_freeze_merger.mergeJudgmentHistory` 每步发射即累积、只增不删）**∪ 展示轨重放事件** `_displayJudgmentEvents[kn]`（`_levelDisplayCombineFrames` 算帧时由 `computeK1CombineFrames(judgmentEvents:)` 顺带发射，与画框完全同单元源——动态链/开口跨度）。两路按事件键去重取并集：历史保过去顶点，展示重放补当步新章（截断盖章、动态链分型——历史收集器走 bundle 原始单元重放，看不到这些）。**禁止**只用 `collectFractalJudgmentEvents` 的 as-of 重放当极点来源——它的单元流与展示轨不同，会随进行中单元区间变化改写历史盖章（例：K0 idx=30 截断触发后 TOP@29 判断消失，整条折线塌成一条虚线）。
 - **兜底（健壮版）**：该层历史与展示重放事件皆空（不走步进冻结会话、且该层未触发展示轨重放的入口）时退回现行 `liveJudgments` 重放，保证非会话场景不退化；历史为空但展示重放有事件时优先展示重放（与画框同源，比 collect 兜底更稳）。
 - **去重**：同一分型在活动单元生长期可能以不同 `rightX` 跨度重复进历史，按 `(fx, fractalX1, fractalX2)` 去重、保留 `rightX2` 最大者。
-- **开口端点（2026-12-16 用户明确）**：最后盖章框右侧有更新合并框时，终点取**最后盖章框之后最右一只合并框**（`frames.last`）自身 `[x1, x2]` 全段（含交界 K、截到 asOf）内、按开口方向的方向极值**首次出现根**——底分型向上取最高价首现根，顶分型向下取最低价首现根；同价取先出现根。不再从最后一个分型极点扫到 asOf（不再按判断 `rightX` 封顶，也不扫回分型自身框）。起点仍是最后盖章框极点，不变。
-  - 边界：交界 K 恰为分型极点时跳过起点同根，在框内剩余 K 取；最新框除起点外无 K 时不画开口虚线、不回退旧扫价。最后盖章框就是最右框（无更新框）时保留旧 `buildingTailEndpoint` 扫价兜底。最后盖章框右侧有多只未盖章框时只取最右一只（`frames.last`），主图 `CHAN_DBG=1` 下记 `OPEN_TIP_MULTI_UNSTAMPED` 调试日志。实现：`linesFromStampedFrames` / `latestFrameOpenTipEndpoint`。
+- **开口端点（2026-12-16 用户明确；同日步骤 B 补承载单元口径）**：最后盖章框右侧有**未盖章**更新合并框时，终点取**最右一只未盖章框**（`frames.last`）自身 `[x1,x2]` 全段（含交界 K、截到 asOf）内、按开口方向的方向极值**首次出现根**——底分型向上取最高价首现根，顶分型向下取最低价首现根；同价取先出现根。传 `poleUnits` 时按上一条承载单元端点取价（完整单元优先、其次左端在框内、无单元才退回 K0 扫价）。不再从最后一个分型极点扫到 asOf（不扫回分型自身框）。起点仍是最后盖章框极点，不变。
+  - 边界：交界 K 恰为分型极点时跳过起点同根，在框内剩余 K 取；最新框除起点外无 K 时不画开口虚线、不回退旧扫价。最后盖章框就是最右框（无更新框；最右框若本身已盖章也不视为更新框）时保留旧 `buildingTailEndpoint` 扫价兜底。最后盖章框右侧有多只未盖章框时只取最右一只（`frames.last`），主图 `CHAN_DBG=1` 下记 `OPEN_TIP_MULTI_UNSTAMPED` 调试日志。实现：`linesFromStampedFrames` / `latestFrameOpenTipEndpoint`。
 - **虚实**：两端都是分型极点（确认或判定/截断章）→ 实线收束段；末端接开口极值 → 虚线。截断章（`truncated=true`）与三元素章同权。
 - **截断章豁免 triggerX 过滤（2026-11-24）**：判断极点来源过滤 `j.x > lastConfirmTrig` 时，`truncated=true` 的事件只要 `j.x > 末确认极点 poleX`（结构位置在末确认之后）即放行——截断章与确认同级永久，盖章步早于末确认触发步但结构在其后的章不得被滤掉（例：K0 idx=31 顶确认触发后，idx=30 截断底章若被滤，实线段+上行虚线整条塌缩）。
 - **已确认分型的判定事件不再产极点（2026-11-25）**：判定事件 `(fx, fractalX1, fractalX2)` 与任一已入极点链的确认完全相同时，该事件是同一枚分型的确认前重发，直接剔除——否则确认极点之后会叠出幻影同向极点和假实线段（例：K0 idx=34 `BOTTOM@34` 确认后，`BOTTOM@30..33(T)` 仍放行 → 27→29 假实线 + 折线尾巴）。
-- **范围**：主图 K0 连线、各层级构建中连线同源；K{n}回归通道基准（父层连线最后一段）与相邻比值目前仍走未传 `displayFrames` 的旧极点链（见「Kn 连线口径 · 待统一」）；副图「Kn分型判断」序列、回测信号、步进冻结签名仍消费判定事件，不在本条删除范围。
+- **范围**：主图 K0 连线、各层级构建中连线、相邻比值、连线斜率、步进节奏、K{n}回归通道基准（父层连线最后一段）及回测/十字回归路径均同源共用 `DisplayTrackComputer` 的展示框与承载单元；副图「Kn分型判断」序列、回测信号、步进冻结签名仍消费判定事件，不在本条删除范围。
 - 全层同构：K0、K1、Kn 同一条；单图、多子窗口、K 线画板、分笔画板同路径。
 
 ### 层级早生成·首框同根极值不画内线（2026-11-19 用户明确 · 全层同构）
