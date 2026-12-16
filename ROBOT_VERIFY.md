@@ -112,6 +112,7 @@ powershell -NoProfile -File CHAN_RUST/scripts/robot_verify_agent_finish.ps1 -NoC
 | **`chip_decay_20261216`** | **筹码换手衰减 + 流通股本时间线 + FFI 测试库路径/配色测试修复专项**（衰减公式与 k 系数、配置开关默认/夹取/API 键、流通股本按日期二分、ABI 6 + chan_load_float_shares 符号、`flutter test` 无 LD_LIBRARY_PATH 跑通）2026-12-16 | 否 |
 | **`kline_cache_20261216`** | **K 线缓存本地化专项**（移除 APP 内 GitHub 云同步开关/代理/自动 push/加载时 pull；加载后的 CSV 缓存写进仓库目录随正常提交上传；加载优先读本地缓存、其它机器 pull 后可直接命中）2026-12-16 | 否 |
 | **`k1_candle_gate_20261216`** | **K1 窗口 K 蜡烛闸门修复专项**（`_withK2Dynamic` 与合并框轨共用同一判据：K1 窗口/关闭档不追加父层续接腿或动态 K，种子框档不补第二根动态 K；默认 002269 日线真实 painter 展示轨断言 K1 实际画出 25 根蜡烛并与 3 只合并框对齐）2026-12-16 | 否 |
+| **`open_tip_latest_frame_20261216`** | **构建中连线开口端点新口径专项**（末段开口虚线终点改为最后盖章框之后最右一只合并框内取开口方向极值首现根，含交界 K、跳过起点同根、无更新框旧兜底；默认 002269 日线真实 painter 展示轨锁步进 66/67/68/69 的 K1 开口端点，步进 67 应为 `53@1.05 -> 67@1.14` 而非 `57@1.22`）2026-12-16 | 否 |
 
 - 注册表：`lib/robot_verify/robot_verify_registry.dart`
 - 能力开关：`lib/robot_verify/robot_verify_suite_meta.dart`（`continuousStepFreeze: true` 时自动挂载 `continuous_step_freeze` 阶段）
@@ -177,6 +178,17 @@ powershell -NoProfile -File CHAN_RUST/scripts/robot_verify_agent_finish.ps1 -NoC
 | 2 | `inprocess_k1_candle_gate` | 6 条硬断言：①K1 窗口（`unitLevel=0`）多根与单根闸门均为 `none`；②关闭档（经典口径）K2 及以上多根/单根闸门均为 `none`；③K2 开启档多根走 `appendLegs`、单根且引擎≤1 走 `dynamicSecond`、动态链撑出多根不追加续接腿；④种子框档单根为 `none`（与合并框轨同口径）、多根仍 `appendLegs`，低低档单根可 `dynamicSecond`；⑤源码 `_withK2Dynamic` 三处调用点均传入 `engineUnitCount`、不再传死参数 `unifiedApplied`，入口调用 `preFirstCandleDynamicGate` 且档位闸门已接入 `_levelUnitViewsForLevel`；⑥默认 002269 日线真实数据（缓存缺失直接判失败）：引擎侧 K1 25 个虚拟单元、K2 3 个单元，展示侧跑真实 painter 展示轨，步进/十字 asOf × 分窗/单图四种组合均断言 K1 窗口实际画出 25 根蜡烛、`idx 0..24` 跨度连续覆盖 `0..69` 并与 3 只 K1 合并框对齐 |
 
 连续单步对拍**不挂载**（`continuousStepFreeze: false`）——展示轨闸门修复不涉及缠论冻结结构。
+
+### 构建中连线开口端点新口径专项套件（`open_tip_latest_frame_20261216` · 2026-12-16 增补）
+
+| 阶段 | id | 验什么 |
+|------|----|--------|
+| 1 | `flutter_test_open_tip_latest_frame` | `open_tip_latest_frame_20261216_test.dart`（底分型/顶分型镜像、同价首现、多未盖章框取最右、交界 K 跳过、最新框只剩起点不画、无更新框旧兜底、首分型前右组框特例 8 例）+ `k2_idx1_right_group_boundary_test.dart` |
+| 2 | `inprocess_open_tip_latest_frame` | 6 条硬断言：①源码接线（`linesFromStampedFrames` 调 `latestFrameOpenTipEndpoint`、旧 `preFirstStampedTipEndpoint` 已并入、K0/Kn 两处接多未盖章框调试日志、相邻比值与回归基准已注明旧口径待统一）；②顶分型镜像取最新框最低价首现根；③交界 K 为分型极点时跳过起点同根、取剩余 K 极值；④多只未盖章框取最右 `frames.last`；⑤最后盖章框即最右框保留旧扫价兜底；⑥默认 002269 日线真实 painter 展示轨步进 66/67/68/69：步进 66 为 `5@1.54 -> 53@1.05` 单条开口虚线，步进 67/68/69 为实线 `5@1.54 -> 53@1.05` + 开口虚线 `53@1.05 -> 67@1.14`（不得为 `57@1.22`），缓存缺失直接判失败 |
+
+连续单步对拍**不挂载**（`continuousStepFreeze: false`）——开口端点取点口径修复不涉及缠论冻结结构。
+
+**既有套件断言受影响清单**：`kn_lines_20261203`、`early_dynamic_20261105` 里的 `computeDisplayBuildingLines` 调用**未传 `displayFrames`**，走旧极点链，数值断言不因本轮口径变化（仍保持旧值）；`k1_candle_gate_20261216` 只断言 K1 蜡烛 `views/frames` 数量与对齐，不断言线的端点，预期不变。回归时若上述套件数值变化，先查是否误传了展示框，不要当成本轮正常变化放行。
 
 ### 计优套件的四个阶段（`jiyou_keypoint_20261001`）
 
