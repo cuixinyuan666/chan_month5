@@ -1,6 +1,7 @@
 import 'robot_verify_model.dart';
 import 'suites/chip_base_20261215.dart';
 import 'suites/chip_decay_20261216.dart';
+import 'suites/crawler_levels_20261216.dart';
 import 'suites/display_track_extract_20261216.dart';
 import 'suites/display_track_unify_20261216.dart';
 import 'suites/early_dynamic_20261105.dart';
@@ -53,6 +54,11 @@ Future<List<RobotVerifyPhase>> runRobotVerifySuitePhases({
       );
     case kChipDecay20261216SuiteId:
       return runChipDecay20261216Phases(
+        klineRoot: klineRoot,
+        skipFlutterTest: skipFlutterTest,
+      );
+    case kCrawlerLevels20261216SuiteId:
+      return runCrawlerLevels20261216Phases(
         klineRoot: klineRoot,
         skipFlutterTest: skipFlutterTest,
       );

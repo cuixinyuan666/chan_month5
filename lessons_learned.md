@@ -379,3 +379,15 @@ moc: "[[chan-month5/index-memory]]"
 - **已知限制**：token 由「首根 K 的 timeText + 早生成档 + 首框档 + 截断开关」组成，**没有股票代码/数据集 ID**——painter 里本来就取不到 code。当前两套样本（TEST 首根 2026/07/10 09:30:00、002003 首根 2004/07/19 10:47:00）不会撞，所以暂时安全；将来若构造测试样本时照搬某只股票的时间戳，两份数据首根时间重合，旧股票钉住的坐标会漏到新股票的 K1/Kn 窗口。
 - **要改的时候怎么改**：给 painter 补一个 code/数据集标识入参（或由外层把 token 前缀算好传进来），不要在下游再去猜数据身份。
 - **顺带一条（2026-12-01 挨过）**：别把「旧测试全绿」说成「这个场景验证过了」。现场数值型回归（例：K3 asOf=47 首框极值 (4,10.47)）必须固定数据 fixture 才能钉死；`a_Data/` 下的样本会被换成别的内容，用默认样本写的断言一律复现不出来。
+
+### 36. 爬虫指标防未来 + 分窗绘制集（2026-12-16 百度价位一期）
+
+- **防未来口径**：爬虫快照有 trade_date/update_time/crawl_date 三个时间，按 trade_date 画会把后来爬到的数据画到过去 K 线（未来数据）。统一规则：导出时 effective_date = crawl_date + 1 自然日写死进 CSV，APP 从「日期 >= effective_date 的第一根 K」起画、步进未到不显示。不用交易日历推生效日，避免节假日表过期算早。
+- **分窗坑**：新主图指标只加 catalog + 默认集不够——层级分窗走 `_splitMainIndicators` + `drawnMainIndicatorsForLevel` 按层过滤，kn=0 的指标在 K1 窗被滤掉、分窗默认集也不含它，画面上就是没有。价格线类跨层指标要在 `defaultLevelWindowMainIndicators` 补默认，并在 `drawnMainIndicatorsForLevel` 特判各窗都画。
+- **云端 Linux 机器人验证**：`flutter_test` 阶段需要 `CHAN_KLINE_ROOT` 环境变量指向 chan_kline 目录，否则 `invalid_working_directory`；`chan_launch_linux.sh` 未设该变量，跑机器人验证时手动补。
+
+### 37. 阶梯线段单根 K 零长度不可见（2026-12-16 百度价位验收）
+
+- **现象**：12月组短期压力/多头止损只有文字标签、看不到线。**根因**：段只覆盖 1 根 K（12/15 组次日即被 12/16 组切换），绘制取段首尾 K 的中心连线，x1==x2 零长度。**解法**：横向取所覆盖 K 线槽位左右边缘（中心 ± slotW/2），单根段也有一个槽宽；右端仍不超出当步 K 槽位，不向未来延伸。绘图区不画文字，名称/数值/线型放顶部图例（`buildIndicatorLegends` 传当前生效值）。
+- **K1 稀疏不是 bug**：71 根日线 K0 单元 24、K1 单元仅 2（关掉爬虫指标后完全一致）；242 根时 K1 单元 13。层级聚合正常结果，勿为好看改核心计算。
+- **云端机器人验证补充**：除 `CHAN_KLINE_ROOT` 外，APP 进程 PATH 还须含 `~/flutter/bin`，否则 flutter_test 阶段 `flutter: not found`（exit 127）。

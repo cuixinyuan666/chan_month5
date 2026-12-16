@@ -130,6 +130,7 @@ import 'package:chan_kline/theme/app_palette.dart';
 import 'package:chan_kline/theme/theme_settings_store.dart';
 import 'settings/default_quote_store.dart';
 import 'data/kline_cache_store.dart';
+import 'data/crawler_levels.dart';
 import 'package:chan_kline/theme/theme_rebuild_scope.dart';
 
 const _robotVerifyDefine = bool.fromEnvironment('ROBOT_VERIFY');
@@ -5218,6 +5219,20 @@ class _KlineHomePageState extends State<KlineHomePage>
       subs: _splitActive ? _sessionSplitSubIndicators : _sessionSubIndicators,
       mathConfig: _mathIndicatorConfig,
       stepRhythmByKn: _stepFreeze.stepRhythmHistoryByKn,
+      baiduValues: (_stepIdx >= 0 && _stepIdx < _allBars.length)
+          ? baiduLevelValuesAtBar(
+              CrawlerLevelsStore.load(_dataRoot, _selectedCode ?? ''),
+              [
+                for (final b in _allBars)
+                  DateTime.fromMillisecondsSinceEpoch(b.timeMs).copyWith(
+                      hour: 0,
+                      minute: 0,
+                      second: 0,
+                      millisecond: 0,
+                      microsecond: 0),
+              ],
+              _stepIdx)
+          : const {},
     );
     if (groups.isEmpty) return const SizedBox.shrink();
     return IndicatorLegendStrip(groups: groups);
@@ -6806,6 +6821,7 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
       preFirstFractalMode: _preFirstFractalMode,
       showBuildingDash: _showBuildingDash,
       chipOnlyMode: _chipOnlyMode,
+      baiduLevels: CrawlerLevelsStore.load(_dataRoot, _selectedCode ?? ''),
       // 筹码 / 笔数分布只在主窗生效：其余窗各自可操作，但不需要重复一份浮层。
       chipConfig: primary ? _sessionChipConfig : const ChipConfig(),
       tickDistConfig: primary ? _sessionTickDistConfig : const TickDistConfig(),
