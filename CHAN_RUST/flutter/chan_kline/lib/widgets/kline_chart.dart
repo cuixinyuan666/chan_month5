@@ -6182,9 +6182,13 @@ class _KlineCompositePainter extends CustomPainter {
             includeBuilding: true,
           )
         : levelBundleVirtualK1Bars(bundle);
+    // 本层引擎单元数（动态链 / 统一取轨替换之前），与合并框轨同一个数；
+    // _withK2Dynamic 的闸门必须与合并框轨共用同一判据（2026-12-16）。
+    final engineUnitCount = virtualUnits.length;
     // 首分型前各层统一取轨（全层同构 · 2026-11-26 用户确认）：与合并框轨同一个函数。
     final asOfU = asOf ?? (bars.isEmpty ? -1 : bars.last.idx);
     final unified = _preFirstUnits(unitLevel + 1, asOfU, virtualUnits);
+    final unifiedApplied = unified != null;
     if (unified != null) {
       if (unified.isEmpty) return const [];
       return _levelUnitViewsFromVirtualK1Bars(
@@ -6326,6 +6330,8 @@ class _KlineCompositePainter extends CustomPainter {
           },
         ),
         asOf,
+        engineUnitCount: engineUnitCount,
+        unifiedApplied: unifiedApplied,
       );
     } else if (subWindow && !bars.isEmpty) {
       // 子窗口展示轨：蜡烛必须与合并框同源。
@@ -6364,6 +6370,8 @@ class _KlineCompositePainter extends CustomPainter {
           },
         ),
         tail,
+        engineUnitCount: engineUnitCount,
+        unifiedApplied: unifiedApplied,
       );
     } else {
       final tail = bars.isNotEmpty ? bars.last.idx : 0;
@@ -6381,6 +6389,8 @@ class _KlineCompositePainter extends CustomPainter {
           frozenIdx: _confirmedUnitIdx(boxedUnits, tail),
         ),
         tail,
+        engineUnitCount: engineUnitCount,
+        unifiedApplied: unifiedApplied,
       );
     }
   }
@@ -6399,14 +6409,27 @@ class _KlineCompositePainter extends CustomPainter {
   /// 开口那根后面补动态 K 链：第 1 根（上一层首框极点 → 右组极点），
   /// 右组盖章转确认后由 [_knDynamicLegs] 续接 idx=2、3…。
   /// 价位不动，时间收到互不覆盖：前一根的右端收到后一根的左端，交界那根 K 左右各一半。
-  /// K1、K2、K3 同一条。
+  ///
+  /// 闸门与合并框轨共用同一判据（2026-12-16）：K1 窗口（unitLevel==0）沿用自己的分支、
+  /// 关闭档（earlyDynamicUnit=false）以及统一取轨已接管时直接原样返回；
+  /// 窗内 ≥2 根走 [preFirstEngineUnitsUseParentHead]，1 根走 [preFirstDynChainAllowed]。
   List<LevelUnitBarView> _withK2Dynamic(
     int unitLevel,
     List<LevelUnitBarView> views,
-    int asOf,
-  ) {
+    int asOf, {
+    required int engineUnitCount,
+    required bool unifiedApplied,
+  }) {
     if (views.isEmpty || asOf < 0) return views;
-    if (views.length >= 2) {
+    final gate = preFirstCandleDynamicGate(
+      unitLevel: unitLevel,
+      engineUnitCount: engineUnitCount,
+      viewCount: views.length,
+      earlyDynamicUnit: earlyDynamicUnit,
+      unifiedApplied: unifiedApplied,
+    );
+    if (gate == PreFirstCandleDynamicGate.none) return views;
+    if (gate == PreFirstCandleDynamicGate.appendLegs) {
       // 窗内已有 ≥2 根（引擎或首框重算已给出，002003 1m K0 idx=134 起的 K2 就是这样）：
       // 不整链替换，只把 idx 更大的续接腿追加到后面——引擎/重算单元优先、按 idx 去重
       // （2026-12-07 用户明确 · 全层同构）。此前这里直接返回，窗内没有 idx≥2 的动态 K，

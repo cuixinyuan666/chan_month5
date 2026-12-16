@@ -300,6 +300,45 @@ bool preFirstEngineUnitsUseParentHead({
   return engineUnitCount >= 2;
 }
 
+/// 蜡烛展示轨 [_withK2Dynamic] 的闸门判定（2026-12-16 补：与合并框轨共用同一判据）。
+///
+/// - [PreFirstCandleDynamicGate.appendLegs]：窗内已有 ≥2 根，只把续接腿追加到 idx≥2，
+///   判定完全复用 [preFirstEngineUnitsUseParentHead]（开启档、未走统一取轨、本层结构层≥1、
+///   引擎单元≥2）；
+/// - [PreFirstCandleDynamicGate.dynamicSecond]：窗内只有 1 根，补第二根动态 K，
+///   判定复用 [preFirstDynChainAllowed]（开启档、未走统一取轨、引擎单元≤1）；
+/// - [PreFirstCandleDynamicGate.none]：其余情况原样返回，包括 K1 窗口（unitLevel<1）与关闭档。
+enum PreFirstCandleDynamicGate { none, appendLegs, dynamicSecond }
+
+PreFirstCandleDynamicGate preFirstCandleDynamicGate({
+  required int unitLevel,
+  required int engineUnitCount,
+  required int viewCount,
+  required bool earlyDynamicUnit,
+  required bool unifiedApplied,
+}) {
+  if (unitLevel < 1 || viewCount <= 0) {
+    return PreFirstCandleDynamicGate.none;
+  }
+  if (viewCount >= 2) {
+    return preFirstEngineUnitsUseParentHead(
+      unitLevel: unitLevel,
+      engineUnitCount: engineUnitCount,
+      earlyDynamicUnit: earlyDynamicUnit,
+      unifiedApplied: unifiedApplied,
+    )
+        ? PreFirstCandleDynamicGate.appendLegs
+        : PreFirstCandleDynamicGate.none;
+  }
+  return preFirstDynChainAllowed(
+    ownUnitCount: engineUnitCount,
+    earlyDynamicUnit: earlyDynamicUnit,
+    unifiedApplied: unifiedApplied,
+  )
+      ? PreFirstCandleDynamicGate.dynamicSecond
+      : PreFirstCandleDynamicGate.none;
+}
+
 /// as-of 已冻结 N 段（`endConfirmX <= asOf`）。
 List<LevelSegmentN> asOfLevelSegments({
   required List<LevelBundle> levels,
