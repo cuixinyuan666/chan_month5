@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../compute/display_track_compute.dart';
 import '../compute/math_series_freeze_store.dart';
 import '../models/bar_feature_lookup.dart';
 import '../models/kline_bar.dart';
@@ -68,6 +69,9 @@ class BacktestWorkbench extends StatelessWidget {
   /// 与 K 线图 mobileLayout 一致：窄屏仍可竖向贴在图下。
   final bool compactLayout;
 
+  /// 统一展示轨工厂（变量诊断与回测/十字同源）
+  final DisplayTrackAt? displayTrackAt;
+
   const BacktestWorkbench({
     super.key,
     required this.config,
@@ -99,6 +103,7 @@ class BacktestWorkbench extends StatelessWidget {
     this.bucketStep = 0.1,
     this.knClock,
     this.compactLayout = false,
+    this.displayTrackAt,
   });
 
   @override
@@ -187,6 +192,7 @@ class BacktestWorkbench extends StatelessWidget {
                           bucketStep: bucketStep,
                           knClock: knClock,
                           asOf: currentStepIdx,
+                          displayTrackAt: displayTrackAt,
                         ),
                       )
                     : (run == null

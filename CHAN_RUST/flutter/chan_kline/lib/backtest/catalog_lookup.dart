@@ -395,7 +395,7 @@ List<double?> _regressionPlotGrid({
   double regressK = 2.0,
   List<BarCrosshairFeature> barFeatures = const [],
   KnClockTimeline? knClock,
-  DisplayTrackComputer Function(int asOf)? displayTrackAt,
+  DisplayTrackAt? displayTrackAt,
 }) {
   final n = bars.isEmpty ? 0 : bars.last.idx + 1;
   final out = List<double?>.filled(n, null);
@@ -435,7 +435,7 @@ List<EvalClockPoint> _regressionEvalSeries({
 double regressK = 2.0,
   List<BarCrosshairFeature> barFeatures = const [],
   KnClockTimeline? knClock,
-  DisplayTrackComputer Function(int asOf)? displayTrackAt,
+  DisplayTrackAt? displayTrackAt,
 }) {
   final plot = _regressionPlotGrid(
     kn: kn,
@@ -571,7 +571,7 @@ List<EvalClockPoint> readEvalClockSeries({
   double regressK = 2.0,
   List<BarCrosshairFeature> barFeatures = const [],
   KnClockTimeline? knClock,
-  DisplayTrackComputer Function(int asOf)? displayTrackAt,
+  DisplayTrackAt? displayTrackAt,
 }) {
   if (bars.isEmpty || asOf < 0) return const [];
   final def = lookupTradeVariable(variableId, maxKn: 32);

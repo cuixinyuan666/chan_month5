@@ -18,6 +18,7 @@ import 'data/chip_base_cache_store.dart';
 import 'data/float_share_store.dart';
 import 'ui/mobile/android_shell.dart';
 import 'compute/chip_profile_compute.dart';
+import 'compute/display_track_compute.dart';
 import 'compute/tick_dist_profile_compute.dart';
 import 'compute/chenhao_chip_compute.dart';
 import 'compute/class1_bs_compute.dart';
@@ -5833,6 +5834,12 @@ class _KlineHomePageState extends State<KlineHomePage>
       mathConfig: _mathIndicatorConfig,
       chipBucketStep: _chipConfig.bucketStep,
       knClock: _stepFreeze.knClockTimeline,
+      combineFrames: _combineFrames,
+      k1CombineFrames: _k1CombineFrames,
+      subWindow: LevelWindowSettingsStore.enabled,
+      earlyDynamicUnit: _earlyDynamicUnit,
+      preFirstFractalMode: _preFirstFractalMode,
+      truncationCheck: _truncationCheck,
     );
   }
 
@@ -6275,6 +6282,7 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
       chipPeaks: _stepFreeze.chipPeakStore,
       bucketStep: _chipConfig.bucketStep,
       knClock: _stepFreeze.knClockTimeline,
+      displayTrackAt: _displayTrackAt,
       compactLayout: _useAndroidInteraction,
     );
     final body = LayoutBuilder(
@@ -6526,6 +6534,20 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
     );
   }
 
+  /// 统一展示轨工厂：回测求值 / 变量诊断与主图同源（父层 K{n+1} 展示框 + 承载单元）。
+  DisplayTrackComputer _displayTrackAt(int asOf) => DisplayTrackComputer(
+        bars: _visibleBars,
+        levels: _levels,
+        barFeatures: _barFeatures,
+        combineFrames: _combineFrames,
+        k1CombineFrames: _k1CombineFrames,
+        segAsOf: asOf,
+        subWindow: LevelWindowSettingsStore.enabled,
+        earlyDynamicUnit: _earlyDynamicUnit,
+        preFirstFractalMode: _preFirstFractalMode,
+        truncationCheck: _truncationCheck,
+      );
+
   /// 只算不改界面：回测工作台与 Agent API 共用这条执行路径。
   ///
   /// 会话口径全部取自当前主图（可见前缀 / 冻结仓 / 采样钟），与手动回测等价。
@@ -6559,6 +6581,7 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
       barFeatures: _barFeatures,
       mathConfig: _mathIndicatorConfig,
       knClock: _stepFreeze.knClockTimeline,
+      displayTrackAt: _displayTrackAt,
     );
   }
 

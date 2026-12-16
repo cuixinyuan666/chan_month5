@@ -5,6 +5,7 @@ import '../compute/math_series_freeze_store.dart';
 import '../models/bar_feature_lookup.dart';
 import '../models/kline_bar.dart';
 import '../models/level_models.dart';
+import '../compute/display_track_compute.dart';
 import 'chan_event_store.dart';
 import 'chart_line_store.dart';
 import '../compute/kn_clock_timeline.dart';
@@ -46,6 +47,8 @@ class StrategyConfigForm extends StatefulWidget {
   final int asOf;
   /// K1+ 采样钟（变量诊断面板按真实采样点报样本数）
   final KnClockTimeline? knClock;
+  /// 统一展示轨工厂（变量诊断与回测/十字同源）
+  final DisplayTrackAt? displayTrackAt;
 
   const StrategyConfigForm({
     super.key,
@@ -68,6 +71,7 @@ class StrategyConfigForm extends StatefulWidget {
     this.bucketStep = 0.1,
     this.asOf = 0,
     this.knClock,
+    this.displayTrackAt,
   });
 
   @override
@@ -881,6 +885,7 @@ class _StrategyConfigFormState extends State<StrategyConfigForm> {
       bucketStep: widget.bucketStep,
       maxKn: widget.maxKn < 0 ? 0 : widget.maxKn,
       knClock: widget.knClock,
+      displayTrackAt: widget.displayTrackAt,
     );
     return Container(
       padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),

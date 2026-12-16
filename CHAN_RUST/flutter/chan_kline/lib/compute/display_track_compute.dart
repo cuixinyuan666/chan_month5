@@ -20,6 +20,10 @@ List<K1Bar> _dropDegenerateSeed(List<K1Bar> units) {
   return kept.isEmpty ? units : kept;
 }
 
+/// 按 asOf 构造统一展示轨的工厂：回测求值 / 十字 / 诊断共用同一入口，
+/// 内部固定取父层 K{n+1} 的展示框与承载单元（禁止调用方自传本层框）。
+typedef DisplayTrackAt = DisplayTrackComputer Function(int asOf);
+
 /// 展示轨计算公共入口：从主图私有逻辑原样抽出，行为零变化。
 ///
 /// 汇总了「某层实际画出来的合并框」与「某结构层的蜡烛单元视图」，

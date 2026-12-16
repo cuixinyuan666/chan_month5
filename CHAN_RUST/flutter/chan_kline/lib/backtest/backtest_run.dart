@@ -1,3 +1,4 @@
+import '../compute/display_track_compute.dart';
 import '../compute/kn_clock_timeline.dart';
 import '../compute/math_series_freeze_store.dart';
 import '../models/bar_crosshair_feature.dart';
@@ -79,6 +80,8 @@ BacktestRun executeStrategyBacktest({
   KnClockTimeline? knClock,
   /// 寻优等批量场景传 false：跳过「按规则归因」（寻优零消费，代价见 buildBacktestResult）。
   bool computeRulePerf = true,
+  /// 统一展示轨工厂（与主图同源）：回归通道等变量按 asOf 取父层展示框与承载单元。
+  DisplayTrackAt? displayTrackAt,
 }) {
   final started = now ?? DateTime.now();
   final id = runId ?? 'run_${started.millisecondsSinceEpoch}';
@@ -136,6 +139,7 @@ BacktestRun executeStrategyBacktest({
     barFeatures: barFeatures,
     mathConfig: mathConfig,
     knClock: knClock,
+    displayTrackAt: displayTrackAt,
   );
   var signals = <SignalEvent>[
     ...evalCompiledCond(

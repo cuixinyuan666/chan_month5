@@ -370,6 +370,7 @@ class SearchEnv {
       bars: bars,
       levels: h.levels,
       mathFreeze: h.mathFreeze,
+      displayTrackAt: h.trackAt,
       chanEvents: h.chanEvents,
       zsObjects: h.zsObjects,
       diverRelations: h.diverRelations,

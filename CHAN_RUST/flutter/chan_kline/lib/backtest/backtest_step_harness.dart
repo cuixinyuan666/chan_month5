@@ -26,6 +26,7 @@ import 'package:chan_kline/models/chart_indicator.dart';
 import 'package:chan_kline/models/chip_config.dart';
 import 'package:chan_kline/models/kline_bar.dart';
 import 'package:chan_kline/models/kline_combine_bundle.dart';
+import 'package:chan_kline/models/kline_combine_frame.dart';
 import 'package:chan_kline/models/level_models.dart';
 import 'package:chan_kline/models/math_indicator_config.dart';
 import 'package:chan_kline/models/pre_first_fractal_mode.dart';
@@ -51,6 +52,14 @@ class BacktestStepHarnessResult {
   /// K1+ 采样钟的 asOf 当时段划分时间线（动态段口径）；null=退回最终态口径。
   final KnClockTimeline? knClock;
 
+  /// 统一展示轨元件：与主图/回测同源，供回测求值与寻优按 asOf 现算展示框。
+  final List<KlineCombineFrame> combineFrames;
+  final List<KlineCombineFrame> k1CombineFrames;
+  final bool subWindow;
+  final bool earlyDynamicUnit;
+  final PreFirstFractalMode preFirstFractalMode;
+  final bool truncationCheck;
+
   const BacktestStepHarnessResult({
     required this.bars,
     required this.levels,
@@ -65,7 +74,27 @@ class BacktestStepHarnessResult {
     required this.mathConfig,
     this.chipBucketStep = 0.1,
     this.knClock,
+    this.combineFrames = const [],
+    this.k1CombineFrames = const [],
+    this.subWindow = false,
+    this.earlyDynamicUnit = true,
+    this.preFirstFractalMode = PreFirstFractalMode.defaultMode,
+    this.truncationCheck = true,
   });
+
+  /// 按 asOf 构造与主图同源的统一展示轨（回测求值 / 寻优共用）。
+  DisplayTrackComputer trackAt(int asOf) => DisplayTrackComputer(
+        bars: bars,
+        levels: levels,
+        barFeatures: barFeatures,
+        combineFrames: combineFrames,
+        k1CombineFrames: k1CombineFrames,
+        segAsOf: asOf,
+        subWindow: subWindow,
+        earlyDynamicUnit: earlyDynamicUnit,
+        preFirstFractalMode: preFirstFractalMode,
+        truncationCheck: truncationCheck,
+      );
 
   /// 主界面当前会话已步进冻结仓（与策略回测工作台同源，寻优不再 replay harness）。
   factory BacktestStepHarnessResult.fromMainSession({
@@ -82,6 +111,12 @@ class BacktestStepHarnessResult {
     required MathIndicatorConfig mathConfig,
     required double chipBucketStep,
     KnClockTimeline? knClock,
+    List<KlineCombineFrame> combineFrames = const [],
+    List<KlineCombineFrame> k1CombineFrames = const [],
+    bool subWindow = false,
+    bool earlyDynamicUnit = true,
+    PreFirstFractalMode preFirstFractalMode = PreFirstFractalMode.defaultMode,
+    bool truncationCheck = true,
   }) {
     return BacktestStepHarnessResult(
       bars: bars,
@@ -97,6 +132,12 @@ class BacktestStepHarnessResult {
       mathConfig: mathConfig,
       chipBucketStep: chipBucketStep,
       knClock: knClock,
+      combineFrames: combineFrames,
+      k1CombineFrames: k1CombineFrames,
+      subWindow: subWindow,
+      earlyDynamicUnit: earlyDynamicUnit,
+      preFirstFractalMode: preFirstFractalMode,
+      truncationCheck: truncationCheck,
     );
   }
 }
@@ -178,6 +219,7 @@ Future<BacktestStepHarnessResult> driveStepHarness(
   bool earlyDynamicUnit = true,
   PreFirstFractalMode preFirstFractalMode =
       PreFirstFractalMode.defaultMode,
+  bool subWindow = false,
 }) {
   return driveStepHarnessWithProgress(
     bars,
@@ -187,6 +229,7 @@ Future<BacktestStepHarnessResult> driveStepHarness(
     truncationCheck: truncationCheck,
     earlyDynamicUnit: earlyDynamicUnit,
     preFirstFractalMode: preFirstFractalMode,
+    subWindow: subWindow,
     uiYield: false,
   );
 }
@@ -202,6 +245,7 @@ Future<BacktestStepHarnessResult> driveStepHarnessWithProgress(
   bool earlyDynamicUnit = true,
   PreFirstFractalMode preFirstFractalMode =
       PreFirstFractalMode.defaultMode,
+  bool subWindow = false,
   void Function(int done, int total)? onProgress,
   int progressEvery = 50,
   bool uiYield = true,
@@ -342,6 +386,7 @@ Future<BacktestStepHarnessResult> driveStepHarnessWithProgress(
         combineFrames: last.frames,
         k1CombineFrames: last.k1CombineFrames,
         segAsOf: step,
+        subWindow: subWindow,
         earlyDynamicUnit: earlyDynamicUnit,
         preFirstFractalMode: preFirstFractalMode,
         truncationCheck: truncationCheck,
@@ -473,5 +518,11 @@ Future<BacktestStepHarnessResult> driveStepHarnessWithProgress(
     maxKn: maxKn,
     mathConfig: mathConfig,
     chipBucketStep: chipBucketStep,
+    combineFrames: last.frames,
+    k1CombineFrames: last.k1CombineFrames,
+    subWindow: subWindow,
+    earlyDynamicUnit: earlyDynamicUnit,
+    preFirstFractalMode: preFirstFractalMode,
+    truncationCheck: truncationCheck,
   );
 }

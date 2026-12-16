@@ -1,4 +1,5 @@
-﻿import '../compute/kn_clock_timeline.dart';
+﻿import '../compute/display_track_compute.dart';
+import '../compute/kn_clock_timeline.dart';
 import '../compute/math_series_freeze_store.dart';
 import '../models/bar_crosshair_feature.dart';
 import '../models/bar_feature_lookup.dart';
@@ -282,6 +283,10 @@ class CondEvalCtx {
   /// 为 null 时退回最终态 levels 采样（仅供诊断/绘图，不用于回测口径）。
   final KnClockTimeline? knClock;
 
+  /// 统一展示轨工厂：回归通道等变量按 asOf 取父层展示框与承载单元。
+  /// 不传时退回旧极点链（仅供未接线的诊断/单测，生产回测必须传）。
+  final DisplayTrackAt? displayTrackAt;
+
   const CondEvalCtx({
     required this.asOf,
     required this.bars,
@@ -301,6 +306,7 @@ class CondEvalCtx {
     this.barFeatures = const [],
     this.mathConfig = const MathIndicatorConfig(),
     this.knClock,
+    this.displayTrackAt,
   });
 }
 
@@ -906,6 +912,7 @@ List<EvalClockPoint> _readRef(
       regressK: ctx.regressK,
       barFeatures: ctx.barFeatures,
       knClock: ctx.knClock,
+      displayTrackAt: ctx.displayTrackAt,
     );
     return [
       for (final p in grid)
@@ -940,6 +947,7 @@ List<EvalClockPoint> _readRef(
       regressK: ctx.regressK,
       barFeatures: ctx.barFeatures,
       knClock: ctx.knClock,
+      displayTrackAt: ctx.displayTrackAt,
     );
     return [
       for (final p in grid)
@@ -972,6 +980,7 @@ List<EvalClockPoint> _readRef(
     regressK: ctx.regressK,
     barFeatures: ctx.barFeatures,
     knClock: ctx.knClock,
+    displayTrackAt: ctx.displayTrackAt,
   );
 }
 

@@ -1,3 +1,4 @@
+import '../compute/display_track_compute.dart';
 import '../compute/kn_clock_timeline.dart';
 import '../compute/math_series_freeze_store.dart';
 import '../models/bar_feature_lookup.dart';
@@ -212,6 +213,7 @@ TradeVarDiagnosis diagnoseTradeVariable({
   double bucketStep = 0.1,
   int maxKn = 8,
   KnClockTimeline? knClock,
+  DisplayTrackAt? displayTrackAt,
 }) {
   final def = lookupTradeVariable(variableId, maxKn: maxKn);
   final parsed = parseTradeVariableId(variableId);
@@ -350,6 +352,7 @@ TradeVarDiagnosis diagnoseTradeVariable({
     fractalJudgmentByKn: chanEvents.fractalJudgmentByKn,
     zsJudgmentByKn: chanEvents.zsJudgmentByKn,
     zsConfirmByKn: chanEvents.zsConfirmByKn,
+    displayTrack: displayTrackAt?.call(asOf),
   );
   final series = readEvalClockSeries(
     knClock: knClock,
@@ -368,6 +371,7 @@ TradeVarDiagnosis diagnoseTradeVariable({
     fractalJudgmentByKn: chanEvents.fractalJudgmentByKn,
     zsJudgmentByKn: chanEvents.zsJudgmentByKn,
     zsConfirmByKn: chanEvents.zsConfirmByKn,
+    displayTrackAt: displayTrackAt,
   );
   EvalClockPoint? last;
   for (final p in series) {

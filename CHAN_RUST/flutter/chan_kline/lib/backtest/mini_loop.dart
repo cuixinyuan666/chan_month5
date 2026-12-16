@@ -1,3 +1,4 @@
+import '../compute/display_track_compute.dart';
 import '../compute/math_series_freeze_store.dart';
 import '../models/kline_bar.dart';
 import '../models/level_models.dart';
@@ -246,6 +247,7 @@ BacktestResult runMiniLongOnlyLoop({
   SlippageModel slippage = const ZeroSlippage(),
   /// false = 跳过按规则归因（寻优批量场景，零消费）。默认 true 保持既有行为。
   bool computeRulePerf = true,
+  DisplayTrackAt? displayTrackAt,
 }) {
   final cut = asOf < 0
       ? (bars.isEmpty ? 0 : bars.last.idx)
@@ -259,6 +261,7 @@ BacktestResult runMiniLongOnlyLoop({
     levels: levels,
     mathFreeze: mathFreeze,
     bollN: bollN,
+    displayTrackAt: displayTrackAt,
   );
   final sellRaw = evalCross(
     leftId: sellRule.leftId,
@@ -269,6 +272,7 @@ BacktestResult runMiniLongOnlyLoop({
     levels: levels,
     mathFreeze: mathFreeze,
     bollN: bollN,
+    displayTrackAt: displayTrackAt,
   );
   final signals = <SignalEvent>[
     if (buyRaw is CrossEvalOk)
