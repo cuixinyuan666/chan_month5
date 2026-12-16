@@ -2086,11 +2086,18 @@ Set<int> stampedFramePoleIdx({
   required List<KlineCombineFrame> frames,
   required int asOf,
   List<K1Bar> poleUnits = const [],
+  bool refineUnitEndpointToFirstBar = false,
 }) {
   final out = <int>{};
   for (final f in frames) {
     if (f.fx != 'TOP' && f.fx != 'BOTTOM') continue;
-    final ep = framePoleForLines(bars, f, asOf, poleUnits);
+    final ep = framePoleForLines(
+      bars,
+      f,
+      asOf,
+      poleUnits,
+      refineUnitEndpointToFirstBar: refineUnitEndpointToFirstBar,
+    );
     if (ep == null) continue;
     out.add(ep.barIdx);
   }
@@ -2115,8 +2122,9 @@ LevelLineEndpoint? stampedFramePoleByUnits(
   List<KlineBar> bars,
   KlineCombineFrame f,
   int asOf,
-  List<K1Bar> units,
-) {
+  List<K1Bar> units, {
+  bool refineUnitEndpointToFirstBar = false,
+}) {
   if (bars.isEmpty || units.isEmpty) return null;
   if (f.fx != 'TOP' && f.fx != 'BOTTOM') return null;
   final top = f.fx == 'TOP';
@@ -2143,7 +2151,20 @@ LevelLineEndpoint? stampedFramePoleByUnits(
     idx = up ? best.x1 : best.x2;
   }
   if (idx < 0 || idx >= bars.length) return null;
-  return LevelLineEndpoint(barIdx: idx, price: top ? best.high : best.low);
+  final price = top ? best.high : best.low;
+  if (refineUnitEndpointToFirstBar) {
+    // K1 单元是 K0 腿：单元极值价若先在单元内部某根 K 出现，回映到该根，
+    // 让虚线开口端点、盖章极点与转实线后的顶点保持同一根（默认数据 67@1.14）。
+    final lo = best.x1 < 0 ? 0 : best.x1;
+    final hi = best.x2 >= bars.length ? bars.length - 1 : best.x2;
+    for (var i = lo; i <= hi; i++) {
+      final v = top ? bars[i].high : bars[i].low;
+      if ((v - price).abs() <= 1e-9) {
+        return LevelLineEndpoint(barIdx: i, price: price);
+      }
+    }
+  }
+  return LevelLineEndpoint(barIdx: idx, price: price);
 }
 
 /// 连线/闸门取盖章框极点的统一入口：先按承载单元，取不到退回 K0 原始 K 的框内极值。
@@ -2151,9 +2172,16 @@ LevelLineEndpoint? framePoleForLines(
   List<KlineBar> bars,
   KlineCombineFrame f,
   int asOf,
-  List<K1Bar> poleUnits,
-) {
-  return stampedFramePoleByUnits(bars, f, asOf, poleUnits) ??
+  List<K1Bar> poleUnits, {
+  bool refineUnitEndpointToFirstBar = false,
+}) {
+  return stampedFramePoleByUnits(
+        bars,
+        f,
+        asOf,
+        poleUnits,
+        refineUnitEndpointToFirstBar: refineUnitEndpointToFirstBar,
+      ) ??
       stampedFramePole(bars, f, asOf);
 }
 
@@ -2200,7 +2228,13 @@ List<DisplayBuildingLine> linesFromStampedFrames({
   for (var fi = 0; fi < frames.length; fi++) {
     final f = frames[fi];
     if (f.fx != 'TOP' && f.fx != 'BOTTOM') continue;
-    final ep = framePoleForLines(bars, f, asOf, poleUnits);
+    final ep = framePoleForLines(
+      bars,
+      f,
+      asOf,
+      poleUnits,
+      refineUnitEndpointToFirstBar: refineUnitEndpointToFirstBar,
+    );
     if (ep == null) continue;
     if (poles.isNotEmpty && poles.last.barIdx == ep.barIdx) {
       // 相邻两只盖章框的极点落在同一根交界 K：不出重复顶点（零长度线），

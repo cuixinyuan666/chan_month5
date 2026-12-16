@@ -5558,6 +5558,7 @@ class _KlineCompositePainter extends CustomPainter {
               frames: displayFrames,
               asOf: tailIdx,
               poleUnits: _poleUnitsOfLevel(kn),
+              refineUnitEndpointToFirstBar: kn == 1,
             ),
           )
         : null;
