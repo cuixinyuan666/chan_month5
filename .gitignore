@@ -82,12 +82,12 @@ CHAN_RUST/a_Data/.tdx_protocol_cache/
 a_Data/.default_quote.json
 CHAN_RUST/a_Data/.default_quote.json
 
-# K 线 CSV 缓存副本：2026-12-15 起纳入 GitHub 云同步，供多设备取用。
-# 上传去重与 commit 由 CHAN_RUST/scripts/cloud_cache_sync.py 负责。
+# K 线 CSV 缓存副本：2026-12-16 起由 APP 加载成功后写入本仓库目录（不自动 commit/push），
+# 随下次正常 commit + push 一起上传；其它机器 pull 后加载时直接读这份本地缓存。
 # 注意：这些文件会进公开仓库；不要往里放私有数据（test 自定义编辑内容已确认接受）。
 !a_Data/.kline_cache/
 !a_Data/.kline_cache/**
-# 筹码底座是本机派生数据（可由全量 K 重算），不进云端；只同步区间区间 K 线 CSV。
+# 筹码底座是本机派生数据（可由全量 K 重算），不进仓库；只保留区间 K 线 CSV。
 a_Data/.kline_cache/**/chip_base_*.csv
 
 # 默认测试/调试数据（002003 按日逐笔；test/ 下采样钟·寻优·回测用例的事实基准）
