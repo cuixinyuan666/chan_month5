@@ -40,6 +40,11 @@ const Map<String, RobotVerifySuiteMeta> kRobotVerifySuiteMetas = {
     id: 'chip_decay_20261216',
     continuousStepFreeze: false,
   ),
+  // 2026-12-16 K 线缓存本地化（移除 GitHub 云同步）专项
+  'kline_cache_20261216': RobotVerifySuiteMeta(
+    id: 'kline_cache_20261216',
+    continuousStepFreeze: false,
+  ),
 };
 
 RobotVerifySuiteMeta? metaForSuite(String suiteId) =>
