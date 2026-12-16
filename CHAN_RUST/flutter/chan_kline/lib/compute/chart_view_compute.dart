@@ -2118,6 +2118,9 @@ Set<int> stampedFramePoleIdx({
 /// 旧口径是 93@12.33。
 ///
 /// [units] 为空 / 框内找不到单元时返回 null，调用方退回 [stampedFramePole]。
+/// 连线端点同价比较统一口径（K1 回映、开口端点、并列比较共用）。
+bool _sameLinePrice(double a, double b) => (a - b).abs() <= 1e-9;
+
 LevelLineEndpoint? stampedFramePoleByUnits(
   List<KlineBar> bars,
   KlineCombineFrame f,
@@ -2159,7 +2162,7 @@ LevelLineEndpoint? stampedFramePoleByUnits(
     final hi = best.x2 >= bars.length ? bars.length - 1 : best.x2;
     for (var i = lo; i <= hi; i++) {
       final v = top ? bars[i].high : bars[i].low;
-      if ((v - price).abs() <= 1e-9) {
+      if (_sameLinePrice(v, price)) {
         return LevelLineEndpoint(barIdx: i, price: price);
       }
     }
@@ -2393,7 +2396,10 @@ LevelLineEndpoint? latestFrameOpenTipEndpoint({
             if (b.idx < lo || b.idx > hi) continue;
             if (b.idx == startPoleBarIdx) continue;
             final p = wantHigh ? b.high : b.low;
-            if (p == ep.price && (first == null || b.idx < first)) first = b.idx;
+            if (_sameLinePrice(p, ep.price) &&
+                (first == null || b.idx < first)) {
+              first = b.idx;
+            }
           }
           if (first != null) {
             ep = LevelLineEndpoint(barIdx: first, price: ep.price);
@@ -2455,7 +2461,7 @@ bool _openTipEndpointBetter(
   LevelLineEndpoint b, {
   required bool wantHigh,
 }) {
-  if (a.price == b.price) return a.barIdx < b.barIdx;
+  if (_sameLinePrice(a.price, b.price)) return a.barIdx < b.barIdx;
   return wantHigh ? a.price > b.price : a.price < b.price;
 }
 

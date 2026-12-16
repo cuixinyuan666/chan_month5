@@ -393,8 +393,8 @@ RegressionChannelHistory computeRegressionChannelHistoryForLevel({
   double k = 2.0,
   List<FractalJudgmentEvent> Function(int asOf)? judgmentsAt,
   DisplayTrackComputer Function(int asOf)? displayTrackAt,
-  List<KlineCombineFrame> Function(int asOf)? displayFramesAt,
-  List<K1Bar> Function(int asOf)? poleUnitsAt,
+  List<KlineCombineFrame> Function(int asOf)? parentDisplayFramesAt,
+  List<K1Bar> Function(int asOf)? parentPoleUnitsAt,
 }) {
   final n = bars.length;
   final mid = List<double?>.filled(n, null);
@@ -412,10 +412,10 @@ RegressionChannelHistory computeRegressionChannelHistoryForLevel({
       k: k,
       asOf: x,
       displayFrames: track?.displayFrames(displayKn + 1) ??
-          displayFramesAt?.call(x) ??
+          parentDisplayFramesAt?.call(x) ??
           const [],
       poleUnits: track?.poleUnitsOfLevel(displayKn + 1) ??
-          poleUnitsAt?.call(x) ??
+          parentPoleUnitsAt?.call(x) ??
           const [],
     );
     final m = s.mid[x];
