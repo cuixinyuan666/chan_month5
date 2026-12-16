@@ -110,6 +110,7 @@ powershell -NoProfile -File CHAN_RUST/scripts/robot_verify_agent_finish.ps1 -NoC
 | **`early_dynamic_20261105`** | **层级早生成动态单元**（预锚）2026-11-05 批次，见下节 | **是** |
 | **`chip_base_20261215`** | **筹码全历史底座 + 直方图显示优化/右侧双列并排专项**（默认 listing / test 股底座 / 同周期 / 负下标拼接 / 可见价段重采样 / 峰线+直方图同显）2026-12-15，见下节 | 否 |
 | **`chip_decay_20261216`** | **筹码换手衰减 + 流通股本时间线 + FFI 测试库路径/配色测试修复专项**（衰减公式与 k 系数、配置开关默认/夹取/API 键、流通股本按日期二分、ABI 6 + chan_load_float_shares 符号、`flutter test` 无 LD_LIBRARY_PATH 跑通）2026-12-16 | 否 |
+| **`kline_cache_20261216`** | **K 线缓存本地化专项**（移除 APP 内 GitHub 云同步开关/代理/自动 push/加载时 pull；加载后的 CSV 缓存写进仓库目录随正常提交上传；加载优先读本地缓存、其它机器 pull 后可直接命中）2026-12-16 | 否 |
 
 - 注册表：`lib/robot_verify/robot_verify_registry.dart`
 - 能力开关：`lib/robot_verify/robot_verify_suite_meta.dart`（`continuousStepFreeze: true` 时自动挂载 `continuous_step_freeze` 阶段）
@@ -147,7 +148,7 @@ powershell -NoProfile -File CHAN_RUST/scripts/robot_verify_agent_finish.ps1 -NoC
 | 阶段 | id | 验什么 |
 |------|----|--------|
 | 1 | `flutter_test_chip_base` | `chip_config_test.dart`（默认 listing / JSON 往返 / 旧配置回退）+ `chenhao_chip_compute_test.dart`（负下标底座 / 未来根不改写历史快照）+ `chip_histogram_painter_test.dart`（直方图可见价段重采样 / 拉伸 gamma / 红绿分色与价签槽像素断言）+ `agent_api/agent_api_config_test.dart`（chip_base_mode 落地）。**不纳入** `chip_profile_test.dart`：其 2 条 catalog 断言在 HEAD 即失败、与本轮底座改动无关，负下标覆盖已由阶段 2 硬断言完整承接。 |
-| 2 | `inprocess_chip_base` | 17 条硬断言：①默认 baseMode=listing；②旧 JSON 缺键回退 listing；③底座(负idx)参与累计 `cutoff=0` 总量=610；④`cutoff=1` 不含未来根总量=630；⑤区间口径对照只含 10；⑥陈浩吃负下标底座且未来根不改写 idx=0 快照；⑦底座缓存键按周期独立；⑧底座无 bins 三角兜底；⑨云同步设置默认开启 + JSON 往返；⑩云缓存 6 列 CSV 解析按时间排序并 idx 重排；⑪直方图档数配置默认 200、越界夹取 32..200；⑫档数驱动可见价段重采样（40/200 条、条数有限且非零）；⑬远端历史大筹码（30 元 1e9）不压扁可见柱、剖面不退化为整块色块（峰位/非零柱/拉伸比例范围）；⑭右侧窗格双列并排：单列保持 88、双列各 88 共 176 且同源共用纵轴；⑮分窗窄格（426 宽）总宽封顶窗口 38%、两列等比缩不低于单列基准。 |
+| 2 | `inprocess_chip_base` | 17 条硬断言：①默认 baseMode=listing；②旧 JSON 缺键回退 listing；③底座(负idx)参与累计 `cutoff=0` 总量=610；④`cutoff=1` 不含未来根总量=630；⑤区间口径对照只含 10；⑥陈浩吃负下标底座且未来根不改写 idx=0 快照；⑦底座缓存键按周期独立；⑧底座无 bins 三角兜底；⑨本地缓存 CSV 解析按时间排序并 idx 重排；⑪直方图档数配置默认 200、越界夹取 32..200；⑫档数驱动可见价段重采样（40/200 条、条数有限且非零）；⑬远端历史大筹码（30 元 1e9）不压扁可见柱、剖面不退化为整块色块（峰位/非零柱/拉伸比例范围）；⑭右侧窗格双列并排：单列保持 88、双列各 88 共 176 且同源共用纵轴；⑮分窗窄格（426 宽）总宽封顶窗口 38%、两列等比缩不低于单列基准。 |
 
 连续单步对拍**不挂载**（`continuousStepFreeze: false`）——该阶段验缠论结构冻结，与本轮筹码改动无关。
 
@@ -157,6 +158,13 @@ powershell -NoProfile -File CHAN_RUST/scripts/robot_verify_agent_finish.ps1 -NoC
 |------|----|--------|
 | 1 | `flutter_test_chip_decay` | `chip_decay_test.dart`（衰减公式/系数/缓存隔离）+ `chip_config_test.dart` + `agent_api/agent_api_config_test.dart` + `chart_level_line_style_test.dart`（主题化基线断言）+ `chan_ffi_abi_test.dart`（不设 `LD_LIBRARY_PATH` 也能加载工程内 `.so`） |
 | 2 | `inprocess_chip_decay` | 6 条硬断言：衰减配置默认开启/`k=1.0`/JSON 往返与 0~5 夹取；Agent API `chip_decay`/`chip_decay_k` 解析与越界拒绝；`C_t = C_{t-1}×(1-换手率×k)+当根筹码`（关/开/k=2/cutoff 不含未来）；流通股本时间线按日期二分（上市前/当日/变更/最新）；ABI 6 且 `chan_load_float_shares` 符号可调用（非法代码返回业务错误） |
+
+### K 线缓存本地化专项套件（`kline_cache_20261216` · 2026-12-16 增补）
+
+| 阶段 | id | 验什么 |
+|------|----|--------|
+| 1 | `flutter_test_kline_cache` | `kline_cache_store_test.dart`（路径命名、CSV 写入、读写往返、`parseCsv` 乱序排序/idx 重排/坏行跳过、空输入不写盘） |
+| 2 | `inprocess_kline_cache_local` | 5 条硬断言：①CSV 解析按时间升序并重排 idx；②写盘路径落在 `.kline_cache/<代码>/<周期>_<起>_<止>.csv` 且 `readBars` 读回一致；③仓库内 002269/1d/2024 全年默认缓存可被 `readBars` 命中（其它机器 pull 后可加载）；④缓存路径 `git check-ignore` 返回未忽略（随下次正常提交上传）；⑤云同步服务/设置/脚本文件已删，主界面与工作台面板不再含云同步入口或调用 |
 
 连续单步对拍**不挂载**（`continuousStepFreeze: false`）——衰减/换手率改动不涉及缠论冻结结构。
 
