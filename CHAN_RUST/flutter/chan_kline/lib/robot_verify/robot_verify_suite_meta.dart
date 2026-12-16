@@ -50,6 +50,11 @@ const Map<String, RobotVerifySuiteMeta> kRobotVerifySuiteMetas = {
     id: 'k1_candle_gate_20261216',
     continuousStepFreeze: false,
   ),
+  // 2026-12-16 构建中连线开口端点改为在最新合并框内取极值首现根专项
+  'open_tip_latest_frame_20261216': RobotVerifySuiteMeta(
+    id: 'open_tip_latest_frame_20261216',
+    continuousStepFreeze: false,
+  ),
 };
 
 RobotVerifySuiteMeta? metaForSuite(String suiteId) =>
