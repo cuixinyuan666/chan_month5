@@ -35,6 +35,11 @@ const Map<String, RobotVerifySuiteMeta> kRobotVerifySuiteMetas = {
     id: 'chip_base_20261215',
     continuousStepFreeze: false,
   ),
+  // 2026-12-16 筹码换手衰减 + 流通股本 + FFI 测试路径专项
+  'chip_decay_20261216': RobotVerifySuiteMeta(
+    id: 'chip_decay_20261216',
+    continuousStepFreeze: false,
+  ),
 };
 
 RobotVerifySuiteMeta? metaForSuite(String suiteId) =>

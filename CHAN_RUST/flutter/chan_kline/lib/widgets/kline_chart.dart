@@ -4253,6 +4253,8 @@ class _KlineCompositePainter extends CustomPainter {
           bars: chipBars ?? bars,
           cutoffX: cut,
           bucketStep: chipConfig.bucketStep,
+          decayEnabled: chipConfig.decayEnabled,
+          decayK: chipConfig.decayK,
         );
         if (showChipPeak) {
           ({double b, double s, double w})? hoverBar;

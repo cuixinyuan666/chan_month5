@@ -70,6 +70,8 @@ class ChipConfig {
     this.peakLineWidth = 1.2,
     this.peakLineMode = PeakLineMode.bySign,
     this.peakDotRadius = 2.5,
+    this.decayEnabled = true,
+    this.decayK = 1.0,
   });
 
   /// 总开关（与副图勾选叠加：关则不画）
@@ -135,6 +137,10 @@ class ChipConfig {
   final double peakLineWidth;
   final PeakLineMode peakLineMode;
   final double peakDotRadius;
+  /// 是否按真实换手率做筹码衰减（通达信口径：C_t = C_{t-1}×(1-换手×k) + 当根筹码）。
+  final bool decayEnabled;
+  /// 换手衰减系数 k：0=不衰减，1=标准换手率，可调。
+  final double decayK;
 
   ChipConfig copyWith({
     bool? enabled,
@@ -154,6 +160,8 @@ class ChipConfig {
     double? peakLineWidth,
     PeakLineMode? peakLineMode,
     double? peakDotRadius,
+    bool? decayEnabled,
+    double? decayK,
   }) {
     return ChipConfig(
       enabled: enabled ?? this.enabled,
@@ -173,6 +181,8 @@ class ChipConfig {
       peakLineWidth: peakLineWidth ?? this.peakLineWidth,
       peakLineMode: peakLineMode ?? this.peakLineMode,
       peakDotRadius: peakDotRadius ?? this.peakDotRadius,
+      decayEnabled: decayEnabled ?? this.decayEnabled,
+      decayK: decayK ?? this.decayK,
     );
   }
 
@@ -190,6 +200,8 @@ class ChipConfig {
         'peakLineEnabled': peakLineEnabled,
         'peakLineWidth': peakLineWidth,
         'peakLineMode': peakLineMode.name,
+        'decayEnabled': decayEnabled,
+        'decayK': decayK,
       };
 
   factory ChipConfig.fromJson(Map<String, dynamic>? json) {
@@ -209,6 +221,10 @@ class ChipConfig {
       peakLineEnabled: json['peakLineEnabled'] as bool? ?? false,
       peakLineWidth: (json['peakLineWidth'] as num?)?.toDouble() ?? 1.2,
       peakLineMode: peakLineModeFromJson(json),
+      decayEnabled: json['decayEnabled'] as bool? ?? true,
+      decayK: ((json['decayK'] as num?)?.toDouble() ?? 1.0)
+          .clamp(0.0, 5.0)
+          .toDouble(),
     );
   }
 
@@ -231,7 +247,9 @@ class ChipConfig {
       other.peakLineEnabled == peakLineEnabled &&
       other.peakLineWidth == peakLineWidth &&
       other.peakLineMode == peakLineMode &&
-      other.peakDotRadius == peakDotRadius;
+      other.peakDotRadius == peakDotRadius &&
+      other.decayEnabled == decayEnabled &&
+      other.decayK == decayK;
 
   @override
   int get hashCode => Object.hash(
@@ -252,5 +270,7 @@ class ChipConfig {
         peakLineWidth,
         peakLineMode,
         peakDotRadius,
+        decayEnabled,
+        decayK,
       );
 }

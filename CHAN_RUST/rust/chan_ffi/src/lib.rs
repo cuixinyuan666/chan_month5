@@ -8,6 +8,7 @@ use std::sync::{Mutex, OnceLock};
 use chan_data::{
     build_kline_combine_bundle_from_state, build_kline_combine_bundle_with, chip_profile,
     default_data_root, list_stock_codes, load_klines, load_klines_with_source, load_test_ohlc_csv,
+    load_float_shares,
     ml_predict_dense, read_test_default_data, resolve_data_root, save_test_minute, save_test_ohlc,
     test_minute_csv_path, test_ohlc_csv_path, write_test_default_data, KlineBar, KlinePeriod,
     LoadKlinesOut, PipelineOptions, load_klines_with_options, QuoteMode, QuoteOptions, // MARKET_PATCH_20261208
@@ -54,7 +55,7 @@ fn cstr_to_str<'a>(ptr: *const c_char) -> Option<&'a str> {
 
 /// 动态库协议号：必须与 Flutter `kChanFfiAbiVersion` 相同。
 /// 改管道 JSON / 冻结语义时两边一起加一，禁止静默混用旧库。
-pub const CHAN_FFI_ABI_VERSION: u32 = 5; // 2026-12-08：行情选项新增 first_n_bars/full_history
+pub const CHAN_FFI_ABI_VERSION: u32 = 6; // 2026-12-16：新增流通股本/换手率接口 chan_load_float_shares
 
 /// 返回协议号（裸 u32，不走 JSON）。缺此符号=旧库，界面应停机。
 #[no_mangle]
@@ -662,6 +663,32 @@ pub extern "C" fn chan_pipeline_free(handle: u64) -> *mut c_char {
         handle,
         freed: true,
     })
+}
+
+/// 流通股本时间线（通达信财务 + 除权除息，按日期缓存到 `<data_root>/.float_share_cache/<code>.json`）。
+/// 入参 JSON：`{ "code": "002269", "data_root": "...?", "refresh": false }`
+#[no_mangle]
+pub extern "C" fn chan_load_float_shares(req_json: *const c_char) -> *mut c_char {
+    let Some(raw) = cstr_to_str(req_json) else {
+        return to_json_err("req_json 不能为空");
+    };
+    #[derive(Deserialize)]
+    struct Req {
+        code: String,
+        #[serde(default)]
+        data_root: Option<String>,
+        #[serde(default)]
+        refresh: bool,
+    }
+    let req: Req = match serde_json::from_str(raw) {
+        Ok(v) => v,
+        Err(e) => return to_json_err(&format!("load_float_shares 解析失败: {e}")),
+    };
+    let root = resolve_data_root(req.data_root.as_deref());
+    match load_float_shares(&root, &req.code, req.refresh) {
+        Ok(data) => to_json_ok(data),
+        Err(e) => to_json_err(&e.to_string()),
+    }
 }
 
 /// 筹码分桶 profile。

@@ -299,6 +299,140 @@ impl TdxSession {
     }
 }
 
+/// 通达信财务信息（命令 0x0010）：只取最新流通股本/总股本（单位：万股）。
+#[derive(Clone, Debug)]
+pub struct FinanceInfo {
+    pub market: u8,
+    pub code: String,
+    /// 流通股本（万股）
+    pub float_shares_wan: f32,
+    /// 总股本（万股）
+    pub total_shares_wan: f32,
+    pub updated_date: i32,
+    pub ipo_date: i32,
+}
+
+/// 通达信除权除息/股本变动记录（命令 0x000f）。
+#[derive(Clone, Debug)]
+pub struct XdxrEvent {
+    /// YYYYMMDD
+    pub date: i32,
+    pub category: u8,
+    /// 送转比例（每 10 股送转，category=1 才有）
+    pub songzhuangu: f32,
+    /// 前流通股本（万股，category 2..10）
+    pub prev_float_wan: f32,
+    pub prev_total_wan: f32,
+    /// 后流通股本（万股）
+    pub post_float_wan: f32,
+    pub post_total_wan: f32,
+}
+
+impl TdxSession {
+    /// 财务信息：返回最新流通股本/总股本（单位万股）。
+    pub fn finance_info(&mut self, market: u16, code: &str) -> Result<FinanceInfo> {
+        if code.len() != 6 || !code.chars().all(|c| c.is_ascii_digit()) {
+            return Err(ChanDataError::msg(format!("证券代码需为 6 位数字: {code}")));
+        }
+        let mut pkg = hex_bytes("0c1f187600010b000b0010000100")?;
+        pkg.push(market as u8);
+        pkg.extend_from_slice(code.as_bytes());
+        let body = self.send_recv(&pkg)?;
+        parse_finance_info(&body)
+    }
+
+    /// 除权除息与股本变动记录（含历史前/后流通股本，单位万股）。
+    pub fn xdxr_rows(&mut self, market: u16, code: &str) -> Result<Vec<XdxrEvent>> {
+        if code.len() != 6 || !code.chars().all(|c| c.is_ascii_digit()) {
+            return Err(ChanDataError::msg(format!("证券代码需为 6 位数字: {code}")));
+        }
+        let mut pkg = hex_bytes("0c1f187600010b000b000f000100")?;
+        pkg.push(market as u8);
+        pkg.extend_from_slice(code.as_bytes());
+        let body = self.send_recv(&pkg)?;
+        parse_xdxr(&body)
+    }
+}
+
+fn le_f32(body: &[u8], pos: usize) -> Option<f32> {
+    body.get(pos..pos + 4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+}
+
+fn le_u32(body: &[u8], pos: usize) -> Option<u32> {
+    body.get(pos..pos + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+}
+
+fn parse_finance_info(body: &[u8]) -> Result<FinanceInfo> {
+    if body.len() < 29 {
+        return Err(ChanDataError::msg(format!(
+            "通达信财务信息应答过短：{} 字节",
+            body.len()
+        )));
+    }
+    let market = body[2];
+    let code = String::from_utf8_lossy(&body[3..9]).to_string();
+    let float_shares_wan = le_f32(body, 9).unwrap_or(0.0);
+    let updated_date = le_u32(body, 17).unwrap_or(0) as i32;
+    let ipo_date = le_u32(body, 21).unwrap_or(0) as i32;
+    let total_shares_wan = le_f32(body, 25).unwrap_or(0.0);
+    if !(float_shares_wan > 0.0) || !float_shares_wan.is_finite() {
+        return Err(ChanDataError::msg(format!(
+            "通达信财务信息未返回 {code} 的流通股本"
+        )));
+    }
+    Ok(FinanceInfo {
+        market,
+        code,
+        float_shares_wan,
+        total_shares_wan,
+        updated_date,
+        ipo_date,
+    })
+}
+
+fn parse_xdxr(body: &[u8]) -> Result<Vec<XdxrEvent>> {
+    if body.len() < 11 {
+        return Ok(Vec::new());
+    }
+    let num = u16::from_le_bytes([body[9], body[10]]) as usize;
+    let mut pos = 11usize;
+    let mut out = Vec::with_capacity(num.min(4096));
+    for _ in 0..num {
+        if pos + 29 > body.len() {
+            break;
+        }
+        // 7 字节市场+代码 + 1 字节保留
+        pos += 8;
+        let date = le_u32(body, pos).unwrap_or(0) as i32;
+        pos += 4;
+        let category = body[pos];
+        pos += 1;
+        let payload = &body[pos..pos + 16];
+        pos += 16;
+        let mut ev = XdxrEvent {
+            date,
+            category,
+            songzhuangu: 0.0,
+            prev_float_wan: 0.0,
+            prev_total_wan: 0.0,
+            post_float_wan: 0.0,
+            post_total_wan: 0.0,
+        };
+        if category == 1 {
+            ev.songzhuangu = f32::from_le_bytes([payload[8], payload[9], payload[10], payload[11]]);
+        } else if (2..=10).contains(&category) {
+            ev.prev_float_wan = f32::from_le_bytes([payload[0], payload[1], payload[2], payload[3]]);
+            ev.prev_total_wan = f32::from_le_bytes([payload[4], payload[5], payload[6], payload[7]]);
+            ev.post_float_wan = f32::from_le_bytes([payload[8], payload[9], payload[10], payload[11]]);
+            ev.post_total_wan = f32::from_le_bytes([payload[12], payload[13], payload[14], payload[15]]);
+        }
+        if date > 0 {
+            out.push(ev);
+        }
+    }
+    Ok(out)
+}
+
 fn list_pkg(market: u16, start: u16) -> Vec<u8> {
     let mut pkg = hex_bytes("0c0118640101060006005004").unwrap_or_default();
     pkg.extend_from_slice(&market.to_le_bytes());
@@ -542,5 +676,45 @@ mod tests {
                 .and_hms_opt(9, 31, 0)
                 .unwrap()
         );
+    }
+
+    #[test]
+    fn finance_info_parse_extracts_float_shares() {
+        let mut body = vec![1u8, 0, 0];
+        body.extend_from_slice(b"002269");
+        body.extend_from_slice(&234372.9f32.to_le_bytes());
+        body.extend_from_slice(&16u16.to_le_bytes());
+        body.extend_from_slice(&41u16.to_le_bytes());
+        body.extend_from_slice(&20261028u32.to_le_bytes());
+        body.extend_from_slice(&20080828u32.to_le_bytes());
+        body.extend_from_slice(&251250.0f32.to_le_bytes());
+        body.resize(145, 0);
+        let f = parse_finance_info(&body).unwrap();
+        assert_eq!(f.code, "002269");
+        assert!((f.float_shares_wan - 234372.9).abs() < 1.0);
+        assert!((f.total_shares_wan - 251250.0).abs() < 1.0);
+        assert_eq!(f.updated_date, 20261028);
+        assert_eq!(f.ipo_date, 20080828);
+    }
+
+    #[test]
+    fn xdxr_parse_extracts_share_change() {
+        let mut body = vec![1u8, 0, 0];
+        body.extend_from_slice(b"002269");
+        body.extend_from_slice(&1u16.to_le_bytes());
+        body.extend_from_slice(&[0u8]);
+        body.extend_from_slice(b"002269");
+        body.push(0);
+        body.extend_from_slice(&20150512u32.to_le_bytes());
+        body.push(2);
+        body.extend_from_slice(&100500.0f32.to_le_bytes());
+        body.extend_from_slice(&101100.0f32.to_le_bytes());
+        body.extend_from_slice(&251250.0f32.to_le_bytes());
+        body.extend_from_slice(&252750.0f32.to_le_bytes());
+        let rows = parse_xdxr(&body).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].date, 20150512);
+        assert_eq!(rows[0].category, 2);
+        assert!((rows[0].post_float_wan - 251250.0).abs() < 1.0);
     }
 }

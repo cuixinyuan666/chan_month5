@@ -8,15 +8,18 @@ import '../widgets/kline_chip.dart';
 /// 踩坑：toWire/fromWire 用 List<int>/List<double> 而非 Map，
 /// 因为 Isolate 传输只支持基本类型的深拷贝，KlineBar 等对象不能跨 Isolate 边界。
 class _BarChipDelta {
-  _BarChipDelta(this.idx, this.keys, this.s, this.b, this.w);
+  _BarChipDelta(this.idx, this.keys, this.s, this.b, this.w,
+      [this.turnover = 0.0]);
   final int idx;
   final List<int> keys;
   final List<double> s;
   final List<double> b;
   /// 灰度（无方向分笔）
   final List<double> w;
+  /// 当根换手率（0~1 小数；来自 metrics['turnover_rate']，缺失=0）
+  final double turnover;
 
-  List<Object?> toWire() => [idx, keys, s, b, w];
+  List<Object?> toWire() => [idx, keys, s, b, w, turnover];
 
   static _BarChipDelta fromWire(List<Object?> w) {
     return _BarChipDelta(
@@ -25,6 +28,7 @@ class _BarChipDelta {
       List<double>.from((w[2] as List).map((e) => (e as num).toDouble())),
       List<double>.from((w[3] as List).map((e) => (e as num).toDouble())),
       List<double>.from((w[4] as List).map((e) => (e as num).toDouble())),
+      w.length > 5 ? (w[5] as num).toDouble() : 0.0,
     );
   }
 }
@@ -42,12 +46,16 @@ class _ChipPrefixIndex {
     required this.checkS,
     required this.checkB,
     required this.checkW,
+    required this.decayEnabled,
+    required this.decayK,
   });
 
   static const checkpointEvery = 256;
 
   final String seriesKey;
   final double step;
+  final bool decayEnabled;
+  final double decayK;
   final List<_BarChipDelta> deltas;
   final List<Map<int, double>> checkS;
   final List<Map<int, double>> checkB;
@@ -55,13 +63,21 @@ class _ChipPrefixIndex {
 
   int get n => deltas.length;
 
-  static String seriesKeyOf(List<KlineBar> bars, double step) {
-    if (bars.isEmpty) return '0|$step';
+  static String seriesKeyOf(
+    List<KlineBar> bars,
+    double step, {
+    bool decayEnabled = false,
+    double decayK = 1.0,
+  }) {
+    final decayKey = decayEnabled ? '1:${decayK.toStringAsFixed(4)}' : '0';
+    if (bars.isEmpty) return '0|$step|$decayKey';
     final a = bars.first;
-    return '${a.idx}|${a.timeMs}|$step';
+    return '${a.idx}|${a.timeMs}|$step|$decayKey';
   }
 
   static _BarChipDelta deltaOf(KlineBar bar, double step) {
+    final rawTr = bar.metrics['turnover_rate'];
+    final tr = rawTr is num ? rawTr.toDouble() : 0.0;
     return deltaOfFields(
       idx: bar.idx,
       open: bar.open,
@@ -71,6 +87,7 @@ class _ChipPrefixIndex {
       volume: bar.volume,
       bins: bar.metrics['chip_tick_bins'],
       step: step,
+      turnover: tr,
     );
   }
 
@@ -83,6 +100,7 @@ class _ChipPrefixIndex {
     required double volume,
     required Object? bins,
     required double step,
+    double turnover = 0.0,
   }) {
     final keys = <int>[];
     final s = <double>[];
@@ -169,7 +187,7 @@ class _ChipPrefixIndex {
         w: w,
       );
     }
-    return _BarChipDelta(idx, keys, s, b, w);
+    return _BarChipDelta(idx, keys, s, b, w, turnover);
   }
 
   static void _pointInto({
@@ -243,11 +261,22 @@ class _ChipPrefixIndex {
     }
   }
 
-  static _ChipPrefixIndex build(List<KlineBar> bars, double step) {
+  static _ChipPrefixIndex build(
+    List<KlineBar> bars,
+    double step, {
+    bool decayEnabled = false,
+    double decayK = 1.0,
+  }) {
     final deltas = <_BarChipDelta>[
       for (final bar in bars) deltaOf(bar, step),
     ];
-    return _fromDeltas(seriesKeyOf(bars, step), step, deltas);
+    return _fromDeltas(
+      seriesKeyOf(bars, step, decayEnabled: decayEnabled, decayK: decayK),
+      step,
+      deltas,
+      decayEnabled: decayEnabled,
+      decayK: decayK,
+    );
   }
 
   /// Isolate 可序列化构建（仅基本类型）。
@@ -256,8 +285,10 @@ class _ChipPrefixIndex {
   static _ChipPrefixIndex buildFromCompact(
     List<Map<String, Object?>> bars,
     double step,
-    String seriesKey,
-  ) {
+    String seriesKey, {
+    bool decayEnabled = false,
+    double decayK = 1.0,
+  }) {
     final deltas = <_BarChipDelta>[
       for (final m in bars)
         deltaOfFields(
@@ -269,16 +300,25 @@ class _ChipPrefixIndex {
           volume: (m['v'] as num).toDouble(),
           bins: m['bins'],
           step: step,
+          turnover: (m['tr'] as num?)?.toDouble() ?? 0.0,
         ),
     ];
-    return _fromDeltas(seriesKey, step, deltas);
+    return _fromDeltas(
+      seriesKey,
+      step,
+      deltas,
+      decayEnabled: decayEnabled,
+      decayK: decayK,
+    );
   }
 
   static _ChipPrefixIndex _fromDeltas(
     String seriesKey,
     double step,
-    List<_BarChipDelta> deltas,
-  ) {
+    List<_BarChipDelta> deltas, {
+    bool decayEnabled = false,
+    double decayK = 1.0,
+  }) {
     final checkS = <Map<int, double>>[{}];
     final checkB = <Map<int, double>>[{}];
     final checkW = <Map<int, double>>[{}];
@@ -286,7 +326,8 @@ class _ChipPrefixIndex {
     final runB = <int, double>{};
     final runW = <int, double>{};
     for (var i = 0; i < deltas.length; i++) {
-      _apply(deltas[i], runS, runB, runW);
+      _apply(deltas[i], runS, runB, runW,
+          decayEnabled: decayEnabled, decayK: decayK);
       if ((i + 1) % checkpointEvery == 0) {
         checkS.add(Map<int, double>.from(runS));
         checkB.add(Map<int, double>.from(runB));
@@ -300,12 +341,16 @@ class _ChipPrefixIndex {
       checkS: checkS,
       checkB: checkB,
       checkW: checkW,
+      decayEnabled: decayEnabled,
+      decayK: decayK,
     );
   }
 
   Map<String, Object?> toWire() => {
         'seriesKey': seriesKey,
         'step': step,
+        'decayEnabled': decayEnabled,
+        'decayK': decayK,
         'deltas': [for (final d in deltas) d.toWire()],
         'checkS': checkS,
         'checkB': checkB,
@@ -333,12 +378,29 @@ class _ChipPrefixIndex {
       checkS: parseChecks(w['checkS']),
       checkB: parseChecks(w['checkB']),
       checkW: parseChecks(w['checkW']),
+      decayEnabled: w['decayEnabled'] as bool? ?? false,
+      decayK: (w['decayK'] as num?)?.toDouble() ?? 1.0,
     );
   }
 
   static void _apply(
       _BarChipDelta d, Map<int, double> runS, Map<int, double> runB,
-      Map<int, double> runW) {
+      Map<int, double> runW,
+      {bool decayEnabled = false, double decayK = 1.0}) {
+    // 通达信口径：先按当根换手率衰减旧筹码，再叠加当根新增筹码。
+    final alpha = decayEnabled ? (d.turnover * decayK) : 0.0;
+    if (alpha > 0.0) {
+      final keep = 1.0 - alpha.clamp(0.0, 0.999);
+      if (keep < 1.0) {
+        void decay(Map<int, double> m) {
+          if (m.isEmpty) return;
+          m.updateAll((_, v) => v * keep);
+        }
+        decay(runS);
+        decay(runB);
+        decay(runW);
+      }
+    }
     for (var i = 0; i < d.keys.length; i++) {
       final k = d.keys[i];
       final sv = d.s[i];
@@ -360,7 +422,8 @@ class _ChipPrefixIndex {
         final runW = Map<int, double>.from(checkW.last);
         final from = (checkS.length - 1) * checkpointEvery;
         for (var i = from; i < deltas.length; i++) {
-          _apply(deltas[i], runS, runB, runW);
+          _apply(deltas[i], runS, runB, runW,
+              decayEnabled: decayEnabled, decayK: decayK);
         }
         checkS.add(runS);
         checkB.add(runB);
@@ -427,7 +490,8 @@ class _ChipPrefixIndex {
     final runW = Map<int, double>.from(checkW[safeCp]);
     final from = safeCp * checkpointEvery;
     for (var i = from; i <= end; i++) {
-      _apply(deltas[i], runS, runB, runW);
+      _apply(deltas[i], runS, runB, runW,
+          decayEnabled: decayEnabled, decayK: decayK);
     }
     return _mapsToProfile(cutoffX, step, runS, runB, runW);
   }
@@ -481,7 +545,13 @@ Map<String, Object?> _isolateBuildPrefix(Map<String, Object?> req) {
   final bars = (req['bars'] as List)
       .map((e) => Map<String, Object?>.from(e as Map))
       .toList();
-  final idx = _ChipPrefixIndex.buildFromCompact(bars, step, seriesKey);
+  final idx = _ChipPrefixIndex.buildFromCompact(
+    bars,
+    step,
+    seriesKey,
+    decayEnabled: req['decayEnabled'] as bool? ?? false,
+    decayK: (req['decayK'] as num?)?.toDouble() ?? 1.0,
+  );
   return idx.toWire();
 }
 
@@ -493,11 +563,18 @@ class ChipProfileCompute {
   static _ChipPrefixIndex? _prefix;
   static int _warmGen = 0;
 
-  static String _cacheKey(List<KlineBar> bars, int cutoffX, double bucketStep) {
-    if (bars.isEmpty) return '0|$cutoffX|$bucketStep';
+  static String _cacheKey(
+    List<KlineBar> bars,
+    int cutoffX,
+    double bucketStep,
+    bool decayEnabled,
+    double decayK,
+  ) {
+    final dk = decayEnabled ? '1:${decayK.toStringAsFixed(4)}' : '0';
+    if (bars.isEmpty) return '0|$cutoffX|$bucketStep|$dk';
     final a = bars.first;
     final b = bars.last;
-    return '${bars.length}|${a.idx}|${a.timeMs}|${b.idx}|${b.timeMs}|$cutoffX|$bucketStep';
+    return '${bars.length}|${a.idx}|${a.timeMs}|${b.idx}|${b.timeMs}|$cutoffX|$bucketStep|$dk';
   }
 
   static void clearCache() {
@@ -507,19 +584,33 @@ class ChipProfileCompute {
     _prefix = null;
   }
 
-  static bool hasPrefixFor(List<KlineBar> bars, double bucketStep) {
+  static bool hasPrefixFor(
+    List<KlineBar> bars,
+    double bucketStep, {
+    bool decayEnabled = false,
+    double decayK = 1.0,
+  }) {
     final step = bucketStep < 0.001 ? 0.001 : bucketStep;
     final p = _prefix;
     if (p == null) return false;
-    return p.seriesKey == _ChipPrefixIndex.seriesKeyOf(bars, step) &&
+    return p.seriesKey ==
+            _ChipPrefixIndex.seriesKeyOf(bars, step,
+                decayEnabled: decayEnabled, decayK: decayK) &&
         p.n == bars.length;
   }
 
-  static void _ensurePrefix(List<KlineBar> bars, double step) {
-    final sk = _ChipPrefixIndex.seriesKeyOf(bars, step);
+  static void _ensurePrefix(
+    List<KlineBar> bars,
+    double step, {
+    bool decayEnabled = false,
+    double decayK = 1.0,
+  }) {
+    final sk = _ChipPrefixIndex.seriesKeyOf(bars, step,
+        decayEnabled: decayEnabled, decayK: decayK);
     final p = _prefix;
     if (p == null || p.seriesKey != sk) {
-      _prefix = _ChipPrefixIndex.build(bars, step);
+      _prefix = _ChipPrefixIndex.build(bars, step,
+          decayEnabled: decayEnabled, decayK: decayK);
       return;
     }
     if (bars.length > p.n) {
@@ -536,12 +627,18 @@ class ChipProfileCompute {
   static Future<void> warmUpInBackground(
     List<KlineBar> bars, {
     double bucketStep = 0.1,
+    bool decayEnabled = false,
+    double decayK = 1.0,
   }) async {
     if (bars.isEmpty) return;
     final step = bucketStep < 0.001 ? 0.001 : bucketStep;
-    if (hasPrefixFor(bars, step)) return;
+    if (hasPrefixFor(bars, step,
+        decayEnabled: decayEnabled, decayK: decayK)) {
+      return;
+    }
     final gen = ++_warmGen;
-    final sk = _ChipPrefixIndex.seriesKeyOf(bars, step);
+    final sk = _ChipPrefixIndex.seriesKeyOf(bars, step,
+        decayEnabled: decayEnabled, decayK: decayK);
     final compact = <Map<String, Object?>>[
       for (final b in bars)
         {
@@ -553,6 +650,7 @@ class ChipProfileCompute {
           'c': b.close,
           'v': b.volume,
           'bins': b.metrics['chip_tick_bins'],
+          'tr': b.metrics['turnover_rate'],
         },
     ];
     try {
@@ -561,6 +659,8 @@ class ChipProfileCompute {
           'step': step,
           'seriesKey': sk,
           'bars': compact,
+          'decayEnabled': decayEnabled,
+          'decayK': decayK,
         }),
       );
       if (gen != _warmGen) return; // 已换股/清缓存
@@ -576,11 +676,13 @@ class ChipProfileCompute {
     required List<KlineBar> bars,
     required int cutoffX,
     double bucketStep = 0.1,
+    bool decayEnabled = false,
+    double decayK = 1.0,
   }) {
     final step = bucketStep < 0.001 ? 0.001 : bucketStep;
-    final key = _cacheKey(bars, cutoffX, step);
+    final key = _cacheKey(bars, cutoffX, step, decayEnabled, decayK);
     if (_cached != null && _cachedKey == key) return _cached!;
-    _ensurePrefix(bars, step);
+    _ensurePrefix(bars, step, decayEnabled: decayEnabled, decayK: decayK);
     final out = _prefix!.profileAt(cutoffX);
     _cached = out;
     _cachedKey = key;

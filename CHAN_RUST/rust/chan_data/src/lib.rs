@@ -12,6 +12,7 @@ mod delta;
 mod engine;
 mod error;
 mod feature;
+mod float_shares;
 mod kline;
 mod ml_predict;
 mod offline;
@@ -56,6 +57,10 @@ pub use engine::{
     ProbeState, TruncGuard, TruncReplayState,
 };
 pub use error::{ChanDataError, Result};
+pub use float_shares::{
+    load_float_shares, fetch_float_shares_live, build_float_shares_data,
+    read_float_shares_cache, write_float_shares_cache, FloatSharePoint, FloatSharesData,
+};
 pub use feature::{
     build_bar_crosshair_feature, build_k1_bar_views, enrich_fractal_peak_dist,
     fractal_extreme_bar_idx, fractal_peak_dist_at, weekday_from_bar, BarBs1Hit,

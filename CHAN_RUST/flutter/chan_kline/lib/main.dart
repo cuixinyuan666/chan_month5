@@ -15,6 +15,7 @@ import 'data/mobile_data_root.dart';
 import 'data/telegram_data_source.dart';
 import 'data/telegram_tick_source.dart';
 import 'data/chip_base_cache_store.dart';
+import 'data/float_share_store.dart';
 import 'ui/mobile/android_shell.dart';
 import 'compute/chip_profile_compute.dart';
 import 'compute/tick_dist_profile_compute.dart';
@@ -1660,6 +1661,8 @@ class _KlineHomePageState extends State<KlineHomePage>
         cfg.peakRankPureConfig.schemeId !=
             _chipConfig.peakRankPureConfig.schemeId;
     final baseChanged = cfg.baseMode != _chipConfig.baseMode;
+    final decayChanged = cfg.decayEnabled != _chipConfig.decayEnabled ||
+        (cfg.decayK - _chipConfig.decayK).abs() > 1e-9;
     _panelUi(() => _chipConfig = cfg);
     await ChipSettingsStore.save(cfg, tickDist: _tickDistConfig);
     if (baseChanged) {
@@ -1675,7 +1678,7 @@ class _KlineHomePageState extends State<KlineHomePage>
       );
       return;
     }
-    if (stepChanged || rankChanged) {
+    if (stepChanged || rankChanged || decayChanged) {
       _clearChipCaches();
       if (_hasSession && _stepIdx >= 0 && _visibleBars.isNotEmpty) {
         _ingestAllChipPeakSchemes(
@@ -1806,7 +1809,14 @@ class _KlineHomePageState extends State<KlineHomePage>
       period: period,
       requireFresh: true,
     );
-    if (cached != null && cached.isNotEmpty) return cached;
+    if (cached != null && cached.isNotEmpty) {
+      return FloatShareStore.attachTurnover(
+        cached,
+        code: code,
+        dataRoot: _dataRoot,
+        period: period,
+      );
+    }
     try {
       // test 股走本地全量文件（load_klines_with_source 按 begin/end 过滤），
       // 其余代码走原生 TDX；full_history 只在原生日线生效，
@@ -1830,7 +1840,12 @@ class _KlineHomePageState extends State<KlineHomePage>
         period: period,
         bars: loaded.bars,
       );
-      return loaded.bars;
+      return FloatShareStore.attachTurnover(
+        loaded.bars,
+        code: code,
+        dataRoot: _dataRoot,
+        period: period,
+      );
     } catch (e) {
       final stale = await ChipBaseCacheStore.read(
         dataRoot: _dataRoot,
@@ -1840,7 +1855,12 @@ class _KlineHomePageState extends State<KlineHomePage>
       );
       if (stale != null && stale.isNotEmpty) {
         _msgHistory.append('全历史底座在线拉取失败，改用本地缓存：$e');
-        return stale;
+        return FloatShareStore.attachTurnover(
+          stale,
+          code: code,
+          dataRoot: _dataRoot,
+          period: period,
+        );
       }
       rethrow;
     }
@@ -2222,6 +2242,16 @@ class _KlineHomePageState extends State<KlineHomePage>
             : ChipBaseMode.range;
         await _updateChipConfig(_chipConfig.copyWith(baseMode: v));
         return 'chip_base_mode=${v.name}';
+      case AgentConfigKey.chipDecay:
+        final v = change.asBool!;
+        await _updateChipConfig(_chipConfig.copyWith(decayEnabled: v));
+        _msgHistory.append('筹码换手衰减=${v ? "开" : "关"}（Agent API）');
+        return 'chip_decay=$v';
+      case AgentConfigKey.chipDecayK:
+        final v = change.asNum!;
+        await _updateChipConfig(_chipConfig.copyWith(decayK: v));
+        _msgHistory.append('筹码衰减系数 k=$v（Agent API）');
+        return 'chip_decay_k=$v';
       case AgentConfigKey.tickEnabled:
         final v = change.asBool!;
         await _updateTickDistConfig(_tickDistConfig.copyWith(enabled: v));
@@ -3769,6 +3799,13 @@ class _KlineHomePageState extends State<KlineHomePage>
                             ? '（通达信协议分笔）'
                             : '（本地分笔文件）');
       }
+      // 用真实流通股本算每根 K 的换手率（失败/test 股原样返回）。
+      bars = FloatShareStore.attachTurnover(
+        bars,
+        code: code,
+        dataRoot: _dataRoot,
+        period: _period,
+      );
       final tickDistOn = _tickDistConfig.enabled;
       final pendingMute = quality.shouldPrompt(tickDistEnabled: tickDistOn);
       setState(() {
@@ -3856,6 +3893,8 @@ class _KlineHomePageState extends State<KlineHomePage>
           ChipProfileCompute.warmUpInBackground(
             _chipBarsWith(bars),
             bucketStep: _chipConfig.bucketStep,
+            decayEnabled: _chipConfig.decayEnabled,
+            decayK: _chipConfig.decayK,
           ),
         );
       } else {
@@ -4586,6 +4625,8 @@ class _KlineHomePageState extends State<KlineHomePage>
         ChipProfileCompute.warmUpInBackground(
           _allBars,
           bucketStep: _chipConfig.bucketStep,
+          decayEnabled: _chipConfig.decayEnabled,
+          decayK: _chipConfig.decayK,
         ),
       );
       return;
@@ -5724,6 +5765,27 @@ class _KlineHomePageState extends State<KlineHomePage>
           : (value) {
               if (value == _chipConfig.baseMode) return;
               unawaited(_updateChipConfig(_chipConfig.copyWith(baseMode: value)));
+            },
+      chipDecayEnabled: _chipConfig.decayEnabled,
+      chipDecayK: _chipConfig.decayK,
+      onChipDecayChanged: _busy
+          ? null
+          : (value) {
+              unawaited(_updateChipConfig(
+                  _chipConfig.copyWith(decayEnabled: value)));
+              _msgHistory.append('筹码换手衰减=${value ? "开" : "关"}');
+            },
+      onChipDecayKSubmitted: _busy
+          ? null
+          : (text) {
+              final v = double.tryParse(text.trim());
+              if (v == null || !v.isFinite || v < 0 || v > 5) {
+                _msgHistory.append('换手衰减系数 k 需在 0~5 之间');
+                return;
+              }
+              unawaited(_updateChipConfig(
+                  _chipConfig.copyWith(decayK: v)));
+              _msgHistory.append('换手衰减系数 k=${v.toStringAsFixed(2)}');
             },
       peakOn: _chipConfig.peakLineEnabled && _tickDistConfig.peakLineEnabled,
       peakEditable: (_chipConfig.enabled || _tickDistConfig.enabled) && !_busy,

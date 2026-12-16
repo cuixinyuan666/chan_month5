@@ -94,6 +94,10 @@ class MockAgentHost implements AgentApiHost {
               ? ChipBaseMode.listing
               : ChipBaseMode.range,
         );
+      case AgentConfigKey.chipDecay:
+        _chip = _chip.copyWith(decayEnabled: change.asBool);
+      case AgentConfigKey.chipDecayK:
+        _chip = _chip.copyWith(decayK: change.asNum);
       case AgentConfigKey.tickBucket:
         _tick = _tick.copyWith(bucketStep: change.asNum);
       case AgentConfigKey.truncationCheck:

@@ -106,6 +106,33 @@ void main() {
       expect(host.chipConfig.baseMode, ChipBaseMode.range);
     });
 
+    test('chip_decay / chip_decay_k 写入并校验 0~5 范围', () async {
+      final r1 = await h.postCommand({
+        'type': 'set_config',
+        'config_key': 'chip_decay',
+        'config_value': '0',
+      });
+      expect(r1.body['ok'], true);
+      expect(host.chipConfig.decayEnabled, false);
+
+      final r2 = await h.postCommand({
+        'type': 'set_config',
+        'config_key': 'chip_decay_k',
+        'config_value': '1.5',
+      });
+      expect(r2.body['ok'], true);
+      expect(host.chipConfig.decayK, 1.5);
+      expect(host.chipConfig.decayEnabled, false);
+
+      final bad = await h.postCommand({
+        'type': 'set_config',
+        'config_key': 'chip_decay_k',
+        'config_value': '6',
+      });
+      expect(bad.body['ok'], false);
+      expect(host.chipConfig.decayK, 1.5);
+    });
+
     test('truncation_check 接受中文开/关', () async {
       final r = await h.postCommand({
         'type': 'set_config',

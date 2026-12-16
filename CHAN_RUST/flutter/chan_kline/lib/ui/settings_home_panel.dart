@@ -72,6 +72,10 @@ class SettingsHomePanel extends StatelessWidget {
     this.chipBaseMode = ChipBaseMode.range,
     this.onChipBaseMode,
     this.chipBaseStatus = '',
+    this.chipDecayEnabled = true,
+    this.onChipDecayChanged,
+    this.chipDecayK = 1.0,
+    this.onChipDecayKSubmitted,
     required this.peakOn,
     required this.peakEditable,
     required this.onPeak,
@@ -183,6 +187,12 @@ class SettingsHomePanel extends StatelessWidget {
   final ValueChanged<ChipBaseMode>? onChipBaseMode;
   /// 底座状态（根数/区间/加载中/失败回退），空串不显示。
   final String chipBaseStatus;
+  /// 筹码换手率衰减开关。
+  final bool chipDecayEnabled;
+  final ValueChanged<bool>? onChipDecayChanged;
+  /// 换手衰减系数 k（0=不衰减，1=标准换手率）。
+  final double chipDecayK;
+  final ValueChanged<String>? onChipDecayKSubmitted;
   final bool peakOn;
   final bool peakEditable;
   final ValueChanged<bool>? onPeak;
@@ -656,6 +666,21 @@ class SettingsHomePanel extends StatelessWidget {
         ],
         layout: SettingsChoiceLayout.grid,
         onChanged: onChipBaseMode,
+      ),
+      SettingsSwitchRow(
+        label: '筹码换手衰减',
+        value: chipDecayEnabled,
+        subtitle: chipDecayEnabled
+            ? '已开启（按真实流通股本算换手率，C_t = C_{t-1}×(1-换手率×k) + 当根筹码；峰线与直方图共用）'
+            : '已关闭（不衰减，历史筹码全量累加）',
+        onChanged: onChipDecayChanged,
+      ),
+      SettingsCommitField(
+        label: '换手衰减系数 k',
+        value: chipDecayK.toStringAsFixed(2),
+        enabled: !busy && chipDecayEnabled && onChipDecayKSubmitted != null,
+        onSubmit: onChipDecayKSubmitted ?? (_) {},
+        helper: '0~5，默认 1.00（标准换手率）；越小衰减越慢，0 等同关闭',
       ),
       SettingsSwitchRow(
         label: '峰延长线',

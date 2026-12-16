@@ -14,6 +14,8 @@ enum AgentConfigKey {
   chipEnabled('chip_enabled'),
   chipBucket('chip_bucket'),
   chipBaseMode('chip_base_mode'),
+  chipDecay('chip_decay'),
+  chipDecayK('chip_decay_k'),
   tickEnabled('tick_enabled'),
   tickBucket('tick_bucket'),
   truncationCheck('truncation_check'),
@@ -83,6 +85,7 @@ AgentConfigChange parseAgentConfigChange(String key, String value) {
   final raw = value.trim();
   switch (k) {
     case AgentConfigKey.chipEnabled:
+    case AgentConfigKey.chipDecay:
     case AgentConfigKey.tickEnabled:
     case AgentConfigKey.truncationCheck:
     case AgentConfigKey.earlyDynamicUnit:
@@ -92,6 +95,8 @@ AgentConfigChange parseAgentConfigChange(String key, String value) {
       return AgentConfigChange.number(k, _parseBucketStep(raw, k.wireName));
     case AgentConfigKey.chipBaseMode:
       return AgentConfigChange.text(k, _parseChipBaseMode(raw));
+    case AgentConfigKey.chipDecayK:
+      return AgentConfigChange.number(k, _parseDecayK(raw));
     case AgentConfigKey.bollN:
     case AgentConfigKey.donchianN:
       return AgentConfigChange.integer(k, _parsePeriod(raw, k.wireName));
@@ -164,4 +169,12 @@ String _parseChipBaseMode(String raw) {
     'chip_base_mode 需要 range（当前区间）或 listing（上市日起全历史），'
     '收到「$raw」',
   );
+}
+
+double _parseDecayK(String raw) {
+  final v = double.tryParse(raw);
+  if (v == null || !v.isFinite || v < 0.0 || v > 5.0) {
+    throw AgentApiError('chip_decay_k 需要 0~5 的数字（收到「$raw」）');
+  }
+  return v;
 }

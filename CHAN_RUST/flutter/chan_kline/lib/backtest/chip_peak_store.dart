@@ -86,6 +86,8 @@ class ChipPeakFreezeStore {
     String? scheme,
     /// 笔数分布专用 bars（不含全历史底座）；null=与 [bars] 相同。
     List<KlineBar>? tickBars,
+    bool decayEnabled = false,
+    double decayK = 1.0,
   }) {
     final key = scheme ?? rank.schemeId;
     final sd = _schemes.putIfAbsent(key, () => _SchemeStore());
@@ -107,6 +109,8 @@ class ChipPeakFreezeStore {
         tickBars: tickBars,
         bucketStep: step,
         rank: rank,
+        decayEnabled: decayEnabled,
+        decayK: decayK,
       );
     }
   }
@@ -172,6 +176,8 @@ class ChipPeakFreezeStore {
     List<KlineBar>? tickBars,
     required double bucketStep,
     required PeakRankConfig rank,
+    bool decayEnabled = false,
+    double decayK = 1.0,
   }) {
     KlineBar? bar;
     for (final b in bars) {
@@ -189,6 +195,8 @@ class ChipPeakFreezeStore {
         bars: bars,
         cutoffX: asOf,
         bucketStep: bucketStep,
+        decayEnabled: decayEnabled,
+        decayK: decayK,
       ),
       low: bar.low,
       high: bar.high,
@@ -312,6 +320,8 @@ double? liveProfilePeakScalar({
   required double bucketStep,
   PeakRankConfig rank = PeakRankConfig.defaults,
   String? field,
+  bool decayEnabled = false,
+  double decayK = 1.0,
 }) {
   KlineBar? bar;
   for (final b in bars) {
@@ -331,6 +341,8 @@ double? liveProfilePeakScalar({
           bars: bars,
           cutoffX: asOf,
           bucketStep: bucketStep,
+          decayEnabled: decayEnabled,
+          decayK: decayK,
         );
   final rows = classifyProfilePeaks(
     profile: profile,

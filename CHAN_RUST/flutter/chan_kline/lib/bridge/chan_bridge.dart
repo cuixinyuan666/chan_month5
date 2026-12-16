@@ -59,6 +59,20 @@ class ChanBridge {
       return _openNamed('libchan_ffi.so');
     }
     if (Platform.isLinux) {
+      // 开发/测试态优先工程内产物：flutter test / flutter run 默认不带
+      // LD_LIBRARY_PATH，dlopen 裸库名找不到 linux/native；与 Windows 对齐。
+      final devAbs =
+          '${Directory.current.path}${Platform.pathSeparator}linux${Platform.pathSeparator}native${Platform.pathSeparator}libchan_ffi.so';
+      if (File(devAbs).existsSync()) {
+        return _openNamed(devAbs);
+      }
+      // 运行态兜底：Flutter Linux bundle 的库位于 exe 同目录 lib/ 下。
+      final exeDir = File(Platform.resolvedExecutable).parent.path;
+      final besideExeLib =
+          '$exeDir${Platform.pathSeparator}lib${Platform.pathSeparator}libchan_ffi.so';
+      if (File(besideExeLib).existsSync()) {
+        return _openNamed(besideExeLib);
+      }
       return _openNamed('libchan_ffi.so');
     }
     if (Platform.isMacOS) {
@@ -290,6 +304,12 @@ class ChanBridge {
   late final Pointer<Utf8> Function(Pointer<Utf8>) _mlPredict = _lib
       .lookup<NativeFunction<Pointer<Utf8> Function(Pointer<Utf8>)>>(
         'chan_ml_predict',
+      )
+      .asFunction();
+
+  late final Pointer<Utf8> Function(Pointer<Utf8>) _loadFloatShares = _lib
+      .lookup<NativeFunction<Pointer<Utf8> Function(Pointer<Utf8>)>>(
+        'chan_load_float_shares',
       )
       .asFunction();
 
@@ -635,6 +655,29 @@ class ChanBridge {
     try {
       final data = _decode(_takeJson(_chipProfile(ptr)));
       return ChipProfileData.fromJson(Map<String, dynamic>.from(data as Map));
+    } finally {
+      if (ptr != nullptr) calloc.free(ptr);
+    }
+  }
+
+  /// 流通股本时间线（通达信财务+除权除息，Rust 侧落盘缓存）。
+  /// 返回 null 表示该代码无数据/取数失败（调用方按无衰减处理）。
+  Map<String, dynamic>? loadFloatShares({
+    String? dataRoot,
+    required String code,
+    bool refresh = false,
+  }) {
+    ensureInitialized();
+    final payload = <String, dynamic>{
+      if (dataRoot != null) 'data_root': dataRoot,
+      'code': code,
+      'refresh': refresh,
+    };
+    final ptr = _toNative(jsonEncode(payload));
+    try {
+      final data = _decode(_takeJson(_loadFloatShares(ptr)));
+      if (data is Map) return Map<String, dynamic>.from(data);
+      return null;
     } finally {
       if (ptr != nullptr) calloc.free(ptr);
     }

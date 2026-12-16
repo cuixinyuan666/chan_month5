@@ -426,6 +426,8 @@ class StepFreezeMerger {
       tickBars: tickBars,
       bucketStep: bucketStep,
       rank: chipConfig.peakRankSpatialConfig,
+      decayEnabled: chipConfig.decayEnabled,
+      decayK: chipConfig.decayK,
     );
     state.chipPeakStore.ingestThrough(
       asOf: asOf,
@@ -433,6 +435,8 @@ class StepFreezeMerger {
       tickBars: tickBars,
       bucketStep: bucketStep,
       rank: chipConfig.peakRankVolumeConfig,
+      decayEnabled: chipConfig.decayEnabled,
+      decayK: chipConfig.decayK,
     );
     state.chipPeakStore.ingestThrough(
       asOf: asOf,
@@ -440,6 +444,8 @@ class StepFreezeMerger {
       tickBars: tickBars,
       bucketStep: bucketStep,
       rank: chipConfig.peakRankPureConfig,
+      decayEnabled: chipConfig.decayEnabled,
+      decayK: chipConfig.decayK,
     );
   }
 
