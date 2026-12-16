@@ -371,9 +371,8 @@ List<LevelSegmentN> asOfLevelSegments({
 /// 冻段取 beginPoleX/endPoleX；构建中虚线取 [computeDisplayBuildingLines] 的首尾端点
 /// （虚线是 pole→pole→开口尾端 一串，取末段即「倒数第二极点 → 末极点」）。
 /// 供 K{n}回归通道当基准区间（父层 = level = displayKn+1；全层同构）。
-/// 注意（2026-12-16）：此处调用 [computeDisplayBuildingLines] 未传 `displayFrames`，
-/// 走旧极点链（开口端点仍按旧扫价）；主图已改为「最新合并框内取极值首现根」，
-/// 两者口径暂不一致，已在 AGENTS.md 记为待统一项。开口段只在无结构线时兜底。
+/// 传入 `displayFrames` / `poleUnits` 时与主图展示轨同源（盖章框口径 + 承载单元取价）；
+/// 不传时保留旧极点链调用方兼容。
 /// 返回 null = 该层此刻还没有能当基准的连线。
 ({int x1, int x2})? lastLevelLineSpanAtAsOf({
   required List<KlineBar> bars,
@@ -382,6 +381,8 @@ List<LevelSegmentN> asOfLevelSegments({
   required int level,
   required int asOf,
   List<FractalJudgmentEvent> liveJudgments = const [],
+  List<KlineCombineFrame> displayFrames = const [],
+  List<K1Bar> poleUnits = const [],
 }) {
   if (level < 1 || bars.isEmpty) return null;
   if (asOf < 0 || asOf >= bars.length) return null;
@@ -436,6 +437,9 @@ List<LevelSegmentN> asOfLevelSegments({
     frozenIdx: frozenIdx,
     levelConfirms: bundle.confirms,
     liveJudgments: liveJudgments,
+    displayFrames: displayFrames,
+    poleUnits: poleUnits,
+    refineUnitEndpointToFirstBar: level == 1,
   )) {
     if (l.isOpenTip) {
       takeTip(l.begin.barIdx, l.end.barIdx);
@@ -2188,6 +2192,7 @@ List<DisplayBuildingLine> linesFromStampedFrames({
   List<K1Bar> virtualUnits = const [],
   Set<int> frozenIdx = const {},
   List<K1Bar> poleUnits = const [],
+  bool refineUnitEndpointToFirstBar = false,
 }) {
   final poles = <LevelLineEndpoint>[];
   final fxs = <String>[];
@@ -2197,7 +2202,14 @@ List<DisplayBuildingLine> linesFromStampedFrames({
     if (f.fx != 'TOP' && f.fx != 'BOTTOM') continue;
     final ep = framePoleForLines(bars, f, asOf, poleUnits);
     if (ep == null) continue;
-    if (poles.isNotEmpty && poles.last.barIdx == ep.barIdx) continue;
+    if (poles.isNotEmpty && poles.last.barIdx == ep.barIdx) {
+      // 相邻两只盖章框的极点落在同一根交界 K：不出重复顶点（零长度线），
+      // 但最后盖章框的身份必须推进到后者——否则开口方向停在旧框、起点价也错。
+      poles[poles.length - 1] = ep;
+      fxs[fxs.length - 1] = f.fx;
+      lastStampedFrameIndex = fi;
+      continue;
+    }
     poles.add(ep);
     fxs.add(f.fx);
     lastStampedFrameIndex = fi;
@@ -2236,8 +2248,12 @@ List<DisplayBuildingLine> linesFromStampedFrames({
   // 开口尖端：最后盖章框极点 → 最后盖章框之后最新合并框内的开口方向极值首现根，虚线。
   final last = poles.last;
   final openDir = fxs.last == 'BOTTOM' ? 1 : -1;
+  // 更新框必须是未盖章框：最右框若本身已盖章，就没有可承接开口虚线的「更新框」。
+  final latestFx = frames.isEmpty ? 'UNKNOWN' : frames.last.fx;
+  final latestIsStamped = latestFx == 'TOP' || latestFx == 'BOTTOM';
   final hasNewerFrame = lastStampedFrameIndex >= 0 &&
-      lastStampedFrameIndex + 1 < frames.length;
+      lastStampedFrameIndex + 1 < frames.length &&
+      !latestIsStamped;
   LevelLineEndpoint? tip;
   if (hasNewerFrame) {
     // 2026-12-16 口径：终点在分型之后的最新合并框内取，不再从最后极点扫回分型自身框。
@@ -2250,6 +2266,8 @@ List<DisplayBuildingLine> linesFromStampedFrames({
       openDir: openDir,
       asOf: asOf,
       startPoleBarIdx: last.barIdx,
+      poleUnits: poleUnits,
+      refineUnitEndpointToFirstBar: refineUnitEndpointToFirstBar,
     );
   } else {
     // 防御兜底：最后盖章框右侧暂无更新框（正常展示轨通常不会出现），沿用旧扫价。
@@ -2277,21 +2295,20 @@ List<DisplayBuildingLine> linesFromStampedFrames({
   return out;
 }
 
-/// 末段开口尖端终点（2026-12-16 用户确认 · 全层同构）。
+/// 末段开口尖端终点（2026-12-16 用户确认 · 全层同构；2026-12-16 步骤 B 改按承载单元取价）。
 ///
-/// 规则：最后盖章框之后**最右一只合并框**（`frames.last`，通常即当前未盖章框）内，
+/// 规则：最后盖章框之后**最右一只未盖章合并框**（`frames.last`）内，
 /// 按开口方向取方向极值首次出现根——底分型向上取最高价首现根，顶分型向下取最低价首现根；
 /// 扫描区间用最新框自身的 `[x1, x2]` 全段（含与前框的交界 K），截到 asOf；同价取先出现根。
-/// 不再从最后分型极点一路扫到 asOf（那会扫进分型自身合并框内部，终点停在旧极值上）。
 ///
-/// 边界：跳过与起点同一根（`startPoleBarIdx`）——最新框与分型框共用交界 K、且该 K 恰是
-/// 分型极点时，避免画成零长度线；若框内除了起点这根再无别的 K，返回 null（本条虚线不画）。
-/// 无更新框（最后盖章框就是最右框）时返回 null，由调用方退回旧扫价兜底。
-/// 若最后盖章框右侧有多只未盖章框，本函数只取最右一只（`frames.last`），
-/// 调用方在主图侧另有调试日志记录该情形。
+/// 承载单元口径（与 [stampedFramePoleByUnits] 同规则）：
+/// - 传入 `poleUnits` 时，优先完整落在 `[x1, x2]` 内的单元；
+/// - 没有完整落入的，再取左端落在框内、右端可能被 asOf 截断的单元（正在形成的单元也算）；
+/// - 单元极值端点：升单元高点在 x2、低点在 x1；降单元高点在 x1、低点在 x2；
+///   单根单元（x1==x2）就是这一根；跳过与起点同根（`startPoleBarIdx`）；
+/// - 最新框内一个单元都没有时才退回 K0 原始 K 扫价；有单元但无可用端点（只剩起点同根）返回 null。
 ///
-/// 注意：终点仍按 K0 原始 K 取价（未改承载单元口径），连线起点则走 `framePoleForLines`
-/// 优先按承载单元取；该差异保留在 AGENTS.md「Kn 连线口径」的待定项中。
+/// 更新框必须是未盖章框；无更新框（最后盖章框就是最右框）返回 null，由调用方退回旧扫价兜底。
 LevelLineEndpoint? latestFrameOpenTipEndpoint({
   required List<KlineBar> bars,
   required List<KlineCombineFrame> frames,
@@ -2299,17 +2316,69 @@ LevelLineEndpoint? latestFrameOpenTipEndpoint({
   required int openDir,
   required int asOf,
   required int startPoleBarIdx,
+  List<K1Bar> poleUnits = const [],
+  bool refineUnitEndpointToFirstBar = false,
 }) {
   if (bars.isEmpty || frames.isEmpty || openDir == 0) return null;
   if (lastStampedFrameIndex < 0 || lastStampedFrameIndex + 1 >= frames.length) {
     return null;
   }
   final latest = frames.last;
+  if (latest.fx == 'TOP' || latest.fx == 'BOTTOM') return null;
   var x1 = latest.x1 < 0 ? 0 : latest.x1;
   var x2 = latest.x2 >= bars.length ? bars.length - 1 : latest.x2;
   if (x2 > asOf) x2 = asOf;
   if (x1 > x2 || x1 >= bars.length) return null;
   final wantHigh = openDir > 0;
+
+  // 承载单元优先：先完整落在最新框内的单元，再退而取左端在框内的单元。
+  if (poleUnits.isNotEmpty) {
+    final complete = <K1Bar>[];
+    final leftInside = <K1Bar>[];
+    for (final u in poleUnits) {
+      if (u.x1 >= x1 && u.x2 <= x2) {
+        complete.add(u);
+      } else if (u.x1 >= x1 && u.x1 <= x2) {
+        leftInside.add(u);
+      }
+    }
+    final candidates = complete.isNotEmpty ? complete : leftInside;
+    if (candidates.isNotEmpty) {
+      LevelLineEndpoint? best;
+      for (final u in candidates) {
+        var ep = _openTipEndpointFromUnit(u, wantHigh: wantHigh);
+        if (ep == null) continue;
+        // K1 窗口的承载单元是 K0 腿：单元极值价可能先在单元内部某根 K 出现
+        // （默认 002269 步进 68：K0 idx67/68 同为 1.14，升单元端在 68）。
+        // K1 回映到该单元跨度内、同价首现的 K0 根，保持与 K0 原始 K 扫价一致。
+        if (refineUnitEndpointToFirstBar) {
+          final lo = u.x1 > x1 ? u.x1 : x1;
+          final hi = (u.x2 < x2 ? u.x2 : x2);
+          int? first;
+          for (final b in bars) {
+            if (b.idx < lo || b.idx > hi) continue;
+            if (b.idx == startPoleBarIdx) continue;
+            final p = wantHigh ? b.high : b.low;
+            if (p == ep.price && (first == null || b.idx < first)) first = b.idx;
+          }
+          if (first != null) {
+            ep = LevelLineEndpoint(barIdx: first, price: ep.price);
+          }
+        }
+        if (ep.barIdx < x1 || ep.barIdx > x2) continue;
+        if (ep.barIdx == startPoleBarIdx) continue;
+        if (best == null || _openTipEndpointBetter(
+              ep,
+              best,
+              wantHigh: wantHigh,
+            )) {
+          best = ep;
+        }
+      }
+      return best;
+    }
+  }
+
   int? bestIdx;
   double? bestPrice;
   for (final b in bars) {
@@ -2324,6 +2393,36 @@ LevelLineEndpoint? latestFrameOpenTipEndpoint({
   }
   if (bestIdx == null || bestPrice == null) return null;
   return LevelLineEndpoint(barIdx: bestIdx, price: bestPrice);
+}
+
+/// 单元极值端点：升单元高 x2 / 低 x1；降单元高 x1 / 低 x2；单根取本根。
+LevelLineEndpoint? _openTipEndpointFromUnit(
+  K1Bar u, {
+  required bool wantHigh,
+}) {
+  if (u.x1 < 0 || u.x2 < 0) return null;
+  final up = u.close > u.open
+      ? true
+      : (u.close < u.open ? false : u.dir >= 0);
+  final int idx;
+  if (u.x1 == u.x2) {
+    idx = u.x1;
+  } else if (wantHigh) {
+    idx = up ? u.x2 : u.x1;
+  } else {
+    idx = up ? u.x1 : u.x2;
+  }
+  return LevelLineEndpoint(barIdx: idx, price: wantHigh ? u.high : u.low);
+}
+
+/// 同价取先出现根（barIdx 小者优先），否则取更极端价。
+bool _openTipEndpointBetter(
+  LevelLineEndpoint a,
+  LevelLineEndpoint b, {
+  required bool wantHigh,
+}) {
+  if (a.price == b.price) return a.barIdx < b.barIdx;
+  return wantHigh ? a.price > b.price : a.price < b.price;
 }
 
 /// 首分型前（展示轨无盖章框）：按本层未冻虚拟单元方向扫区间首次极值。
@@ -2411,6 +2510,8 @@ List<DisplayBuildingLine> computeDisplayBuildingLines({
   /// 盖章框极点按承载单元取位置时用的本窗蜡烛单元（窗口 Kn = 结构层 kn-1）；
   /// 空则退回 K0 原始 K 的框内极值。
   List<K1Bar> poleUnits = const [],
+  /// K1 窗口专用：承载单元极值端点回映到单元跨度内同价首现的 K0 根。
+  bool refineUnitEndpointToFirstBar = false,
 }) {
   if (bars.isEmpty || asOf < 0 || asOf >= bars.length) return const [];
 
@@ -2425,6 +2526,7 @@ List<DisplayBuildingLine> computeDisplayBuildingLines({
       virtualUnits: virtualUnits,
       frozenIdx: frozenIdx,
       poleUnits: poleUnits,
+      refineUnitEndpointToFirstBar: refineUnitEndpointToFirstBar,
     );
     if (stamped.isNotEmpty) return stamped;
     return preFirstDynamicLines(

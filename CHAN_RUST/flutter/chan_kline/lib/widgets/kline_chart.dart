@@ -7476,6 +7476,7 @@ class _KlineCompositePainter extends CustomPainter {
       // 相邻两只盖章框之间有且仅有一条线（与画框同源，不看引擎 poleX）。
       displayFrames: pinFrames,
       poleUnits: _poleUnitsOfLevel(level),
+      refineUnitEndpointToFirstBar: level == 1,
     );
     // 起点早于「最后一条结构段终点」的构建线，一律从段终点起画：
     // 否则它与那条结构段共享同一端点，画面上就是从同一点分叉出两条线。
