@@ -12,6 +12,8 @@ import 'chart_indicator.dart';
 import 'kline_combine_frame.dart';
 import 'level_models.dart';
 import 'k1_analysis.dart';
+import 'pre_first_fractal_mode.dart';
+import '../compute/display_track_compute.dart';
 import '../compute/fractal_judgment_compute.dart';
 import '../compute/zs_signal_compute.dart';
 import '../compute/class1_bs_compute.dart';
@@ -204,6 +206,10 @@ class BarFeatureLookup {
     /// 当步截断位（idx）：与副图指标 _drawKnFractalJudgmentSubChart 的 maxX=segAsOf 一致，
     /// 十字线激活时传入 widget.segAsOf，使 tooltip 分型判断与副图同源同截断。
     int? asOf,
+    /// 展示轨口径（与主图同一套展示框/承载单元）。
+    bool earlyDynamicUnit = true,
+    PreFirstFractalMode preFirstFractalMode = PreFirstFractalMode.defaultMode,
+    bool subWindow = false,
     List<CrosshairTooltipRow> zsAfterK0 = const [],
     Map<int, List<CrosshairTooltipRow>> knZsAfterKn = const {},
     MathIndicatorConfig mathIndicatorConfig = const MathIndicatorConfig(),
@@ -1030,6 +1036,18 @@ class BarFeatureLookup {
           asOf: asOf,
         );
         // 回归通道不读冻结仓：基准=父层连线最后一段，随父层端点实时重算
+        final displayTrack = DisplayTrackComputer(
+          bars: bars,
+          levels: levels,
+          barFeatures: barFeatures,
+          combineFrames: combineFrames,
+          k1CombineFrames: k1CombineFrames,
+          segAsOf: asOf,
+          subWindow: subWindow,
+          earlyDynamicUnit: earlyDynamicUnit,
+          preFirstFractalMode: preFirstFractalMode,
+          truncationCheck: truncationCheck,
+        );
         final regress = computeRegressionChannelForLevel(
           displayKn: dkn,
           bars: bars,
@@ -1045,6 +1063,8 @@ class BarFeatureLookup {
           ),
           k: mathIndicatorConfig.regressK,
           asOf: asOf,
+          displayFrames: displayTrack.displayFrames(dkn),
+          poleUnits: displayTrack.poleUnitsOfLevel(dkn),
         );
         // 回归通道历史轨迹（逐柱「当时那一段」）：与十字同一入口，
         // 末态视图逐柱现算（不冻结）；回看早于末根时只算当前段，避免 O(n²) 卡顿。
@@ -1065,6 +1085,30 @@ class BarFeatureLookup {
               asOf: x,
               truncationCheck: truncationCheck,
             ),
+            displayFramesAt: (x) => DisplayTrackComputer(
+              bars: bars,
+              levels: levels,
+              barFeatures: barFeatures,
+              combineFrames: combineFrames,
+              k1CombineFrames: k1CombineFrames,
+              segAsOf: x,
+              subWindow: subWindow,
+              earlyDynamicUnit: earlyDynamicUnit,
+              preFirstFractalMode: preFirstFractalMode,
+              truncationCheck: truncationCheck,
+            ).displayFrames(dkn),
+            poleUnitsAt: (x) => DisplayTrackComputer(
+              bars: bars,
+              levels: levels,
+              barFeatures: barFeatures,
+              combineFrames: combineFrames,
+              k1CombineFrames: k1CombineFrames,
+              segAsOf: x,
+              subWindow: subWindow,
+              earlyDynamicUnit: earlyDynamicUnit,
+              preFirstFractalMode: preFirstFractalMode,
+              truncationCheck: truncationCheck,
+            ).poleUnitsOfLevel(dkn),
           );
         }
         for (final b in bars) {

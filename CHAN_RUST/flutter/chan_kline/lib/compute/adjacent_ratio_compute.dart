@@ -1,7 +1,10 @@
 import '../models/bar_crosshair_feature.dart';
+import '../models/k1_bar.dart';
 import '../models/kline_bar.dart';
+import '../models/kline_combine_frame.dart';
 import '../models/level_models.dart';
 import 'chart_view_compute.dart';
+import 'display_track_compute.dart';
 import 'fractal_judgment_compute.dart';
 
 /// 相邻连线比例：当前线幅度 / 上一线幅度（不拆回调/趋势）。
@@ -209,6 +212,10 @@ List<RatioChild> buildRatioChildren({
   List<BarCrosshairFeature> barFeatures = const [],
   bool truncationCheck = true,
   int? displayX,
+  /// 统一展示轨合并框（主图 `_displayCombineFrames(displayKn)` 同一份）。
+  List<KlineCombineFrame> displayFrames = const [],
+  /// 盖章框极点按承载单元取位置用的本层蜡烛单元。
+  List<K1Bar> poleUnits = const [],
 }) {
   // 方案B：连线族 level==displayKn
   final level = displayKn;
@@ -276,9 +283,8 @@ List<RatioChild> buildRatioChildren({
     asOf: asOf,
     truncationCheck: truncationCheck,
   );
-  // 注意（2026-12-16）：此处未传 displayFrames，走的是旧极点链（开口端点仍按旧扫价）；
-  // 主图连线已改为「最新合并框内取极值首现根」，两者口径暂不一致，已在 AGENTS.md 记为
-  // 待统一项，避免主图已按新口径画线、相邻比值仍按旧端点计算。
+  // 与主图同源：有统一展示框就走盖章框口径（含承载单元取极点/开口端点），
+  // 未传时保持旧调用方默认值（测试/旧路径兼容）。
   final building = computeDisplayBuildingLines(
     bars: bars,
     asOf: asOf,
@@ -286,6 +292,9 @@ List<RatioChild> buildRatioChildren({
     frozenIdx: frozenIdx,
     levelConfirms: lv.confirms,
     liveJudgments: liveJudgments,
+    displayFrames: displayFrames,
+    poleUnits: poleUnits,
+    refineUnitEndpointToFirstBar: displayKn == 1,
   );
   var syn = -1000 - displayKn * 100;
   for (final line in building) {
@@ -338,6 +347,8 @@ AdjacentRatioPoint? calcAdjacentRatioForStep({
   List<KlineBar> bars = const [],
   List<BarCrosshairFeature> barFeatures = const [],
   bool truncationCheck = true,
+  List<KlineCombineFrame> displayFrames = const [],
+  List<K1Bar> poleUnits = const [],
 }) {
   final children = buildRatioChildren(
     levels: levels,
@@ -346,6 +357,8 @@ AdjacentRatioPoint? calcAdjacentRatioForStep({
     barFeatures: barFeatures,
     truncationCheck: truncationCheck,
     displayX: displayX,
+    displayFrames: displayFrames,
+    poleUnits: poleUnits,
   );
   if (children.length < 2) return null;
 
@@ -389,6 +402,7 @@ void mergeAdjacentRatioForStep({
   List<KlineBar> bars = const [],
   List<BarCrosshairFeature> barFeatures = const [],
   bool truncationCheck = true,
+  DisplayTrackComputer? displayTrack,
 }) {
   for (var kn = 0; kn <= maxDisplayKn; kn++) {
     final log =
@@ -402,6 +416,8 @@ void mergeAdjacentRatioForStep({
         bars: bars,
         barFeatures: barFeatures,
         truncationCheck: truncationCheck,
+        displayFrames: displayTrack?.displayFrames(kn) ?? const [],
+        poleUnits: displayTrack?.poleUnitsOfLevel(kn) ?? const [],
       ),
     );
   }

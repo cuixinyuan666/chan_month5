@@ -1,6 +1,7 @@
 import '../compute/adjacent_ratio_compute.dart';
 import '../compute/class_n_bs_compute.dart';
 import '../compute/demark_compute.dart';
+import '../compute/display_track_compute.dart';
 import '../compute/divergence_compute.dart';
 import '../compute/divergence_freeze_store.dart';
 import '../compute/fractal_judgment_compute.dart';
@@ -1369,6 +1370,17 @@ class IncrementalBarFeatureLookup {
         if (d != null) kns.add(d);
       }
     }
+    final regressTrack = DisplayTrackComputer(
+      bars: bars,
+      levels: bundle.levels,
+      barFeatures: bundle.barFeatures,
+      combineFrames: bundle.frames,
+      k1CombineFrames: bundle.k1CombineFrames,
+      segAsOf: asOf,
+      subWindow: _preFirstFractalSubWindow,
+      earlyDynamicUnit: _preFirstFractalEarly,
+      preFirstFractalMode: _preFirstFractalMode,
+    );
     for (final dkn in kns) {
       final series = computeRegressionChannelForLevel(
         displayKn: dkn,
@@ -1384,6 +1396,8 @@ class IncrementalBarFeatureLookup {
         ),
         k: _mathCfg.regressK,
         asOf: asOf,
+        displayFrames: regressTrack.displayFrames(dkn),
+        poleUnits: regressTrack.poleUnitsOfLevel(dkn),
       );
       for (var xi = 0; xi <= asOf && xi < bars.length; xi++) {
         final m = xi < series.mid.length ? series.mid[xi] : null;
@@ -1435,6 +1449,18 @@ class IncrementalBarFeatureLookup {
       if (lv.level > maxLevel) maxLevel = lv.level;
     }
     final trendModelConfig = mathIndicatorConfig.asTrendModel;
+    final displayTrack = DisplayTrackComputer(
+      bars: bars,
+      levels: bundle.levels,
+      barFeatures: bundle.barFeatures,
+      combineFrames: bundle.frames,
+      k1CombineFrames: bundle.k1CombineFrames,
+      segAsOf: asOf,
+      subWindow: _preFirstFractalSubWindow,
+      earlyDynamicUnit: _preFirstFractalEarly,
+      preFirstFractalMode: _preFirstFractalMode,
+      truncationCheck: truncationCheck,
+    );
     final dest = into ?? byIdx;
     void atBar(int x, void Function(Map<String, dynamic> sub) fn) {
       final row = dest.putIfAbsent(x, () => {'idx': x});
@@ -1559,6 +1585,8 @@ class IncrementalBarFeatureLookup {
               ),
         k: mathIndicatorConfig.regressK,
         asOf: asOf,
+        displayFrames: displayTrack.displayFrames(dkn),
+        poleUnits: displayTrack.poleUnitsOfLevel(dkn),
       );
       _applyRegressInto(
         dest: dest,

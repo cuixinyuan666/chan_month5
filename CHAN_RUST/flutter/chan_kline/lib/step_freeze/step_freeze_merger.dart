@@ -3,6 +3,7 @@ import '../compute/bs_verdict_compute.dart';
 import '../compute/class1_bs_compute.dart';
 import '../compute/class2_bs_compute.dart';
 import '../compute/class_n_bs_compute.dart';
+import '../compute/display_track_compute.dart';
 import '../compute/divergence_freeze_store.dart';
 import '../compute/fractal_judgment_compute.dart';
 import '../compute/kn_clock_timeline.dart';
@@ -22,6 +23,7 @@ import '../models/kline_bar.dart';
 import '../models/kline_combine_bundle.dart';
 import '../models/level_models.dart';
 import '../models/math_indicator_config.dart';
+import '../models/pre_first_fractal_mode.dart';
 import '../models/sell1_frame.dart';
 import '../models/sell2_frame.dart';
 import '../models/sell_n_frame.dart';
@@ -73,6 +75,10 @@ class StepFreezeMerger {
     bool copyForPaint = true,
     bool ingestChip = true,
     List<KlineBar>? chipBars,
+    bool earlyDynamicUnit = true,
+    PreFirstFractalMode preFirstFractalMode =
+        PreFirstFractalMode.defaultMode,
+    bool subWindow = false,
   }) {
     mergeJudgmentHistory(
       state: state,
@@ -104,6 +110,9 @@ class StepFreezeMerger {
       stepIdx: stepIdx,
       truncationCheck: truncationCheck,
       copyForPaint: copyForPaint,
+      earlyDynamicUnit: earlyDynamicUnit,
+      preFirstFractalMode: preFirstFractalMode,
+      subWindow: subWindow,
     );
     mergeMathFreeze(
       state: state,
@@ -327,11 +336,29 @@ class StepFreezeMerger {
     required int stepIdx,
     required bool truncationCheck,
     bool copyForPaint = true,
+    bool earlyDynamicUnit = true,
+    PreFirstFractalMode preFirstFractalMode =
+        PreFirstFractalMode.defaultMode,
+    bool subWindow = false,
   }) {
     final displayX = stepIdx < 0 ? 0 : stepIdx;
     final maxKn = chartMaxKn(levels: bundle.levels, k0Lines: bundle.k0Lines);
     final maxDisplayKn = maxKn <= 0 ? -1 : maxKn - 1;
     if (maxDisplayKn < 0) return;
+    state.ensureRatioRhythmCacheVersion();
+    // 本步只建一份公共展示轨：比值/斜率/节奏共用同一份展示框与承载单元（缓存复用）。
+    final displayTrack = DisplayTrackComputer(
+      bars: bars,
+      levels: bundle.levels,
+      barFeatures: bundle.barFeatures,
+      combineFrames: bundle.frames,
+      k1CombineFrames: bundle.k1CombineFrames,
+      segAsOf: displayX,
+      subWindow: subWindow,
+      earlyDynamicUnit: earlyDynamicUnit,
+      preFirstFractalMode: preFirstFractalMode,
+      truncationCheck: truncationCheck,
+    );
     mergeAdjacentRatioForStep(
       historyByKn: state.adjacentRatioHistoryByKn,
       levels: bundle.levels,
@@ -340,6 +367,7 @@ class StepFreezeMerger {
       bars: bars,
       barFeatures: bundle.barFeatures,
       truncationCheck: truncationCheck,
+      displayTrack: displayTrack,
     );
     mergeStepRhythmForStep(
       historyByKn: state.stepRhythmHistoryByKn,
@@ -350,6 +378,7 @@ class StepFreezeMerger {
       bars: bars,
       barFeatures: bundle.barFeatures,
       truncationCheck: truncationCheck,
+      displayTrack: displayTrack,
     );
     mergeLineSlopeForStep(
       historyByKn: state.lineSlopeHistoryByKn,
@@ -359,6 +388,7 @@ class StepFreezeMerger {
       bars: bars,
       barFeatures: bundle.barFeatures,
       truncationCheck: truncationCheck,
+      displayTrack: displayTrack,
     );
     if (!copyForPaint) return;
     state.adjacentRatioHistoryByKn = {

@@ -1,7 +1,10 @@
 import '../models/bar_crosshair_feature.dart';
+import '../models/k1_bar.dart';
 import '../models/kline_bar.dart';
+import '../models/kline_combine_frame.dart';
 import '../models/level_models.dart';
 import 'adjacent_ratio_compute.dart';
+import 'display_track_compute.dart';
 
 /// 步进节奏（主图价轴挂点）：normal 算法；全层同构；颗粒度 K0；不回写、无未来函数。
 /// value=节奏投影价（挂分型锚点附近），非副图归一化读数。
@@ -280,6 +283,8 @@ StepRhythmStepResult? calcStepRhythmForStep({
   List<KlineBar> bars = const [],
   List<BarCrosshairFeature> barFeatures = const [],
   bool truncationCheck = true,
+  List<KlineCombineFrame> displayFrames = const [],
+  List<K1Bar> poleUnits = const [],
 }) {
   final children = buildRatioChildren(
     levels: levels,
@@ -288,6 +293,8 @@ StepRhythmStepResult? calcStepRhythmForStep({
     barFeatures: barFeatures,
     truncationCheck: truncationCheck,
     displayX: displayX,
+    displayFrames: displayFrames,
+    poleUnits: poleUnits,
   );
 
   // 方案B：子线分型=displayKn；父分型=displayKn+1
@@ -438,6 +445,7 @@ void mergeStepRhythmForStep({
   List<KlineBar> bars = const [],
   List<BarCrosshairFeature> barFeatures = const [],
   bool truncationCheck = true,
+  DisplayTrackComputer? displayTrack,
 }) {
   for (var kn = 0; kn <= maxDisplayKn; kn++) {
     final state = stateByKn.putIfAbsent(kn, StepRhythmState.new);
@@ -453,6 +461,8 @@ void mergeStepRhythmForStep({
         bars: bars,
         barFeatures: barFeatures,
         truncationCheck: truncationCheck,
+        displayFrames: displayTrack?.displayFrames(kn) ?? const [],
+        poleUnits: displayTrack?.poleUnitsOfLevel(kn) ?? const [],
       ),
     );
   }

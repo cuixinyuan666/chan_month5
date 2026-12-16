@@ -38,6 +38,23 @@ class StepFreezeSessionState {
   Map<int, List<StepRhythmLinePoint>> stepRhythmHistoryByKn = {};
   final Map<int, StepRhythmState> stepRhythmStateByKn = {};
 
+  /// 比值/斜率/节奏冻结缓存版本：口径升级（2026-12-16 统一展示轨+承载单元）
+  /// 后旧会话里的历史值（旧口径）不得与新口径值混写，版本不一致就整仓失效重算。
+  static const int currentRatioRhythmCacheVersion = 2;
+  int ratioRhythmCacheVersion = 0;
+
+  void ensureRatioRhythmCacheVersion() {
+    if (ratioRhythmCacheVersion == currentRatioRhythmCacheVersion) return;
+    adjacentRatioHistoryByKn.clear();
+    lineSlopeHistoryByKn.clear();
+    stepRhythmHistoryByKn.clear();
+    for (final s in stepRhythmStateByKn.values) {
+      s.reset();
+    }
+    stepRhythmStateByKn.clear();
+    ratioRhythmCacheVersion = currentRatioRhythmCacheVersion;
+  }
+
   final MathSeriesFreezeStore mathFreezeStore = MathSeriesFreezeStore();
   final DivergenceFreezeStore diverFreezeStore = DivergenceFreezeStore();
   final ChipPeakFreezeStore chipPeakStore = ChipPeakFreezeStore();
@@ -69,6 +86,7 @@ class StepFreezeSessionState {
       s.reset();
     }
     stepRhythmStateByKn.clear();
+    ratioRhythmCacheVersion = 0;
     mathFreezeStore.clear();
     diverFreezeStore.clear();
     chipPeakStore.clear();

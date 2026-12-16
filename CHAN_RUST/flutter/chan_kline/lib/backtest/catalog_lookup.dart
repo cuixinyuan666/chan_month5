@@ -1,4 +1,5 @@
 import '../compute/chenhao_chip_compute.dart';
+import '../compute/display_track_compute.dart';
 import '../compute/fractal_judgment_compute.dart';
 import '../compute/fx_extend_line_compute.dart';
 import '../compute/fx_pole_snug_compute.dart';
@@ -51,6 +52,7 @@ TradeScalar lookupTradeNumeric({
   double regressK = 2.0,
   List<BarCrosshairFeature> barFeatures = const [],
   KnClockTimeline? knClock,
+  DisplayTrackComputer? displayTrack,
 }) {
   if (bars.isEmpty || asOf < 0) return const TradeScalar.unavailable();
 
@@ -124,6 +126,7 @@ TradeScalar lookupTradeNumeric({
     regressK: regressK,
     barFeatures: barFeatures,
     knClock: knClock,
+    displayTrack: displayTrack,
   );
   if (regress != null) return regress;
   return _lookupFrozenPlot(
@@ -308,6 +311,7 @@ double? _regressionBandValueAt({
   Map<int, List<FractalJudgmentEvent>> fractalJudgmentByKn = const {},
   double regressK = 2.0,
   KnClockTimeline? knClock,
+  DisplayTrackComputer? displayTrack,
 }) {
   // [knClock] 有 → 拟合样本也走 asOf 当时的动态段（逐根在场），
   // 与其它 K1+ 变量同一套采样钟（S1/S2 · 2026-10-09 用户定「甲」）。
@@ -335,6 +339,8 @@ double? _regressionBandValueAt({
     k: regressK,
     asOf: asOf,
     samples: useSamples,
+    displayFrames: displayTrack?.displayFrames(displayKn) ?? const [],
+    poleUnits: displayTrack?.poleUnitsOfLevel(displayKn) ?? const [],
   );
   final series = switch (band) {
     'MID' => rc.mid,
@@ -357,6 +363,7 @@ TradeScalar? _lookupRegressionPlot({
 double regressK = 2.0,
   List<BarCrosshairFeature> barFeatures = const [],
   KnClockTimeline? knClock,
+  DisplayTrackComputer? displayTrack,
 }) {
   if (!_isRegressionPlotId(parsed)) return null;
   final band = parsed.rest[1];
@@ -370,6 +377,7 @@ double regressK = 2.0,
     fractalJudgmentByKn: fractalJudgmentByKn,
     regressK: regressK,
     knClock: knClock,
+    displayTrack: displayTrack,
   );
   if (v == null) return const TradeScalar.unavailable();
   return TradeScalar.num(v);
@@ -387,6 +395,7 @@ List<double?> _regressionPlotGrid({
   double regressK = 2.0,
   List<BarCrosshairFeature> barFeatures = const [],
   KnClockTimeline? knClock,
+  DisplayTrackComputer Function(int asOf)? displayTrackAt,
 }) {
   final n = bars.isEmpty ? 0 : bars.last.idx + 1;
   final out = List<double?>.filled(n, null);
@@ -402,6 +411,7 @@ List<double?> _regressionPlotGrid({
       fractalJudgmentByKn: fractalJudgmentByKn,
       regressK: regressK,
       knClock: knClock,
+      displayTrack: displayTrackAt?.call(x),
     );
   }
   return out;
@@ -425,6 +435,7 @@ List<EvalClockPoint> _regressionEvalSeries({
 double regressK = 2.0,
   List<BarCrosshairFeature> barFeatures = const [],
   KnClockTimeline? knClock,
+  DisplayTrackComputer Function(int asOf)? displayTrackAt,
 }) {
   final plot = _regressionPlotGrid(
     kn: kn,
@@ -437,6 +448,7 @@ double regressK = 2.0,
     regressK: regressK,
     barFeatures: barFeatures,
     knClock: knClock,
+    displayTrackAt: displayTrackAt,
   );
   return _plotEvalSeries(
     kn: kn,
@@ -559,6 +571,7 @@ List<EvalClockPoint> readEvalClockSeries({
   double regressK = 2.0,
   List<BarCrosshairFeature> barFeatures = const [],
   KnClockTimeline? knClock,
+  DisplayTrackComputer Function(int asOf)? displayTrackAt,
 }) {
   if (bars.isEmpty || asOf < 0) return const [];
   final def = lookupTradeVariable(variableId, maxKn: 32);
@@ -650,6 +663,7 @@ List<EvalClockPoint> readEvalClockSeries({
       regressK: regressK,
       barFeatures: barFeatures,
       knClock: knClock,
+      displayTrackAt: displayTrackAt,
     );
   }
   if (mathFreeze == null) return const [];

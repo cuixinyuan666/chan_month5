@@ -2,7 +2,9 @@ import 'dart:math' as math;
 
 import '../models/bar_crosshair_feature.dart';
 import '../models/fractal_judgment_event.dart';
+import '../models/k1_bar.dart';
 import '../models/kline_bar.dart';
+import '../models/kline_combine_frame.dart';
 import '../models/level_models.dart';
 import '../models/math_indicator_config.dart';
 import 'chart_view_compute.dart';
@@ -269,6 +271,8 @@ RegressionChannelK0Series computeRegressionChannelForLevel({
   double k = 2.0,
   int? asOf,
   List<KnOhlcSample>? samples,
+  List<KlineCombineFrame> displayFrames = const [],
+  List<K1Bar> poleUnits = const [],
 }) {
   final len = bars.length;
   final mid = List<double?>.filled(len, null);
@@ -289,6 +293,8 @@ RegressionChannelK0Series computeRegressionChannelForLevel({
     level: displayKn + 1,
     asOf: asOfEff,
     liveJudgments: liveJudgments,
+    displayFrames: displayFrames,
+    poleUnits: poleUnits,
   );
   if (span == null) return empty();
   final x1 = span.x1;
@@ -385,6 +391,8 @@ RegressionChannelHistory computeRegressionChannelHistoryForLevel({
   List<BarCrosshairFeature> barFeatures = const [],
   double k = 2.0,
   List<FractalJudgmentEvent> Function(int asOf)? judgmentsAt,
+  List<KlineCombineFrame> Function(int asOf)? displayFramesAt,
+  List<K1Bar> Function(int asOf)? poleUnitsAt,
 }) {
   final n = bars.length;
   final mid = List<double?>.filled(n, null);
@@ -400,6 +408,8 @@ RegressionChannelHistory computeRegressionChannelHistoryForLevel({
       liveJudgments: judgmentsAt?.call(x) ?? const [],
       k: k,
       asOf: x,
+      displayFrames: displayFramesAt?.call(x) ?? const [],
+      poleUnits: poleUnitsAt?.call(x) ?? const [],
     );
     final m = s.mid[x];
     if (m == null) continue;

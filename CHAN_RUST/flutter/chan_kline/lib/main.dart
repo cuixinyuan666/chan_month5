@@ -4006,6 +4006,8 @@ class _KlineHomePageState extends State<KlineHomePage>
       stepIdx: _stepIdx,
       truncationCheck: _truncationCheck,
       copyForPaint: copyForPaint,
+      earlyDynamicUnit: _earlyDynamicUnit,
+      preFirstFractalMode: _preFirstFractalMode,
     );
   }
 

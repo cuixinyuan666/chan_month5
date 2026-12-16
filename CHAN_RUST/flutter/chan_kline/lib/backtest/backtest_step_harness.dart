@@ -5,6 +5,7 @@ import 'package:chan_kline/models/bs_verdict_frame.dart';
 import 'package:chan_kline/compute/class1_bs_compute.dart';
 import 'package:chan_kline/compute/class2_bs_compute.dart';
 import 'package:chan_kline/compute/class_n_bs_compute.dart';
+import 'package:chan_kline/compute/display_track_compute.dart';
 import 'package:chan_kline/compute/divergence_freeze_store.dart';
 import 'package:chan_kline/compute/kn_clock_timeline.dart';
 import 'package:chan_kline/compute/fractal_judgment_compute.dart';
@@ -27,6 +28,7 @@ import 'package:chan_kline/models/kline_bar.dart';
 import 'package:chan_kline/models/kline_combine_bundle.dart';
 import 'package:chan_kline/models/level_models.dart';
 import 'package:chan_kline/models/math_indicator_config.dart';
+import 'package:chan_kline/models/pre_first_fractal_mode.dart';
 import 'package:chan_kline/models/sell1_frame.dart';
 import 'package:chan_kline/models/sell2_frame.dart';
 import 'package:chan_kline/models/sell_n_frame.dart';
@@ -174,6 +176,8 @@ Future<BacktestStepHarnessResult> driveStepHarness(
   List<KlineBar>? chipBaseBars,
   bool truncationCheck = true,
   bool earlyDynamicUnit = true,
+  PreFirstFractalMode preFirstFractalMode =
+      PreFirstFractalMode.defaultMode,
 }) {
   return driveStepHarnessWithProgress(
     bars,
@@ -182,6 +186,7 @@ Future<BacktestStepHarnessResult> driveStepHarness(
     chipBaseBars: chipBaseBars,
     truncationCheck: truncationCheck,
     earlyDynamicUnit: earlyDynamicUnit,
+    preFirstFractalMode: preFirstFractalMode,
     uiYield: false,
   );
 }
@@ -195,6 +200,8 @@ Future<BacktestStepHarnessResult> driveStepHarnessWithProgress(
   List<KlineBar>? chipBaseBars,
   bool truncationCheck = true,
   bool earlyDynamicUnit = true,
+  PreFirstFractalMode preFirstFractalMode =
+      PreFirstFractalMode.defaultMode,
   void Function(int done, int total)? onProgress,
   int progressEvery = 50,
   bool uiYield = true,
@@ -327,6 +334,18 @@ Future<BacktestStepHarnessResult> driveStepHarnessWithProgress(
     }
 
     if (maxDisplayKn >= 0) {
+      // 这一步的比值/斜率/节奏共用同一份公共展示轨（展示框+承载单元同源，缓存共享）。
+      final displayTrack = DisplayTrackComputer(
+        bars: growing,
+        levels: last.levels,
+        barFeatures: last.barFeatures,
+        combineFrames: last.frames,
+        k1CombineFrames: last.k1CombineFrames,
+        segAsOf: step,
+        earlyDynamicUnit: earlyDynamicUnit,
+        preFirstFractalMode: preFirstFractalMode,
+        truncationCheck: truncationCheck,
+      );
       mergeAdjacentRatioForStep(
         historyByKn: ratio,
         levels: last.levels,
@@ -335,6 +354,7 @@ Future<BacktestStepHarnessResult> driveStepHarnessWithProgress(
         bars: growing,
         barFeatures: last.barFeatures,
         truncationCheck: truncationCheck,
+        displayTrack: displayTrack,
       );
       mergeLineSlopeForStep(
         historyByKn: slope,
@@ -344,6 +364,7 @@ Future<BacktestStepHarnessResult> driveStepHarnessWithProgress(
         bars: growing,
         barFeatures: last.barFeatures,
         truncationCheck: truncationCheck,
+        displayTrack: displayTrack,
       );
       mergeStepRhythmForStep(
         historyByKn: rhythm,
@@ -354,6 +375,7 @@ Future<BacktestStepHarnessResult> driveStepHarnessWithProgress(
         bars: growing,
         barFeatures: last.barFeatures,
         truncationCheck: truncationCheck,
+        displayTrack: displayTrack,
       );
     }
 
