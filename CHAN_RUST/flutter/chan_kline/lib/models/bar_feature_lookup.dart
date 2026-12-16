@@ -1063,8 +1063,8 @@ class BarFeatureLookup {
           ),
           k: mathIndicatorConfig.regressK,
           asOf: asOf,
-          displayFrames: displayTrack.displayFrames(dkn),
-          poleUnits: displayTrack.poleUnitsOfLevel(dkn),
+          displayFrames: displayTrack.displayFrames(dkn + 1),
+          poleUnits: displayTrack.poleUnitsOfLevel(dkn + 1),
         );
         // 回归通道历史轨迹（逐柱「当时那一段」）：与十字同一入口，
         // 末态视图逐柱现算（不冻结）；回看早于末根时只算当前段，避免 O(n²) 卡顿。
@@ -1085,7 +1085,7 @@ class BarFeatureLookup {
               asOf: x,
               truncationCheck: truncationCheck,
             ),
-            displayFramesAt: (x) => DisplayTrackComputer(
+            displayTrackAt: (x) => DisplayTrackComputer(
               bars: bars,
               levels: levels,
               barFeatures: barFeatures,
@@ -1096,19 +1096,7 @@ class BarFeatureLookup {
               earlyDynamicUnit: earlyDynamicUnit,
               preFirstFractalMode: preFirstFractalMode,
               truncationCheck: truncationCheck,
-            ).displayFrames(dkn),
-            poleUnitsAt: (x) => DisplayTrackComputer(
-              bars: bars,
-              levels: levels,
-              barFeatures: barFeatures,
-              combineFrames: combineFrames,
-              k1CombineFrames: k1CombineFrames,
-              segAsOf: x,
-              subWindow: subWindow,
-              earlyDynamicUnit: earlyDynamicUnit,
-              preFirstFractalMode: preFirstFractalMode,
-              truncationCheck: truncationCheck,
-            ).poleUnitsOfLevel(dkn),
+            ),
           );
         }
         for (final b in bars) {

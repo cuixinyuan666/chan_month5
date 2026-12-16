@@ -1396,8 +1396,8 @@ class IncrementalBarFeatureLookup {
         ),
         k: _mathCfg.regressK,
         asOf: asOf,
-        displayFrames: regressTrack.displayFrames(dkn),
-        poleUnits: regressTrack.poleUnitsOfLevel(dkn),
+        displayFrames: regressTrack.displayFrames(dkn + 1),
+        poleUnits: regressTrack.poleUnitsOfLevel(dkn + 1),
       );
       for (var xi = 0; xi <= asOf && xi < bars.length; xi++) {
         final m = xi < series.mid.length ? series.mid[xi] : null;
@@ -1585,8 +1585,8 @@ class IncrementalBarFeatureLookup {
               ),
         k: mathIndicatorConfig.regressK,
         asOf: asOf,
-        displayFrames: displayTrack.displayFrames(dkn),
-        poleUnits: displayTrack.poleUnitsOfLevel(dkn),
+        displayFrames: displayTrack.displayFrames(dkn + 1),
+        poleUnits: displayTrack.poleUnitsOfLevel(dkn + 1),
       );
       _applyRegressInto(
         dest: dest,

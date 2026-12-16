@@ -339,8 +339,8 @@ double? _regressionBandValueAt({
     k: regressK,
     asOf: asOf,
     samples: useSamples,
-    displayFrames: displayTrack?.displayFrames(displayKn) ?? const [],
-    poleUnits: displayTrack?.poleUnitsOfLevel(displayKn) ?? const [],
+    displayFrames: displayTrack?.displayFrames(displayKn + 1) ?? const [],
+    poleUnits: displayTrack?.poleUnitsOfLevel(displayKn + 1) ?? const [],
   );
   final series = switch (band) {
     'MID' => rc.mid,

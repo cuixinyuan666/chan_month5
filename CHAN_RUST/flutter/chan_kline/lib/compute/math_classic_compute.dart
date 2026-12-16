@@ -8,6 +8,7 @@ import '../models/kline_combine_frame.dart';
 import '../models/level_models.dart';
 import '../models/math_indicator_config.dart';
 import 'chart_view_compute.dart';
+import 'display_track_compute.dart';
 import 'kn_ohlc_sample_compute.dart';
 
 /// MACD / BOLL / RSI / KDJ：移植旧 Math，动态 Kn OHLC，K0 颗粒度展开。
@@ -391,6 +392,7 @@ RegressionChannelHistory computeRegressionChannelHistoryForLevel({
   List<BarCrosshairFeature> barFeatures = const [],
   double k = 2.0,
   List<FractalJudgmentEvent> Function(int asOf)? judgmentsAt,
+  DisplayTrackComputer Function(int asOf)? displayTrackAt,
   List<KlineCombineFrame> Function(int asOf)? displayFramesAt,
   List<K1Bar> Function(int asOf)? poleUnitsAt,
 }) {
@@ -400,6 +402,7 @@ RegressionChannelHistory computeRegressionChannelHistoryForLevel({
   final down = List<double?>.filled(n, null);
   final span = List<int>.filled(n, -1);
   for (var x = 0; x < n; x++) {
+    final track = displayTrackAt?.call(x);
     final s = computeRegressionChannelForLevel(
       displayKn: displayKn,
       bars: bars,
@@ -408,8 +411,12 @@ RegressionChannelHistory computeRegressionChannelHistoryForLevel({
       liveJudgments: judgmentsAt?.call(x) ?? const [],
       k: k,
       asOf: x,
-      displayFrames: displayFramesAt?.call(x) ?? const [],
-      poleUnits: poleUnitsAt?.call(x) ?? const [],
+      displayFrames: track?.displayFrames(displayKn + 1) ??
+          displayFramesAt?.call(x) ??
+          const [],
+      poleUnits: track?.poleUnitsOfLevel(displayKn + 1) ??
+          poleUnitsAt?.call(x) ??
+          const [],
     );
     final m = s.mid[x];
     if (m == null) continue;
