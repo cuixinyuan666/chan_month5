@@ -72,6 +72,7 @@ class IncrementalBarFeatureLookup {
   PreFirstFractalMode _preFirstFractalMode = PreFirstFractalMode.defaultMode;
   bool _preFirstFractalSubWindow = false;
   bool _preFirstFractalEarly = true;
+  bool _truncationCheck = true;
 
   /// 当前首分型前口径（供上层判断是否需要重种）。
   PreFirstFractalMode get preFirstFractalMode => _preFirstFractalMode;
@@ -183,6 +184,7 @@ class IncrementalBarFeatureLookup {
     DivergenceFreezeStore? diverFreezeStore,
     int maxBsClass = 9,
   }) {
+    _truncationCheck = truncationCheck;
     final pf = _pfOf(bundle);
     final full = BarFeatureLookup.build(
       bars: bars,
@@ -278,6 +280,7 @@ class IncrementalBarFeatureLookup {
     int maxBsClass = 9,
   }) {
     if (bars.isEmpty) return;
+    _truncationCheck = truncationCheck;
     final bar = bars.last;
     final x = bar.idx;
     if (byIdx.isEmpty) {
@@ -568,6 +571,7 @@ class IncrementalBarFeatureLookup {
       diverFreezeStore: _diverFreeze,
       into: view,
       onlyX: asOf,
+      truncationCheck: _truncationCheck,
     );
     _applyRegressAsOfInto(
       view: view,
@@ -1380,6 +1384,7 @@ class IncrementalBarFeatureLookup {
       subWindow: _preFirstFractalSubWindow,
       earlyDynamicUnit: _preFirstFractalEarly,
       preFirstFractalMode: _preFirstFractalMode,
+      truncationCheck: _truncationCheck,
     );
     for (final dkn in kns) {
       final series = computeRegressionChannelForLevel(
@@ -1393,6 +1398,7 @@ class IncrementalBarFeatureLookup {
           levels: bundle.levels,
           barFeatures: bundle.barFeatures,
           asOf: asOf,
+          truncationCheck: _truncationCheck,
         ),
         k: _mathCfg.regressK,
         asOf: asOf,
