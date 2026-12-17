@@ -1,6 +1,7 @@
 import 'package:chan_kline/models/chart_indicator.dart';
 import 'package:chan_kline/models/k1_analysis.dart';
 import 'package:chan_kline/models/kline_bar.dart';
+import 'package:chan_kline/models/kline_combine_bundle.dart';
 import 'package:chan_kline/widgets/chart_sync_controller.dart';
 import 'package:chan_kline/widgets/crosshair_tooltip_bridge.dart';
 import 'package:chan_kline/widgets/kline_chart.dart';
@@ -102,5 +103,86 @@ void main() {
     final after = int.parse(_k0IdxValue(bridge)!);
     expect(after, lessThan(before),
         reason: 'Ctrl 向左移动后十字信息应切到更早的 K0 idx');
+  });
+
+  testWidgets('Ctrl+向左移动：图表 as-of 冻结在起始根，十字信息按当前历史根重算',
+      (tester) async {
+    final bars = [for (var i = 0; i < 30; i++) _bar(i, 10 + i * 0.1)];
+    final sync = ChartSyncController();
+    final bridge = CrosshairTooltipBridge();
+    final requestedAsOf = <int>[];
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: SizedBox(
+          width: 900,
+          height: 600,
+          child: KlineChart(
+            bars: bars,
+            period: '1d',
+            combineFrames: const [],
+            k0ConfirmSignals: const [],
+            barFeatures: const [],
+            k0Lines: const [],
+            k1BarViews: const [],
+            k1CombineFrames: const [],
+            k1Analysis: const K1AnalysisBundle(),
+            mainIndicators: <MainChartIndicator>{const MainChartIndicator.kn(0)},
+            subIndicators: const <SubChartIndicator>{},
+            sync: sync,
+            viewportKey: 0,
+            tooltipBridge: bridge,
+            dockTooltipPanel: true,
+            sessionAsOfBundle: (asOf) {
+              requestedAsOf.add(asOf);
+              return KlineCombineBundle.empty();
+            },
+          ),
+        ),
+      ),
+    ));
+    await tester.pump();
+
+    sync.publishCrosshair(
+      on: true,
+      barIdx: 20,
+      price: 11.5,
+      ownerLevel: 0,
+      tooltip: true,
+    );
+    await tester.pump();
+
+    final chartBox = tester.renderObject<RenderBox>(find.byType(KlineChart));
+    final origin = tester.getTopLeft(find.byType(KlineChart));
+    final start =
+        origin + Offset(chartBox.size.width * 0.8, chartBox.size.height * 0.35);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.moveTo(start);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    final frozenIdx = int.parse(_k0IdxValue(bridge)!);
+    expect(frozenIdx, greaterThan(10));
+
+    requestedAsOf.clear();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    final drag = await tester.startGesture(start, kind: PointerDeviceKind.mouse);
+    await tester.pump();
+    await drag.moveTo(
+      origin + Offset(chartBox.size.width * 0.1, chartBox.size.height * 0.35),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    await drag.up();
+    await tester.pump();
+
+    final after = int.parse(_k0IdxValue(bridge)!);
+    expect(after, lessThan(frozenIdx),
+        reason: '十字信息窗口应随十字线读取更早的历史根');
+    expect(requestedAsOf, contains(frozenIdx),
+        reason: 'K 线图绘制必须仍用冻结在按下 Ctrl 时的 as-of（图表保持不变）');
+    expect(requestedAsOf, contains(after),
+        reason: '十字信息窗口必须按当前历史根重算，不能复用冻结 as-of');
+
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
   });
 }
