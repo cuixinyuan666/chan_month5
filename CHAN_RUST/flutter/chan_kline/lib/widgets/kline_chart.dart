@@ -556,6 +556,10 @@ class _KlineChartState extends State<KlineChart> {
   /// 左上角单击灰度关闭的指标（仍在选择集中，再点可打开）
   Set<MainChartIndicator> _mutedMains = {};
   Set<SubChartIndicator> _mutedSubs = {};
+  /// 分窗各窗独立的百度六项本地开启集（默认全关；只影响本窗，不写全局勾选集）。
+  /// 2026-12-17：百度六项默认关闭后，分窗不能再用「从全局勾选集扣静音」表达开启，
+  /// 改为本窗显式本地开启集，各层级窗互不影响。
+  Set<MainChartIndicator> _localBaiduOn = {};
 
   /// 滚轮缩放轴（2026-12-03 用户要求）：默认横向。滚轮时顶边栏出现方向标志，
   /// 点一下切换横/竖。分窗/画板方向按 owner 记在 [ChartSyncController]；
@@ -834,10 +838,20 @@ class _KlineChartState extends State<KlineChart> {
     if (lv == null) return _levelMains.difference(_mutedMains);
     return drawnMainIndicatorsForLevel(
       level: lv,
-      selected: _activeMains,
+      selected: _effectiveSelectedMains,
       muted: _mutedMains,
       catalog: _mainCatalog,
     );
+  }
+
+  /// 本窗生效的主图勾选集：单图直接用全局集；分窗里非百度项取全局集本层子集，
+  /// 百度六项改取本窗本地开启集（默认全关，各层级窗互不影响）。
+  Set<MainChartIndicator> get _effectiveSelectedMains {
+    if (widget.displayLevel == null) return _activeMains;
+    return <MainChartIndicator>{
+      ..._activeMains.where((e) => !e.kind.isBaiduLevel),
+      ..._localBaiduOn,
+    };
   }
 
   /// 实际绘制的副图指标：分窗时只画本层；本层没勾副图就留空
@@ -3161,23 +3175,33 @@ class _KlineChartState extends State<KlineChart> {
     }
   }
 
-  /// 分窗窗口面板的勾选显示集：全局选中集扣掉本窗本地静音的百度项
-  ///（2026-12-17 用户明确：多窗口各层级百度开关互相独立）。
-  Set<MainChartIndicator> get _pickerSelectedMains {
-    if (widget.displayLevel == null) return _activeMains;
-    return _activeMains
-        .where((e) => !(e.kind.isBaiduLevel && _mutedMains.contains(e)))
-        .toSet();
-  }
+  /// 分窗窗口面板的勾选显示集：非百度项取全局勾选集，百度项取本窗本地开启集
+  ///（2026-12-17 用户明确：多窗口各层级百度开关独立且默认全关）。
+  Set<MainChartIndicator> get _pickerSelectedMains => _effectiveSelectedMains;
 
   /// 面板点选：分窗里百度六项改为切本窗本地开关（不影响其它层级窗口）；
   /// 其余指标与单图口径不变，走全局勾选集。
   void _toggleMainFromPicker(MainChartIndicator item) {
     if (item.kind.isBaiduLevel && widget.displayLevel != null) {
-      _toggleLocalMuteMain(item);
+      _toggleLocalBaidu(item);
       return;
     }
     _toggleMainSelection(item);
+  }
+
+  /// 分窗本窗本地切换百度六项：默认全关，首次点击加入本地开启集；
+  /// 再次点击移除。只 setState 本窗，不回调全局勾选集，互不影响其它层。
+  void _toggleLocalBaidu(MainChartIndicator item) {
+    setState(() {
+      final next = Set<MainChartIndicator>.from(_localBaiduOn);
+      if (next.remove(item)) {
+        _localBaiduOn = next;
+      } else {
+        next.add(item);
+        _mutedMains = Set<MainChartIndicator>.from(_mutedMains)..remove(item);
+        _localBaiduOn = next;
+      }
+    });
   }
 
   void _toggleLocalMuteMain(MainChartIndicator item) {
@@ -3194,13 +3218,17 @@ class _KlineChartState extends State<KlineChart> {
     if (!widget.indicatorsEnabled) return;
     _clearTickIdleYinYang(rebuild: false);
     // 单图：百度项 chip 点按走全局勾选集（面板同步取消勾选、图例同步去掉）。
-    // 分窗：各层级窗口独立，chip 点按只切本窗本地静音，不影响其它层级窗
+    // 分窗：各层级窗口独立，chip 点按只切本窗本地开关，不影响其它层级窗
     //（2026-12-17 用户明确：多窗口模式下各层级指标显示状态互不影响）。
-    if (item.kind.isBaiduLevel &&
-        widget.displayLevel == null &&
-        widget.onMainIndicatorsChanged != null) {
-      _toggleMainSelection(item);
-      return;
+    if (item.kind.isBaiduLevel) {
+      if (widget.displayLevel != null) {
+        _toggleLocalBaidu(item);
+        return;
+      }
+      if (widget.onMainIndicatorsChanged != null) {
+        _toggleMainSelection(item);
+        return;
+      }
     }
     _toggleLocalMuteMain(item);
   }
@@ -3218,11 +3246,12 @@ class _KlineChartState extends State<KlineChart> {
   }
 
   List<IndicatorChipEntry> _mainChipEntries() {
-    // 百度母类六项跨层：各窗顶部 chip 都显示其开关，与绘制集同口径。
+    // 百度母类六项跨层：各窗顶部 chip 都显示本窗已开启的百度项，与绘制集同口径。
+    final selected = _effectiveSelectedMains;
     final list = _mainCatalog
-        .where((e) =>
-            _levelMains.contains(e) ||
-            (e.kind.isBaiduLevel && _activeMains.contains(e)))
+        .where((e) => e.kind.isBaiduLevel
+            ? selected.contains(e)
+            : _levelMains.contains(e))
         .toList()
       // 顺序与选择面板从上到下一致（层级 → 母类 → 层内序），从左往右排；
       // 分窗里百度并入本层母类末尾，不再前置到本层指标之前（2026-12-17 修正）。
