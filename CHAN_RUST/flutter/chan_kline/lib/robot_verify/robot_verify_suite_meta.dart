@@ -85,6 +85,11 @@ const Map<String, RobotVerifySuiteMeta> kRobotVerifySuiteMetas = {
     id: 'baidu_panel_20261217',
     continuousStepFreeze: false,
   ),
+  // 2026-12-17 Ctrl+十字线向左移动动态读取各窗历史十字信息（不再冻结数据）
+  'crosshair_history_20261217': RobotVerifySuiteMeta(
+    id: 'crosshair_history_20261217',
+    continuousStepFreeze: false,
+  ),
 };
 
 RobotVerifySuiteMeta? metaForSuite(String suiteId) =>
