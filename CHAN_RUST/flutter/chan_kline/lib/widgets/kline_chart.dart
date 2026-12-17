@@ -885,7 +885,12 @@ class _KlineChartState extends State<KlineChart> {
   List<MainChartIndicator> get _pickerMainCatalog {
     final lv = widget.displayLevel;
     if (lv == null) return _mainCatalog;
-    return _mainCatalog.where((e) => e.displayLevel == lv).toList();
+    // 百度价位是跨层价格标记（只挂 K0 一项）：每个层级窗的选择面板
+    // 都要能开关它，否则 K1/K2 窗无入口、开关不同步（2026-12-17 bug）。
+    return _mainCatalog
+        .where((e) =>
+            e.displayLevel == lv || e.kind == MainIndicatorKind.baiduLevels)
+        .toList();
   }
 
   /// 同 [_pickerMainCatalog]，副图版。
@@ -3097,6 +3102,13 @@ class _KlineChartState extends State<KlineChart> {
   void _toggleMuteMain(MainChartIndicator item) {
     if (!widget.indicatorsEnabled) return;
     _clearTickIdleYinYang(rebuild: false);
+    // 百度价位跨层共用一个开关：chip 点按直接改全局勾选集，
+    // 各层级窗同步开/关；不能走每窗独立的静音集（只关本窗）。
+    if (item.kind == MainIndicatorKind.baiduLevels &&
+        widget.onMainIndicatorsChanged != null) {
+      _toggleMainSelection(item);
+      return;
+    }
     setState(() {
       if (_mutedMains.contains(item)) {
         _mutedMains = Set<MainChartIndicator>.from(_mutedMains)..remove(item);
@@ -3119,7 +3131,13 @@ class _KlineChartState extends State<KlineChart> {
   }
 
   List<IndicatorChipEntry> _mainChipEntries() {
-    final list = _mainCatalog.where(_levelMains.contains).toList()
+    // 百度价位跨层：各窗顶部 chip 都显示其开关，与绘制集同口径。
+    final list = _mainCatalog
+        .where((e) =>
+            _levelMains.contains(e) ||
+            (e.kind == MainIndicatorKind.baiduLevels &&
+                _activeMains.contains(e)))
+        .toList()
       ..sort((a, b) {
         final lv = a.displayLevel.compareTo(b.displayLevel);
         if (lv != 0) return lv;
@@ -6276,10 +6294,9 @@ class _KlineCompositePainter extends CustomPainter {
 
   /// 主图 Kn均线（kn=显示层；收盘价滑窗 MEAN）。
 
-  /// 百度价位阶梯线（爬虫）：防未来对齐见 crawler_levels.dart。
-  /// 绘图区不画文字（名称/数值在顶部图例）；线段横向取所覆盖 K 线的
-  /// 槽位左右边缘——单根 K 的段也有一个槽宽可见，且右端不超出当步
-  /// K 线槽位，不向未来延伸。
+  /// 百度价位标记（爬虫）：防未来对齐见 crawler_levels.dart。
+  /// 绘图区不画文字（名称/数值在顶部图例）；每组快照只在对齐到的
+  /// 那根 K 槽位内画标记，无数据不画、不连线、不向未来延伸。
   void _drawBaiduLevels(
     Canvas canvas,
     double w,
@@ -6307,44 +6324,56 @@ class _KlineCompositePainter extends CustomPainter {
       barDates: barDates,
       stepBarIdx: stepPos,
     );
-    for (final seg in segs) {
+    // 标记绘制：短期空心三角（支撑朝上/压力朝下）、长期空心五角星、
+    // 止损空心点。同价多标记槽内水平分列错位，互不遮挡
+    // （布局见 baiduMarkerLayout）；标记中心落在价位线上，不偏移价格。
+    for (final m in baiduMarkerLayout(segs, slotW)) {
+      final seg = m.segment;
       final y = priceRange.yOf(seg.price, plotTop, plotH);
-      if (y < plotTop - 2 || y > plotTop + plotH + 2) continue;
+      if (y < plotTop - 6 || y > plotTop + plotH + 6) continue;
       final x1 = _barCenterX(bars[seg.startBarIdx].idx, w, slotW) - slotW / 2;
-      final x2 = _barCenterX(bars[seg.endBarIdx].idx, w, slotW) + slotW / 2;
-      final color = BaiduLevelStyle.colorOf(seg.field);
+      final cx = x1 + slotW * m.centerFraction;
+      final r = m.radius;
+      final paint = Paint()
+        ..color = BaiduLevelStyle.colorOf(seg.field)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = BaiduLevelStyle.markerStrokeWidth
+        ..strokeJoin = StrokeJoin.round;
       switch (BaiduLevelStyle.patternOf(seg.field)) {
-        case BaiduLinePattern.solid:
-          canvas.drawLine(
-            Offset(x1, y),
-            Offset(x2, y),
-            Paint()
-              ..color = color
-              ..strokeWidth = BaiduLevelStyle.solidStrokeWidth
-              ..strokeCap = StrokeCap.round
-              ..style = PaintingStyle.stroke,
-          );
-        case BaiduLinePattern.solidDot:
-          // 长期：实心圆点沿线排列（粗点，单槽内至少两点可见）。
-          final dotPaint = Paint()
-            ..color = color
-            ..style = PaintingStyle.fill;
-          const r = BaiduLevelStyle.solidDotRadius;
-          const step = BaiduLevelStyle.solidDotStep;
-          for (var x = x1 + r; x <= x2 - r + 0.5; x += step) {
-            canvas.drawCircle(Offset(x, y), r, dotPaint);
+        case BaiduLinePattern.hollowTriangle:
+          final up = BaiduLevelStyle.pointsUp(seg.field);
+          final path = Path();
+          if (up) {
+            path
+              ..moveTo(cx, y - r)
+              ..lineTo(cx - r * 0.9, y + r * 0.75)
+              ..lineTo(cx + r * 0.9, y + r * 0.75)
+              ..close();
+          } else {
+            path
+              ..moveTo(cx, y + r)
+              ..lineTo(cx - r * 0.9, y - r * 0.75)
+              ..lineTo(cx + r * 0.9, y - r * 0.75)
+              ..close();
           }
+          canvas.drawPath(path, paint);
+        case BaiduLinePattern.hollowStar:
+          final path = Path();
+          for (var i = 0; i < 10; i++) {
+            final rad = i.isEven ? r : r * 0.45;
+            final a = -math.pi / 2 + i * math.pi / 5;
+            final px = cx + rad * math.cos(a);
+            final py = y + rad * math.sin(a);
+            if (i == 0) {
+              path.moveTo(px, py);
+            } else {
+              path.lineTo(px, py);
+            }
+          }
+          path.close();
+          canvas.drawPath(path, paint);
         case BaiduLinePattern.hollowDot:
-          // 止损：空心圆圈沿线排列，与长期实心点一眼分开。
-          final ringPaint = Paint()
-            ..color = color
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 1.4;
-          const r = 2.2;
-          const step = 5.2;
-          for (var x = x1 + r; x <= x2 - r + 0.5; x += step) {
-            canvas.drawCircle(Offset(x, y), r, ringPaint);
-          }
+          canvas.drawCircle(Offset(cx, y), r, paint);
       }
     }
   }

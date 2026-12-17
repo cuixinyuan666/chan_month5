@@ -164,20 +164,20 @@ effective_date,crawl_date,short_support,short_resistance,long_support,long_resis
       expect(labels, contains('多头止损 1.24'));
       // 线型：短期实线、长期实心点线、止损空心点线
       final byLabel = {for (final l in groups.single.lines) l.label: l};
-      expect(byLabel['短期支撑 1.10']!.dashed, isFalse);
-      expect(byLabel['长期压力 1.91']!.baiduPattern, BaiduLinePattern.solidDot);
+      expect(byLabel['短期支撑 1.10']!.baiduPattern, BaiduLinePattern.hollowTriangle);
+      expect(byLabel['长期压力 1.91']!.baiduPattern, BaiduLinePattern.hollowStar);
       expect(byLabel['空头止损 0.99']!.baiduPattern, BaiduLinePattern.hollowDot);
     });
 
-    test('六线样式一眼可分：实线短期/实心点长期/空心点止损，颜色互不相同', () {
+    test('六线样式一眼可分：空心三角短期/空心五角星长期/空心点止损，颜色互不相同', () {
       expect(BaiduLevelStyle.patternOf(BaiduLevelField.shortSupport),
-          BaiduLinePattern.solid);
+          BaiduLinePattern.hollowTriangle);
       expect(BaiduLevelStyle.patternOf(BaiduLevelField.shortResistance),
-          BaiduLinePattern.solid);
+          BaiduLinePattern.hollowTriangle);
       expect(BaiduLevelStyle.patternOf(BaiduLevelField.longSupport),
-          BaiduLinePattern.solidDot);
+          BaiduLinePattern.hollowStar);
       expect(BaiduLevelStyle.patternOf(BaiduLevelField.longResistance),
-          BaiduLinePattern.solidDot);
+          BaiduLinePattern.hollowStar);
       expect(BaiduLevelStyle.patternOf(BaiduLevelField.stopLossBull),
           BaiduLinePattern.hollowDot);
       expect(BaiduLevelStyle.patternOf(BaiduLevelField.stopLossBear),
@@ -196,23 +196,65 @@ effective_date,crawl_date,short_support,short_resistance,long_support,long_resis
           const Color(0xFFC51162));
     });
 
-    test('同值重叠：短期支撑段存在且绘制顺序在长期点线之下、实线更粗', () {
+    test('同价重合错位：短/长支撑同为1.10时三角与五角星分列不遮挡', () {
       final rows = parseBaiduLevelsCsv(_csv);
       final bars = _bars(120);
       final dec16 = bars.indexOf(DateTime(2026, 12, 16));
       final segs = baiduLevelSegments(rows: rows, barDates: bars, stepBarIdx: dec16)
           .where((e) => e.startBarIdx == dec16)
           .toList();
-      final short = segs.firstWhere((e) => e.field == BaiduLevelField.shortSupport);
-      final long = segs.firstWhere((e) => e.field == BaiduLevelField.longSupport);
-      expect(short.price, 1.10);
-      expect(long.price, 1.10); // 同值重叠场景
-      expect(segs.indexOf(short), lessThan(segs.indexOf(long)));
-      // 实线粗于点直径、点间留缝：同值时短期色边与点间实线均可见
-      expect(BaiduLevelStyle.solidStrokeWidth,
-          greaterThan(BaiduLevelStyle.solidDotRadius * 2));
-      expect(BaiduLevelStyle.solidDotStep,
-          greaterThan(BaiduLevelStyle.solidDotRadius * 2 + 1.5));
+      final layout = baiduMarkerLayout(segs, 11);
+      final at110 = layout.where((m) => m.segment.price == 1.10).toList();
+      expect(at110.length, 2); // 短期支撑三角 + 长期支撑五角星
+      expect(at110.map((m) => m.segment.field).toSet(), {
+        BaiduLevelField.shortSupport,
+        BaiduLevelField.longSupport,
+      });
+      // 水平分列：中心位置不同且都在槽内
+      final fracs = at110.map((m) => m.centerFraction).toList()..sort();
+      expect(fracs[0], lessThan(fracs[1]));
+      expect(fracs.every((f) => f > 0 && f < 1), isTrue);
+      // 中心距足够：相邻轮廓不糊成一团
+      final gapPx = (fracs[1] - fracs[0]) * 11;
+      expect(gapPx,
+          greaterThanOrEqualTo((at110[0].radius + at110[1].radius) * 0.8));
+      // 单独价位居中
+      final solo = layout
+          .firstWhere((m) => m.segment.field == BaiduLevelField.shortResistance);
+      expect(solo.centerFraction, 0.5);
+    });
+
+    test('子窗口同步：开关开启时各层级窗都画，关闭时都不画', () {
+      const baidu = MainChartIndicator.baiduLevels(0);
+      final catalog = buildMainIndicatorCatalog(3);
+      final selected = <MainChartIndicator>{
+        MainChartIndicator.kn(0),
+        MainChartIndicator.kn(1),
+        MainChartIndicator.kn(2),
+        baidu,
+      };
+      for (final lv in [0, 1, 2]) {
+        final drawn = drawnMainIndicatorsForLevel(
+          level: lv,
+          selected: selected,
+          muted: const {},
+          catalog: catalog,
+        );
+        expect(drawn, contains(baidu), reason: 'level=$lv 应画百度价位');
+      }
+      // 关闭（勾选集无百度）：各窗都不画
+      final off = selected.difference({baidu});
+      for (final lv in [0, 1, 2]) {
+        final drawn = drawnMainIndicatorsForLevel(
+          level: lv,
+          selected: off,
+          muted: const {},
+          catalog: catalog,
+        );
+        expect(drawn, isNot(contains(baidu)), reason: 'level=$lv 不应画');
+      }
+      // 分窗默认集含百度开关
+      expect(defaultLevelWindowMainIndicators([0, 1, 2]), contains(baidu));
     });
   });
 

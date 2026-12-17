@@ -127,8 +127,8 @@ List<BaiduLevelSegment> baiduLevelSegments({
       out.add(BaiduLevelSegment(f, e.key, e.key, v));
     }
   }
-  // 绘制顺序：短期实线在下、长期实心点线居中、止损空心点线在上，
-  // 同值重叠（如长短期支撑同价）时上层点线仍可见。
+  // 绘制顺序：短期三角、长期五角星、止损空心点依次叠画；
+  // 同值重合靠槽内水平分列错位（见 baiduMarkerLayout），互不遮挡。
   out.sort((a, b) {
     final c = a.startBarIdx.compareTo(b.startBarIdx);
     return c != 0 ? c : a.field.index.compareTo(b.field.index);
@@ -178,20 +178,19 @@ abstract final class CrawlerLevelsStore {
   }
 }
 
-/// 百度价位线型：实线=短期、实心点线=长期、空心点线=止损。
-enum BaiduLinePattern { solid, solidDot, hollowDot }
+/// 百度价位标记样式：空心三角=短期、空心五角星=长期、空心点=止损。
+enum BaiduLinePattern { hollowTriangle, hollowStar, hollowDot }
 
-/// 六条线的颜色与线型（图例与主图绘制共用一份，避免两处不一致）。
+/// 六条线的颜色与标记样式（图例与主图绘制共用一份，避免两处不一致）。
 /// 颜色长短拉开：短期支撑亮绿/长期支撑深青蓝绿、短期压力亮红/
 /// 长期压力品红；止损多头橙黄、空头深紫。
-/// 每组只画一根K槽位，点距加密，单槽内也能看出线型。
 abstract final class BaiduLevelStyle {
-  /// 同值重叠可见性（2026-12-17 验收）：短期实线须比长期实心点直径
-  /// 更粗，点画在实线之上时上下仍露出短期色边、点间露出实线；
-  /// 旧参数实线2.0/点直径3.6/点距4.6 会把短期支撑几乎盖满。
-  static const double solidStrokeWidth = 3.4;
-  static const double solidDotRadius = 1.6;
-  static const double solidDotStep = 5.4;
+  /// 标记外接半径（px）：三角/五角星同档，止损空心点小一档；
+  /// 同价多标记分列时按槽宽再收缩（见 [baiduMarkerLayout]）。
+  static const double markerRadius = 4.6;
+  static const double hollowDotRadius = 2.6;
+  static const double markerStrokeWidth = 1.5;
+
   static Color colorOf(BaiduLevelField f) => switch (f) {
         BaiduLevelField.shortSupport => const Color(0xFF00C853),
         BaiduLevelField.shortResistance => const Color(0xFFFF1744),
@@ -204,12 +203,64 @@ abstract final class BaiduLevelStyle {
   static BaiduLinePattern patternOf(BaiduLevelField f) => switch (f) {
         BaiduLevelField.shortSupport ||
         BaiduLevelField.shortResistance =>
-          BaiduLinePattern.solid,
+          BaiduLinePattern.hollowTriangle,
         BaiduLevelField.longSupport ||
         BaiduLevelField.longResistance =>
-          BaiduLinePattern.solidDot,
+          BaiduLinePattern.hollowStar,
         BaiduLevelField.stopLossBull ||
         BaiduLevelField.stopLossBear =>
           BaiduLinePattern.hollowDot,
       };
+
+  /// 支撑类标记朝上、压力类朝下（三角方向区分；五角星/点不分向）。
+  static bool pointsUp(BaiduLevelField f) =>
+      f == BaiduLevelField.shortSupport ||
+      f == BaiduLevelField.longSupport ||
+      f == BaiduLevelField.stopLossBull;
+}
+
+/// 一个标记在槽位内的布局：[centerFraction] 为槽宽比例（0..1），
+/// [radius] 为外接半径 px。
+class BaiduMarkerLayout {
+  final BaiduLevelSegment segment;
+  final double centerFraction;
+  final double radius;
+  const BaiduMarkerLayout(this.segment, this.centerFraction, this.radius);
+}
+
+/// 同价重合错位：同一根 K、同一价位的多个标记在槽位内水平分列，
+/// 互不遮挡；单标记居中。标记半径随分列数与槽宽收缩，
+/// 保证相邻标记中心距 >= 两半径之和的 0.8 倍（轮廓可辨、不糊成一团）。
+List<BaiduMarkerLayout> baiduMarkerLayout(
+  List<BaiduLevelSegment> segs,
+  double slotW,
+) {
+  final groups = <String, List<BaiduLevelSegment>>{};
+  for (final seg in segs) {
+    final key = '${seg.startBarIdx}|${seg.price.toStringAsFixed(4)}';
+    groups.putIfAbsent(key, () => []).add(seg);
+  }
+  final out = <BaiduMarkerLayout>[];
+  for (final g in groups.values) {
+    g.sort((a, b) => a.field.index.compareTo(b.field.index));
+    final n = g.length;
+    for (var i = 0; i < n; i++) {
+      final base = BaiduLevelStyle.patternOf(g[i].field) ==
+              BaiduLinePattern.hollowDot
+          ? BaiduLevelStyle.hollowDotRadius
+          : BaiduLevelStyle.markerRadius;
+      // 分列中心距 = slotW/(n)；半径上限取中心距的 0.62 倍，
+      // 相邻轮廓可轻微交叠但中心与形状各自可辨。
+      final cap = n == 1 ? base : (slotW / n) * 0.62;
+      final r = base < cap ? base : (cap < 2.2 ? 2.2 : cap);
+      out.add(BaiduMarkerLayout(g[i], (i + 0.5) / n, r));
+    }
+  }
+  out.sort((a, b) {
+    final c = a.segment.startBarIdx.compareTo(b.segment.startBarIdx);
+    return c != 0
+        ? c
+        : a.segment.field.index.compareTo(b.segment.field.index);
+  });
+  return out;
 }

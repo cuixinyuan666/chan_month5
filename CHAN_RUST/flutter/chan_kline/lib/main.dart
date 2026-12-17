@@ -2152,9 +2152,28 @@ class _KlineHomePageState extends State<KlineHomePage>
     );
   }
 
+  /// 百度价位跨层共用一个开关：单图集与分窗集之间镜像其勾选状态，
+  /// 任一形态里开关，另一形态与各层级窗同步（2026-12-17 bug 修复）。
+  Set<MainChartIndicator> _mirrorBaiduSwitch(
+    Set<MainChartIndicator> target,
+    Set<MainChartIndicator> source,
+  ) {
+    const baidu = MainChartIndicator.baiduLevels(0);
+    final out = Set<MainChartIndicator>.from(target);
+    if (source.contains(baidu)) {
+      out.add(baidu);
+    } else {
+      out.remove(baidu);
+    }
+    return out;
+  }
+
   /// 主图勾选指标落地（设置面板/图表弹窗/Agent API 共用同一条路径）。
   void _applyMainIndicators(Set<MainChartIndicator> v) {
-    setState(() => _mainIndicators = v);
+    setState(() {
+      _mainIndicators = v;
+      _splitMainIndicators = _mirrorBaiduSwitch(_splitMainIndicators, v);
+    });
   }
 
   /// 副图勾选指标落地（同上；MACD 类背驰会自动并入同号 MACD）。
@@ -2162,9 +2181,12 @@ class _KlineHomePageState extends State<KlineHomePage>
     setState(() => _subIndicators = ensureMacdForDivergenceArea(v));
   }
 
-  /// 分窗主图勾选落地：只改分窗集合，不动单图设置。
+  /// 分窗主图勾选落地：只改分窗集合（百度价位开关例外，镜像回单图集）。
   void _applySplitMainIndicators(Set<MainChartIndicator> v) {
-    setState(() => _splitMainIndicators = v);
+    setState(() {
+      _splitMainIndicators = v;
+      _mainIndicators = _mirrorBaiduSwitch(_mainIndicators, v);
+    });
   }
 
   /// 分窗副图勾选落地：只改分窗集合，不动单图设置。
@@ -2175,8 +2197,11 @@ class _KlineHomePageState extends State<KlineHomePage>
   /// 按当前可见层级重置分窗指标：每窗勾本层 Kn + 合并 + 连线，副图一项不勾。
   void _resetSplitIndicators() {
     _splitIndicatorsReady = true;
-    _splitMainIndicators = defaultLevelWindowMainIndicators(
-      LevelWindowSettingsStore.activeLevels,
+    _splitMainIndicators = _mirrorBaiduSwitch(
+      defaultLevelWindowMainIndicators(
+        LevelWindowSettingsStore.activeLevels,
+      ),
+      _mainIndicators,
     );
     _splitSubIndicators = <SubChartIndicator>{};
   }

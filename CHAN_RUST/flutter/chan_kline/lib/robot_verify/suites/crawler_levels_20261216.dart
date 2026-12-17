@@ -124,6 +124,45 @@ effective_date,crawl_date,short_support,short_resistance,long_support,long_resis
           : legendGroups.single.lines.map((l) => l.label).toList(),
     },
   );
+  // 2026-12-17：标记样式（空心三角短期/空心五角星长期/空心点止损）
+  // + 同价重合分列错位 + 子窗口各层级开关同步。
+  final decSegs = dec.where((e) => e.price == 1.10).toList();
+  final layout = baiduMarkerLayout(dec, 11);
+  final at110 = layout.where((m) => m.segment.price == 1.10).toList();
+  check(
+    'marker_styles_and_overlap_offset',
+    BaiduLevelStyle.patternOf(BaiduLevelField.shortSupport) ==
+            BaiduLinePattern.hollowTriangle &&
+        BaiduLevelStyle.patternOf(BaiduLevelField.longSupport) ==
+            BaiduLinePattern.hollowStar &&
+        BaiduLevelStyle.patternOf(BaiduLevelField.stopLossBull) ==
+            BaiduLinePattern.hollowDot &&
+        decSegs.length >= 2 &&
+        at110.length == 2 &&
+        at110[0].centerFraction != at110[1].centerFraction,
+    {'at110': at110.length},
+  );
+  const baiduInd = MainChartIndicator.baiduLevels(0);
+  final catalog3 = buildMainIndicatorCatalog(3);
+  final selOn = <MainChartIndicator>{
+    MainChartIndicator.kn(0),
+    MainChartIndicator.kn(1),
+    MainChartIndicator.kn(2),
+    baiduInd,
+  };
+  bool drawnAt(int lv, Set<MainChartIndicator> sel) =>
+      drawnMainIndicatorsForLevel(
+        level: lv,
+        selected: sel,
+        muted: const {},
+        catalog: catalog3,
+      ).contains(baiduInd);
+  check(
+    'subwindow_switch_synced_all_levels',
+    [0, 1, 2].every((lv) => drawnAt(lv, selOn)) &&
+        [0, 1, 2].every((lv) => !drawnAt(lv, selOn.difference({baiduInd}))),
+    {'levels': [0, 1, 2]},
+  );
   check(
     'catalog_and_default_on',
     buildMainIndicatorCatalog(1)

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
@@ -24,7 +26,7 @@ class LegendLine {
   /// 图例小样按它画，图上就按它画 —— 不会「图上是长虚线、图例画三个点」。
   final List<double>? dashPattern;
 
-  /// 百度价位专用线型（实心点线/空心点线）；非 null 时按点线画小样，
+  /// 百度价位专用标记（空心三角/空心五角星/空心点）；非 null 时按标记画小样，
   /// 与主图 `_drawBaiduLevels` 同源（[BaiduLevelStyle.patternOf]）。
   final BaiduLinePattern? baiduPattern;
 
@@ -44,9 +46,7 @@ class LegendLine {
   });
 
   /// 是否虚线/点线（供绘制与测试判定）。
-  bool get dashed =>
-      dashPattern != null ||
-      (baiduPattern != null && baiduPattern != BaiduLinePattern.solid);
+  bool get dashed => dashPattern != null || baiduPattern != null;
 }
 
 /// 各类线条的**线型签名**，图上与图例共用的唯一落点。
@@ -595,23 +595,44 @@ class LegendLineSwatchPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
       ..color = color
-      ..strokeWidth =
-          baiduPattern == BaiduLinePattern.solid ? 2.6 : 1.6
+      ..strokeWidth = 1.4
       ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
       ..style = PaintingStyle.stroke;
     final y = size.height / 2;
-    // 百度价位点线小样：实心点=填满圆，空心点=描边圆圈。
-    if (baiduPattern == BaiduLinePattern.solidDot ||
-        baiduPattern == BaiduLinePattern.hollowDot) {
-      final hollow = baiduPattern == BaiduLinePattern.hollowDot;
-      final dotPaint = Paint()
-        ..color = color
-        ..style = hollow ? PaintingStyle.stroke : PaintingStyle.fill
-        ..strokeWidth = 1.3;
-      final r = hollow ? 2.1 : BaiduLevelStyle.solidDotRadius;
-      final step = hollow ? 5.6 : BaiduLevelStyle.solidDotStep;
-      for (var x = r; x <= size.width - r + 0.5; x += step) {
-        canvas.drawCircle(Offset(x, y), r, dotPaint);
+    // 百度价位标记小样：空心三角/空心五角星/空心点，与主图同形。
+    if (baiduPattern != null) {
+      final cx = size.width / 2;
+      const r = 4.6;
+      switch (baiduPattern!) {
+        case BaiduLinePattern.hollowTriangle:
+          canvas.drawPath(
+            Path()
+              ..moveTo(cx, y - r)
+              ..lineTo(cx - r * 0.9, y + r * 0.75)
+              ..lineTo(cx + r * 0.9, y + r * 0.75)
+              ..close(),
+            paint,
+          );
+        case BaiduLinePattern.hollowStar:
+          final path = Path();
+          for (var i = 0; i < 10; i++) {
+            final rad = i.isEven ? r : r * 0.45;
+            final a = -math.pi / 2 + i * math.pi / 5;
+            final px = cx + rad * math.cos(a);
+            final py = y + rad * math.sin(a);
+            if (i == 0) {
+              path.moveTo(px, py);
+            } else {
+              path.lineTo(px, py);
+            }
+          }
+          path.close();
+          canvas.drawPath(path, paint);
+        case BaiduLinePattern.hollowDot:
+          for (final dx in [-5.2, 0.0, 5.2]) {
+            canvas.drawCircle(Offset(cx + dx, y), 2.2, paint);
+          }
       }
       return;
     }
