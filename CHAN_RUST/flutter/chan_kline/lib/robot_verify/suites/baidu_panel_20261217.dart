@@ -1,14 +1,15 @@
-/// 百度母类面板与配色专项套件（2026-12-17）。
+/// 百度母类面板 / 配色 / 标记 / 数值专项套件（2026-12-17，晚间修正版）。
 ///
-/// 适配本轮改动（用户确认的方案 A + 多红空绿）：
-/// - 「百度价位」改名「百度」母类（与延伸/均线/筹码峰同级），下含六项独立指标：
-///   短期支撑/短期压力/长期支撑/长期压力/多头止损/空头止损；
-/// - 面板展开口径：点左侧展开箭头只展开 Kn 层级；延伸/均线/筹码峰/百度等母类
-///   不再继续折叠（母类标题行与箭头图标保留），展开 K 后直接列出全部指标项；
-/// - 分窗各层窗口面板：百度母类并入本层区块（不额外冒出 K0 区块），六项跨层同步；
-/// - 默认六项全勾（无 CSV 不画）；
-/// - 配色统一：支撑侧（短期支撑/长期支撑/多头止损）红、
-///   压力侧（短期压力/长期压力/空头止损）绿。
+/// 覆盖本轮改动（用户确认的 4 个 bug 修复 + 标记改版）：
+/// - 百度母类六项：短期支撑/短期压力/长期支撑/长期压力/多头止损/空头止损；
+/// - 分窗各层级百度开关互相独立（本地静音只影响本窗），单图与分窗集不再互相镜像；
+/// - 顶部名称条 / 图例顺序与选择面板从上到下一致（层级→母类→层内序），
+///   分窗里百度并入本层母类末尾、不再前置；
+/// - 图例数值取当前步及之前最近一组已生效快照（不再只在快照对齐那一根才给值）；
+/// - 面板展开：点 Kn 只展开到母类标题行，母类内部默认全部收起，点母类才展开指标项；
+/// - 标记改版：短期空心三角（支撑尖端朝上/压力尖端朝下），长期空心菱形
+///   （正方形旋转 45°），止损空心点；三角/菱形按朝向那一侧的顶点对齐价位线；
+/// - 配色统一：支撑侧红、压力侧绿。
 import 'dart:ui' show Color;
 
 import 'package:chan_kline/data/crawler_levels.dart';
@@ -73,28 +74,30 @@ Future<RobotVerifyPhase> runBaiduPanelInProcessPhase() async {
     {'defaultMain': defK0.length, 'defaultSplit': defSplit.length},
   );
 
-  // ③ 分窗跨层同步：勾选则各层窗口都画；单独关掉一项只少那一项
+  // ③ 分窗各层级独立：本地静音一项只影响本窗，其它层照画且其余五项照画
   final selOn = <MainChartIndicator>{
     MainChartIndicator.kn(0),
     MainChartIndicator.kn(1),
     MainChartIndicator.kn(2),
     ...baiduMainIndicators,
   };
-  Set<MainChartIndicator> drawnAt(int lv, Set<MainChartIndicator> sel) =>
+  Set<MainChartIndicator> drawnAt(
+          int lv, Set<MainChartIndicator> sel, Set<MainChartIndicator> muted) =>
       drawnMainIndicatorsForLevel(
         level: lv,
         selected: sel,
-        muted: const {},
+        muted: muted,
         catalog: catalog,
       );
   final first = baiduMainIndicators.first;
-  final selOffOne = selOn.difference({first});
   check(
-    'subwindow_cross_level_sync',
-    [0, 1, 2].every((lv) => baiduMainIndicators.every(drawnAt(lv, selOn).contains)) &&
-        [0, 1, 2].every((lv) => !drawnAt(lv, selOffOne).contains(first)) &&
-        [0, 1, 2]
-            .every((lv) => drawnAt(lv, selOffOne).contains(baiduMainIndicators[1])),
+    'subwindow_per_level_independent',
+    [0, 1, 2].every((lv) =>
+            baiduMainIndicators.every(drawnAt(lv, selOn, const {}).contains)) &&
+        !drawnAt(1, selOn, {first}).contains(first) &&
+        drawnAt(1, selOn, {first}).contains(baiduMainIndicators[1]) &&
+        drawnAt(0, selOn, const {}).contains(first) &&
+        drawnAt(2, selOn, const {}).contains(first),
     {'levels': [0, 1, 2]},
   );
 
@@ -140,7 +143,48 @@ Future<RobotVerifyPhase> runBaiduPanelInProcessPhase() async {
     {'distinctColors': colorCount},
   );
 
-  // ⑥ 图例：组名「百度」，全选六行、只勾两项只列两项
+  // ⑥ 标记改版：短三角/长菱形/止损点 + 支撑朝上/压力朝下 + 顶点对齐价位线
+  const r = 4.6;
+  var anchorOk = true;
+  for (final f in BaiduLevelField.values) {
+    final b = baiduMarkerPath(f, 50, 100, r).getBounds();
+    switch (BaiduLevelStyle.patternOf(f)) {
+      case BaiduLinePattern.hollowTriangle:
+      case BaiduLinePattern.hollowDiamond:
+        if (BaiduLevelStyle.pointsUp(f)) {
+          anchorOk = anchorOk && (b.top - 100).abs() < 1e-6;
+        } else {
+          anchorOk = anchorOk && (b.bottom - 100).abs() < 1e-6;
+        }
+      case BaiduLinePattern.hollowDot:
+        anchorOk = anchorOk && (b.center.dy - 100).abs() < 1e-6;
+    }
+  }
+  final diamondBounds =
+      baiduMarkerPath(BaiduLevelField.longSupport, 0, 0, r).getBounds();
+  check(
+    'marker_shapes_direction_vertex_anchor',
+    BaiduLevelStyle.patternOf(BaiduLevelField.shortSupport) ==
+            BaiduLinePattern.hollowTriangle &&
+        BaiduLevelStyle.patternOf(BaiduLevelField.shortResistance) ==
+            BaiduLinePattern.hollowTriangle &&
+        BaiduLevelStyle.patternOf(BaiduLevelField.longSupport) ==
+            BaiduLinePattern.hollowDiamond &&
+        BaiduLevelStyle.patternOf(BaiduLevelField.longResistance) ==
+            BaiduLinePattern.hollowDiamond &&
+        BaiduLevelStyle.patternOf(BaiduLevelField.stopLossBull) ==
+            BaiduLinePattern.hollowDot &&
+        BaiduLevelStyle.pointsUp(BaiduLevelField.shortSupport) &&
+        BaiduLevelStyle.pointsUp(BaiduLevelField.longSupport) &&
+        !BaiduLevelStyle.pointsUp(BaiduLevelField.shortResistance) &&
+        !BaiduLevelStyle.pointsUp(BaiduLevelField.longResistance) &&
+        anchorOk &&
+        (diamondBounds.width - r * 2).abs() < 1e-6 &&
+        (diamondBounds.height - r * 2).abs() < 1e-6,
+    {'vertexAnchorOk': anchorOk},
+  );
+
+  // ⑦ 图例：组名「百度」，全选六行、只勾两项只列两项，朝向随字段
   final allGroups = buildIndicatorLegends(
     mains: baiduMainIndicators.toSet(),
     subs: const {},
@@ -154,22 +198,83 @@ Future<RobotVerifyPhase> runBaiduPanelInProcessPhase() async {
     subs: const {},
     mathConfig: const MathIndicatorConfig(),
   );
+  final allLines = allGroups.isEmpty
+      ? const <LegendLine>[]
+      : allGroups.single.lines;
+  final pressureTri = allLines.where(
+      (l) => l.baiduPattern == BaiduLinePattern.hollowTriangle && !l.baiduPointsUp);
+  final supportTri = allLines
+      .where((l) => l.baiduPattern == BaiduLinePattern.hollowTriangle && l.baiduPointsUp);
+  final diamonds = allLines
+      .where((l) => l.baiduPattern == BaiduLinePattern.hollowDiamond);
   check(
-    'legend_baidu_selected_only',
+    'legend_baidu_selected_only_and_direction',
     allGroups.length == 1 &&
         allGroups.single.title == '百度' &&
-        allGroups.single.lines.length == 6 &&
+        allLines.length == 6 &&
         partialGroups.length == 1 &&
         partialGroups.single.lines.map((l) => l.label).join('|') ==
-            '短期压力|长期支撑',
+            '短期压力|长期支撑' &&
+        supportTri.length == 1 &&
+        pressureTri.length == 1 &&
+        diamonds.length == 2 &&
+        diamonds.any((l) => l.baiduPointsUp) &&
+        diamonds.any((l) => !l.baiduPointsUp),
     {
-      'allLines': allGroups.isEmpty
-          ? 0
-          : allGroups.single.lines.map((l) => l.label).toList(),
-      'partialLines': partialGroups.isEmpty
-          ? 0
-          : partialGroups.single.lines.map((l) => l.label).toList(),
+      'allLines': allLines.map((l) => l.label).toList(),
+      'diamonds': diamonds.length,
     },
+  );
+
+  // ⑧ 图例数值：取当前步及之前最近一组已生效快照；生效日前为空
+  const csv = '''
+effective_date,crawl_date,short_support,short_resistance,long_support,long_resistance,stop_loss_bull,stop_loss_bear
+2026-12-15,2026-12-14,1.10,1.27,1.10,1.91,1.21,1.02
+2026-12-17,2026-12-16,1.09,1.27,1.09,1.91,1.28,0.97
+''';
+  final rows = parseBaiduLevelsCsv(csv);
+  final bars = [
+    for (var i = 0; i < 6; i++) DateTime(2026, 12, 14).add(Duration(days: i)),
+  ];
+  // 12/14 下标0：生效日前；12/15 下标1：第一组；12/16 下标2：沿用 12/15 组；
+  // 12/17 下标3：第二组；12/19 下标5（最后一步）：沿用最近一组 12/17。
+  final before = baiduLevelValuesAtBar(rows, bars, 0);
+  final atFirst = baiduLevelValuesAtBar(rows, bars, 1);
+  final carry = baiduLevelValuesAtBar(rows, bars, 2);
+  final latest = baiduLevelValuesAtBar(rows, bars, 5);
+  check(
+    'legend_values_latest_effective_snapshot',
+    before.isEmpty &&
+        atFirst[BaiduLevelField.shortSupport] == 1.10 &&
+        carry[BaiduLevelField.stopLossBear] == 1.02 &&
+        latest[BaiduLevelField.shortSupport] == 1.09 &&
+        latest[BaiduLevelField.stopLossBear] == 0.97 &&
+        latest.length == 6,
+    {'before': before.length, 'latest': latest.length},
+  );
+
+  // ⑨ 顺序：顶部名称条/图例与面板一致，分窗 K1 窗里百度排在 K1 连线之后（不前置）
+  final k1List = <MainChartIndicator>[
+    const MainChartIndicator.baiduStopLossBear(0),
+    const MainChartIndicator.line(1),
+    const MainChartIndicator.kn(1),
+    const MainChartIndicator.baiduShortSupport(0),
+    const MainChartIndicator.combine(1),
+  ]..sort((a, b) =>
+      compareMainIndicatorsByPanelOrder(a, b, windowLevel: 1));
+  final k1Labels = k1List.map((e) => e.label).toList();
+  final singleList = <MainChartIndicator>[
+    const MainChartIndicator.baiduShortSupport(0),
+    const MainChartIndicator.line(0),
+    const MainChartIndicator.chipHistogram(0),
+    const MainChartIndicator.kn(0),
+  ]..sort(compareMainIndicatorsByPanelOrder);
+  final singleLabels = singleList.map((e) => e.label).toList();
+  check(
+    'top_name_order_matches_panel',
+    k1Labels.join('|') == 'K1|K1合并|K1连线|短期支撑|空头止损' &&
+        singleLabels.join('|') == 'K0|K0连线|筹码分布直方图|短期支撑',
+    {'k1': k1Labels, 'single': singleLabels},
   );
 
   final failed = <String>[

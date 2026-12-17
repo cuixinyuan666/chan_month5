@@ -125,8 +125,8 @@ effective_date,crawl_date,short_support,short_resistance,long_support,long_resis
           : legendGroups.single.lines.map((l) => l.label).toList(),
     },
   );
-  // 2026-12-17：标记样式（空心三角短期/空心五角星长期/空心点止损）
-  // + 同价重合分列错位 + 子窗口各层级开关同步。
+  // 2026-12-17：标记样式（空心三角短期/空心菱形长期/空心点止损；
+  // 支撑朝上、压力朝下，顶点对齐价位）+ 同价重合分列错位 + 分窗各层级本地静音独立。
   final decSegs = dec.where((e) => e.price == 1.10).toList();
   final layout = baiduMarkerLayout(dec, 11);
   final at110 = layout.where((m) => m.segment.price == 1.10).toList();
@@ -135,7 +135,7 @@ effective_date,crawl_date,short_support,short_resistance,long_support,long_resis
     BaiduLevelStyle.patternOf(BaiduLevelField.shortSupport) ==
             BaiduLinePattern.hollowTriangle &&
         BaiduLevelStyle.patternOf(BaiduLevelField.longSupport) ==
-            BaiduLinePattern.hollowStar &&
+            BaiduLinePattern.hollowDiamond &&
         BaiduLevelStyle.patternOf(BaiduLevelField.stopLossBull) ==
             BaiduLinePattern.hollowDot &&
         decSegs.length >= 2 &&
@@ -150,20 +150,21 @@ effective_date,crawl_date,short_support,short_resistance,long_support,long_resis
     MainChartIndicator.kn(2),
     ...baiduMainIndicators,
   };
-  bool drawnAt(int lv, Set<MainChartIndicator> sel, MainChartIndicator ind) =>
+  Set<MainChartIndicator> drawnAt(int lv, Set<MainChartIndicator> muted) =>
       drawnMainIndicatorsForLevel(
         level: lv,
-        selected: sel,
-        muted: const {},
+        selected: selOn,
+        muted: muted,
         catalog: catalog3,
-      ).contains(ind);
-  final offOne = selOn.difference({baiduMainIndicators.first});
+      );
+  final firstBaidu = baiduMainIndicators.first;
   check(
-    'subwindow_switch_synced_all_levels',
-    [0, 1, 2].every(
-            (lv) => baiduMainIndicators.every((b) => drawnAt(lv, selOn, b))) &&
-        [0, 1, 2].every((lv) => !drawnAt(lv, offOne, baiduMainIndicators.first)) &&
-        [0, 1, 2].every((lv) => drawnAt(lv, offOne, baiduMainIndicators[1])),
+    'subwindow_mute_independent_per_level',
+    [0, 1, 2].every((lv) => baiduMainIndicators.every(drawnAt(lv, const {}).contains)) &&
+        !drawnAt(1, {firstBaidu}).contains(firstBaidu) &&
+        drawnAt(1, {firstBaidu}).contains(baiduMainIndicators[1]) &&
+        drawnAt(0, const {}).contains(firstBaidu) &&
+        drawnAt(2, const {}).contains(firstBaidu),
     {'levels': [0, 1, 2]},
   );
   check(
