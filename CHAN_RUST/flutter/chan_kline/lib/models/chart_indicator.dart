@@ -1277,8 +1277,6 @@ Set<MainChartIndicator> defaultLevelWindowMainIndicators(
       MainChartIndicator.combine(lv),
       MainChartIndicator.line(lv),
     ],
-    // 百度母类六项默认开（无 CSV 不画）；各窗都画，见 drawnMainIndicatorsForLevel。
-    ...baiduMainIndicators,
   };
 }
 
@@ -1331,14 +1329,15 @@ bool isDefaultDrawnMain(MainChartIndicator e) {
     case MainIndicatorKind.combine:
     case MainIndicatorKind.zs:
     case MainIndicatorKind.line:
-    // 百度母类六项默认开：无爬虫 CSV 的股票自动不画，有数据的直接可见。
+      return true;
     case MainIndicatorKind.baiduShortSupport:
     case MainIndicatorKind.baiduShortResistance:
     case MainIndicatorKind.baiduLongSupport:
     case MainIndicatorKind.baiduLongResistance:
     case MainIndicatorKind.baiduStopLossBull:
     case MainIndicatorKind.baiduStopLossBear:
-      return true;
+      // 百度母类六项默认关闭（2026-12-17 用户明确）：需在指标面板手动勾选。
+      return false;
     case MainIndicatorKind.fxTripleParallel:
     case MainIndicatorKind.fxQuadPair:
     case MainIndicatorKind.fxChordTranslated:

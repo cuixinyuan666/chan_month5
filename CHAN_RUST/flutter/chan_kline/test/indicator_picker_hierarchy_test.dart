@@ -59,14 +59,14 @@ void main() {
     expect(pickerHasUniqueChild(knNbs), isFalse);
   });
 
-  // 2026-12-17 用户明确（恢复折叠口径）：点左侧展开箭头只展开 Kn 层级，
-// 列出延伸、均线、筹码峰、百度等母类标题行；母类内部默认全部不展开，
-// 再点母类左侧箭头才展开其下指标项。
+  // 2026-12-17 用户明确（最新口径）：左侧箭头展开主图/副图指标后，
+// 直接展示 Kn 层级及其下延伸、均线、筹码峰、百度等母类标题行，
+// 无需额外点击 Kn；母类内部默认全部不展开，点母类左侧箭头才展开其下指标项。
   Widget wrapPicker(Widget child) => MaterialApp(
         home: Scaffold(body: Stack(children: [child])),
       );
 
-  testWidgets('Kn 默认折叠；展开只到母类标题行，母类默认不展开，点母类才展开指标项', (tester) async {
+  testWidgets('展开即直出 K0 与各母类标题行；母类默认不展开，点母类才展开指标项', (tester) async {
     final cat = buildMainIndicatorCatalog(1)
         .where((e) => e.displayLevel == 0)
         .toList();
@@ -82,13 +82,9 @@ void main() {
       itemOrderOf: (e) => e.kindOrderInLevel,
       onClose: () {},
     )));
-    // 默认折叠：K0 标题在，母类标题与指标项都不在
-    expect(find.text('K0'), findsOneWidget);
-    expect(find.text('延伸'), findsNothing);
-    expect(find.text('短期支撑'), findsNothing);
-    // 点 K0 展开：只出母类标题行
-    await tester.tap(find.text('K0'));
-    await tester.pump();
+    // 无需点击 K0：K0 已展开，直接出延伸/均线/筹码峰/百度等母类标题行
+    // （K0 区块标题与 K0 本身那一行都叫 K0，共两处）
+    expect(find.text('K0'), findsNWidgets(2));
     expect(find.text('延伸'), findsOneWidget);
     expect(find.text('均线'), findsOneWidget);
     expect(find.text('筹码峰'), findsOneWidget);
@@ -120,9 +116,20 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('K0三极平行线'), findsOneWidget);
     expect(find.text('短期支撑'), findsNothing);
+    // 点 K0 标题可收起整层，再点恢复
+    await tester.ensureVisible(find.text('K0').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('K0').first);
+    await tester.pumpAndSettle();
+    expect(find.text('延伸'), findsNothing);
+    // 收起后只剩区块标题一处 K0；点标题重新展开
+    expect(find.text('K0'), findsOneWidget);
+    await tester.tap(find.text('K0').first);
+    await tester.pumpAndSettle();
+    expect(find.text('延伸'), findsOneWidget);
   });
 
-  testWidgets('分窗：百度母类六项并入本层区块，不额外冒出 K0 区块，母类默认折叠', (tester) async {
+  testWidgets('分窗：展开即直出 K1 与百度母类，不额外冒出 K0 区块，母类默认折叠', (tester) async {
     const lv = 1;
     final cat = buildMainIndicatorCatalog(3)
         .where((e) => e.displayLevel == lv || e.kind.isBaiduLevel)
@@ -140,11 +147,9 @@ void main() {
       sharedLevelItem: (e) => e.kind.isBaiduLevel,
       onClose: () {},
     )));
-    expect(find.text('K1'), findsOneWidget);
+    expect(find.text('K1'), findsNWidgets(2));
     expect(find.text('K0'), findsNothing);
-    await tester.tap(find.text('K1'));
-    await tester.pump();
-    expect(find.text('K0'), findsNothing);
+    // 无需点击 K1：直接展示百度母类标题行，但母类内部默认收起
     expect(find.text('百度'), findsOneWidget);
     expect(find.text('短期支撑'), findsNothing);
     await tester.tap(find.text('百度'));

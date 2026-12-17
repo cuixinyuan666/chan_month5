@@ -93,9 +93,18 @@ class _IndicatorPickerOverlayState<T> extends State<IndicatorPickerOverlay<T>> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.catalog != widget.catalog) {
       // 取消「勾选指标即缩回父目录」：保留用户已展开的层级/母类，
-      // 仅同步层级集合（丢弃已消失的层级及其母类展开态）；新增层级保持折叠。
+      // 仅同步层级集合（丢弃已消失的层级及其母类展开态）；新增层级自动展开到母类标题行
+      //（与首次打开一致：左侧箭头展开后直接展示 Kn 与各母类标题，母类内部仍默认折叠）。
+      final oldLevels = pickerVisibleLevels<T>(
+        oldWidget.catalog,
+        oldWidget.displayLevelOf,
+        sharedLevelItem: oldWidget.sharedLevelItem,
+      ).toSet();
       final newLevels = _levels.toSet();
       _expandedLevels.removeWhere((l) => !newLevels.contains(l));
+      for (final lv in newLevels) {
+        if (!oldLevels.contains(lv)) _expandedLevels.add(lv);
+      }
       _expandedCategories.removeWhere((key) {
         final lv = int.tryParse(key.split('|').first) ?? -1;
         return !newLevels.contains(lv);
@@ -104,8 +113,10 @@ class _IndicatorPickerOverlayState<T> extends State<IndicatorPickerOverlay<T>> {
   }
 
   void _seedExpanded() {
-    // 层级默认折叠；母类内部也全部默认折叠（2026-12-17 用户明确）。
-    _expandedLevels = {};
+    // 左侧箭头展开主图/副图指标后，直接展示 Kn 层级及其下各母类标题行
+    //（延伸/均线/筹码峰/百度等），无需再点一次 Kn（2026-12-17 用户明确）；
+    // 母类内部默认全部折叠，点母类箭头才展开指标项。
+    _expandedLevels = _levels.toSet();
     _expandedCategories = {};
   }
 

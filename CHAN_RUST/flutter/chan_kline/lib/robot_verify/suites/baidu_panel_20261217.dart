@@ -1,18 +1,23 @@
-/// 百度母类面板 / 配色 / 标记 / 数值专项套件（2026-12-17，晚间修正版）。
+/// 百度母类面板 / 配色 / 标记 / 数值专项套件（2026-12-17，二次修正版）。
 ///
-/// 覆盖本轮改动（用户确认的 4 个 bug 修复 + 标记改版）：
+/// 覆盖本轮改动（用户确认的 4 个 bug 修复）：
 /// - 百度母类六项：短期支撑/短期压力/长期支撑/长期压力/多头止损/空头止损；
+/// - 百度分类下所有指标默认关闭（单图与分窗默认集均不含六项）；
+/// - 指标数值（含百度六项）不再放进顶栏图例：图例只保留图形+名称；
+///   数值改在窗内指标栏（chip 读数条）对应指标名后与面板项右侧显示；
+/// - 左侧箭头展开主图/副图指标后直接展示 Kn 层级及其下各母类标题行
+///   （延伸/均线/筹码峰/百度等），无需再点 Kn；母类内部仍默认折叠；
+/// - 百度指标纳入十字信息（与指标栏同源：当前根及之前最近一组已生效快照）；
 /// - 分窗各层级百度开关互相独立（本地静音只影响本窗），单图与分窗集不再互相镜像；
 /// - 顶部名称条 / 图例顺序与选择面板从上到下一致（层级→母类→层内序），
 ///   分窗里百度并入本层母类末尾、不再前置；
-/// - 图例数值取当前步及之前最近一组已生效快照（不再只在快照对齐那一根才给值）；
-/// - 面板展开：点 Kn 只展开到母类标题行，母类内部默认全部收起，点母类才展开指标项；
 /// - 标记改版：短期空心三角（支撑尖端朝上/压力尖端朝下），长期空心菱形
 ///   （正方形旋转 45°），止损空心点；三角/菱形按朝向那一侧的顶点对齐价位线；
 /// - 配色统一：支撑侧红、压力侧绿。
 import 'dart:ui' show Color;
 
 import 'package:chan_kline/data/crawler_levels.dart';
+import 'package:chan_kline/models/bar_feature_lookup.dart';
 import 'package:chan_kline/models/chart_indicator.dart';
 import 'package:chan_kline/models/math_indicator_config.dart';
 import 'package:chan_kline/widgets/indicator_legend.dart';
@@ -64,13 +69,17 @@ Future<RobotVerifyPhase> runBaiduPanelInProcessPhase() async {
     },
   );
 
-  // ② 默认六项全勾（单图默认集 + 分窗默认集）
+  // ② 默认全部关闭（单图默认集 + 分窗默认集均不含百度六项，但 catalog 仍在）
   final defK0 = defaultMainIndicatorsK0();
   final defSplit = defaultLevelWindowMainIndicators([0, 1, 2]);
   check(
-    'default_all_six_on',
-    baidu.every((b) => defK0.contains(b) && defSplit.contains(b)) &&
-        baidu.every((b) => catalog.contains(b)),
+    'default_all_six_off',
+    baidu.every((b) =>
+        !defK0.contains(b) &&
+        !defSplit.contains(b) &&
+        catalog.contains(b)) &&
+        !defK0.any((e) => e.kind.isBaiduLevel) &&
+        !defSplit.any((e) => e.kind.isBaiduLevel),
     {'defaultMain': defK0.length, 'defaultSplit': defSplit.length},
   );
 
@@ -184,7 +193,7 @@ Future<RobotVerifyPhase> runBaiduPanelInProcessPhase() async {
     {'vertexAnchorOk': anchorOk},
   );
 
-  // ⑦ 图例：组名「百度」，全选六行、只勾两项只列两项，朝向随字段
+  // ⑦ 图例：组名「百度」，全选六行、只勾两项只列两项；只留名称+图形，不含数值，朝向随字段
   final allGroups = buildIndicatorLegends(
     mains: baiduMainIndicators.toSet(),
     subs: const {},
@@ -208,10 +217,13 @@ Future<RobotVerifyPhase> runBaiduPanelInProcessPhase() async {
   final diamonds = allLines
       .where((l) => l.baiduPattern == BaiduLinePattern.hollowDiamond);
   check(
-    'legend_baidu_selected_only_and_direction',
+    'legend_baidu_selected_only_names_and_direction',
     allGroups.length == 1 &&
         allGroups.single.title == '百度' &&
         allLines.length == 6 &&
+        allLines.every((l) => !RegExp(r'\d').hasMatch(l.label)) &&
+        allLines.map((l) => l.label).join('|') ==
+            '短期支撑|短期压力|长期支撑|长期压力|多头止损|空头止损' &&
         partialGroups.length == 1 &&
         partialGroups.single.lines.map((l) => l.label).join('|') ==
             '短期压力|长期支撑' &&
@@ -226,7 +238,7 @@ Future<RobotVerifyPhase> runBaiduPanelInProcessPhase() async {
     },
   );
 
-  // ⑧ 图例数值：取当前步及之前最近一组已生效快照；生效日前为空
+  // ⑧ 数值改在指标栏 / 十字信息：取当前步及之前最近一组已生效快照；生效日前为空
   const csv = '''
 effective_date,crawl_date,short_support,short_resistance,long_support,long_resistance,stop_loss_bull,stop_loss_bear
 2026-12-15,2026-12-14,1.10,1.27,1.10,1.91,1.21,1.02
@@ -242,15 +254,32 @@ effective_date,crawl_date,short_support,short_resistance,long_support,long_resis
   final atFirst = baiduLevelValuesAtBar(rows, bars, 1);
   final carry = baiduLevelValuesAtBar(rows, bars, 2);
   final latest = baiduLevelValuesAtBar(rows, bars, 5);
+  final chipTexts = baiduLevelValueTextsAtBar(rows, bars, 2);
+  final crosshair = baiduCrosshairTooltipRows(
+      rows: rows, barDates: bars, barIdx: 2);
+  final crosshairBefore = baiduCrosshairTooltipRows(
+      rows: rows, barDates: bars, barIdx: 0);
   check(
-    'legend_values_latest_effective_snapshot',
+    'readout_values_and_crosshair_latest_snapshot',
     before.isEmpty &&
         atFirst[BaiduLevelField.shortSupport] == 1.10 &&
         carry[BaiduLevelField.stopLossBear] == 1.02 &&
         latest[BaiduLevelField.shortSupport] == 1.09 &&
         latest[BaiduLevelField.stopLossBear] == 0.97 &&
-        latest.length == 6,
-    {'before': before.length, 'latest': latest.length},
+        latest.length == 6 &&
+        chipTexts[BaiduLevelField.shortSupport] == '1.10' &&
+        chipTexts[BaiduLevelField.stopLossBear] == '1.02' &&
+        chipTexts.length == 6 &&
+        crosshair.length == 6 &&
+        crosshair.any((r) => r.label == '百度短期支撑' && r.value == '【1.10】') &&
+        crosshair.any((r) => r.label == '百度空头止损' && r.value == '【1.02】') &&
+        crosshairBefore.isEmpty,
+    {
+      'before': before.length,
+      'latest': latest.length,
+      'chipTexts': chipTexts.length,
+      'crosshair': crosshair.length,
+    },
   );
 
   // ⑨ 顺序：顶部名称条/图例与面板一致，分窗 K1 窗里百度排在 K1 连线之后（不前置）

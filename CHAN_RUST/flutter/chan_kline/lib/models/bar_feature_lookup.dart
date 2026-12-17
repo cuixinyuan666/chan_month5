@@ -39,6 +39,7 @@ import '../ml/ml_bs_code.dart';
 import 'divergence_algo.dart';
 import 'math_indicator_config.dart';
 import 'zs_frame.dart';
+import '../data/crawler_levels.dart';
 
 /// 节奏名 "0-1" → 1、"1-0" → 10（ML 数值；tooltip 仍用原 label）
 int _stepRhythmLabelToInt(String? label) {
@@ -123,6 +124,27 @@ List<CrosshairTooltipRow> crosshairRowsForLevel(
     ...blocks[0],
     const CrosshairTooltipRow.separator(),
     ...blocks[blockIdx],
+  ];
+}
+
+/// 十字信息里的百度读数行（2026-12-17 用户明确：百度指标必须纳入十字信息）。
+/// 与指标栏读数同源：取当前十字所在根及之前最近一组已生效快照；
+/// 生效日前无快照返回空表（不占行、不偷看未来）。
+List<CrosshairTooltipRow> baiduCrosshairTooltipRows({
+  required List<BaiduLevelRow> rows,
+  required List<DateTime> barDates,
+  required int barIdx,
+}) {
+  if (rows.isEmpty || barDates.isEmpty || barIdx < 0) return const [];
+  final texts = baiduLevelValueTextsAtBar(rows, barDates, barIdx);
+  if (texts.isEmpty) return const [];
+  return [
+    for (final f in BaiduLevelField.values)
+      if (texts[f] != null)
+        CrosshairTooltipRow.kv(
+          '百度${f.label}',
+          CrosshairTooltipRow.boxNum(texts[f]),
+        ),
   ];
 }
 
@@ -1408,6 +1430,7 @@ class BarFeatureLookup {
     Set<SubChartIndicator> subIndicators = const {},
     List<ProfilePeakRow> chipPeaks = const [],
     List<ProfilePeakRow> tickPeaks = const [],
+    List<CrosshairTooltipRow> baiduRows = const [],
   }) {
     final row = byIdx[idx];
     if (row == null) return const [];
@@ -1502,6 +1525,7 @@ class BarFeatureLookup {
         tickPeakRows,
         k0Merge,
         zsAfterK0,
+        baiduRows,
         k0Cats.fxExtra,
         k0Cats.bs,
         k0Cats.divergence,

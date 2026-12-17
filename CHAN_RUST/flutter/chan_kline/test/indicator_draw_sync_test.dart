@@ -26,7 +26,7 @@ void main() {
     expect(drawn.contains(const MainChartIndicator.boll(0)), isFalse);
   });
 
-  test('层级分窗默认每个窗勾本层 Kn、合并与连线 + 百度母类六项（各窗独立开关），其余主图指标全不启用', () {
+  test('层级分窗默认每个窗勾本层 Kn、合并与连线，百度六项与其余主图指标全不默认启用', () {
     final mains = defaultLevelWindowMainIndicators(const [0, 1, 3, 5]);
     expect(mains, <MainChartIndicator>{
       const MainChartIndicator.kn(0),
@@ -41,14 +41,10 @@ void main() {
       const MainChartIndicator.kn(5),
       const MainChartIndicator.combine(5),
       const MainChartIndicator.line(5),
-      const MainChartIndicator.baiduShortSupport(0),
-      const MainChartIndicator.baiduShortResistance(0),
-      const MainChartIndicator.baiduLongSupport(0),
-      const MainChartIndicator.baiduLongResistance(0),
-      const MainChartIndicator.baiduStopLossBull(0),
-      const MainChartIndicator.baiduStopLossBear(0),
     });
     expect(mains.contains(const MainChartIndicator.zs(0)), isFalse);
+    expect(mains.any((e) => e.kind.isBaiduLevel), isFalse,
+        reason: '2026-12-17 用户明确：百度分类下所有指标默认关闭');
   });
 
   test('分窗空勾选只兜底本层 Kn，不自动补合并/中枢/连线', () {

@@ -1984,11 +1984,58 @@ class _KlineChartState extends State<KlineChart> {
   }
 
   /// 某一根的完整行（含层过滤）：单图聚合全部层级，分窗只留本层。
+  /// 百度读数跨层显示：单图随 K0 块输出；分窗在层过滤后追加到本窗信息末尾。
   List<CrosshairTooltipRow> _tooltipRowsAt(int barIdx) {
     final rows = _tooltipRowsAllLevels(barIdx);
     final lv = widget.displayLevel;
-    if (lv != null) return crosshairRowsForLevel(rows, lv);
-    return rows;
+    if (lv == null) return rows;
+    final filtered = crosshairRowsForLevel(rows, lv);
+    final baidu = _baiduCrosshairRowsAt(barIdx);
+    if (baidu.isEmpty) return filtered;
+    return [
+      ...filtered,
+      const CrosshairTooltipRow.starSeparator(),
+      ...baidu,
+    ];
+  }
+
+  List<DateTime> _baiduBarDates() => [
+    for (final b in widget.bars)
+      DateTime.fromMillisecondsSinceEpoch(b.timeMs).copyWith(
+        hour: 0,
+        minute: 0,
+        second: 0,
+        millisecond: 0,
+        microsecond: 0,
+      ),
+  ];
+
+  /// 十字信息里的百度六项读数（当前十字所在根及之前最近一组已生效快照）。
+  List<CrosshairTooltipRow> _baiduCrosshairRowsAt(int barIdx) {
+    if (widget.baiduLevels.isEmpty || widget.bars.isEmpty) return const [];
+    final i = barIdx.clamp(0, widget.bars.length - 1);
+    return baiduCrosshairTooltipRows(
+      rows: widget.baiduLevels,
+      barDates: _baiduBarDates(),
+      barIdx: i,
+    );
+  }
+
+  /// 指标栏（窗内读数条）百度六项数值：十字线当步 / 冻结根 / 否则末根；
+  /// 与十字信息、图例旧口径同源（当前显示根及之前最近一组已生效快照）。
+  Map<BaiduLevelField, String> _baiduReadoutTexts() {
+    if (widget.baiduLevels.isEmpty || widget.bars.isEmpty) return const {};
+    final frozenBar = _crosshairFrozen ? _frozenBarIdx : null;
+    final barIdx = frozenBar ??
+        ((_crosshairEnabled && _crosshairBarIdx != null)
+            ? _crosshairBarIdx!
+            : widget.bars.length - 1);
+    final i = barIdx.clamp(0, widget.bars.length - 1);
+    return baiduLevelValueTextsAtBar(
+      widget.baiduLevels,
+      _baiduBarDates(),
+      i,
+    );
   }
 
   List<CrosshairTooltipRow> _tooltipRowsAllLevels(int barIdx) {
@@ -2112,6 +2159,9 @@ class _KlineChartState extends State<KlineChart> {
       subIndicators: allSubs,
       chipPeaks: chipPeaks,
       tickPeaks: tickPeaks,
+      baiduRows: widget.displayLevel == null
+          ? _baiduCrosshairRowsAt(barIdx)
+          : const [],
     );
     return out;
   }
@@ -2922,6 +2972,7 @@ class _KlineChartState extends State<KlineChart> {
     }
     final isMain = _pickerPane == _IndicatorPickerPane.main;
     if (isMain) {
+      final mainBaiduValues = _baiduReadoutTexts();
       return IndicatorPickerOverlay<MainChartIndicator>(
         key: const ValueKey('main-indicator-picker'),
         title: widget.displayLevel == null ? '主图指标' : '主图指标（K${widget.displayLevel}）',
@@ -2934,6 +2985,11 @@ class _KlineChartState extends State<KlineChart> {
         categoryLabelOf: (e) => e.kind.categoryLabel,
         categoryOrderOf: (e) => e.kind.categoryOrder,
         itemOrderOf: (e) => e.kindOrderInLevel,
+        // 百度数值在指标面板项右侧与窗内指标栏同步显示（不再放顶栏图例）。
+        valueTextOf: (e) {
+          final f = e.kind.baiduField;
+          return f == null ? null : mainBaiduValues[f];
+        },
         // 分窗各层窗口：百度母类六项并入本层区块（面板结构各层统一）;
         // 单图集成：百度自然挂在 K0 层下，不跨层重复。
         sharedLevelItem: widget.displayLevel == null
@@ -3175,12 +3231,18 @@ class _KlineChartState extends State<KlineChart> {
             b,
             windowLevel: widget.displayLevel,
           ));
+    // 百度六项数值挂在指标栏对应 chip 的 valueText 上（2026-12-17 用户明确：
+    // 数值不再进顶栏图例，改在指标栏对应指标名后显示）。
+    final baiduValues = _baiduReadoutTexts();
     return [
       for (final e in list)
         IndicatorChipEntry(
           label: e.label,
           displayLevel: e.displayLevel,
           muted: _mutedMains.contains(e),
+          valueText: e.kind.baiduField == null
+              ? null
+              : baiduValues[e.kind.baiduField],
           onTapToggle: () => _toggleMuteMain(e),
         ),
     ];
@@ -6332,7 +6394,8 @@ class _KlineCompositePainter extends CustomPainter {
   /// 主图 Kn均线（kn=显示层；收盘价滑窗 MEAN）。
 
   /// 百度母类标记（爬虫）：防未来对齐见 crawler_levels.dart。
-  /// 绘图区不画文字（名称/数值在顶部图例）；每组快照只在对齐到的
+  /// 绘图区不画文字；数值在窗内指标栏对应指标名后显示（顶栏图例只留图形+名称，
+  /// 十字信息含百度读数）。每组快照只在对齐到的
   /// 那根 K 槽位内画标记，无数据不画、不连线、不向未来延伸。
   /// [fields] 为当前已勾选的百度指标字段（六选若干）。
   void _drawBaiduLevels(

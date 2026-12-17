@@ -202,7 +202,6 @@ List<IndicatorLegendGroup> buildIndicatorLegends({
   required Set<SubChartIndicator> subs,
   required MathIndicatorConfig mathConfig,
   Map<int, List<StepRhythmLinePoint>> stepRhythmByKn = const {},
-  Map<BaiduLevelField, double> baiduValues = const {},
 }) {
   final out = <IndicatorLegendGroup>[];
 
@@ -248,11 +247,11 @@ List<IndicatorLegendGroup> buildIndicatorLegends({
         if (!baiduLegendAdded && baiduFields.isNotEmpty) {
           baiduLegendAdded = true;
           out.add(IndicatorLegendGroup('百度', [
+            // 图例只保留图形 + 名称；数值改在窗内指标栏对应指标名后显示
+            // （2026-12-17 用户明确）。
             for (final f in baiduFields)
               LegendLine(
-                  baiduValues[f] == null
-                      ? f.label
-                      : '${f.label} ${baiduValues[f]!.toStringAsFixed(2)}',
+                  f.label,
                   color: BaiduLevelStyle.colorOf(f),
                   baiduPattern: BaiduLevelStyle.patternOf(f),
                   baiduPointsUp: BaiduLevelStyle.pointsUp(f),

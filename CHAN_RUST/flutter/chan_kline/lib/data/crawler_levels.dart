@@ -137,7 +137,7 @@ List<BaiduLevelSegment> baiduLevelSegments({
   return out;
 }
 
-/// 当前步图例数值（2026-12-17 修正）：取当前步及之前最近一组已生效快照的数值，
+/// 当前读数（2026-12-17 修正）：取当前步及之前最近一组已生效快照的数值，
 /// 不再只在「步进恰好停在快照对齐根」那一步才给值（那会让绝大多数步只剩名称、缺数值）。
 /// 防未来不变：只认对齐根 <= 当步的快照，未到生效日的组不取。
 Map<BaiduLevelField, double> baiduLevelValuesAtBar(
@@ -154,6 +154,22 @@ Map<BaiduLevelField, double> baiduLevelValuesAtBar(
   return {
     for (final f in BaiduLevelField.values)
       if (cur.valueOf(f) != null) f: cur.valueOf(f)!,
+  };
+}
+
+/// 指标栏读数文本（2026-12-17 用户明确：数值不进顶栏图例，改在指标栏对应指标名后显示）：
+/// 与 [baiduLevelValuesAtBar] 同源（当前步及之前最近一组已生效快照），统一保留两位小数。
+Map<BaiduLevelField, String> baiduLevelValueTextsAtBar(
+  List<BaiduLevelRow> rows,
+  List<DateTime> barDates,
+  int stepBarIdx, {
+  int fractionDigits = 2,
+}) {
+  final values = baiduLevelValuesAtBar(rows, barDates, stepBarIdx);
+  if (values.isEmpty) return const {};
+  return {
+    for (final e in values.entries)
+      e.key: e.value.toStringAsFixed(fractionDigits),
   };
 }
 

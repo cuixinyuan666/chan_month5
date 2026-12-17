@@ -5225,20 +5225,6 @@ class _KlineHomePageState extends State<KlineHomePage>
       subs: _splitActive ? _sessionSplitSubIndicators : _sessionSubIndicators,
       mathConfig: _mathIndicatorConfig,
       stepRhythmByKn: _stepFreeze.stepRhythmHistoryByKn,
-      baiduValues: (_stepIdx >= 0 && _stepIdx < _allBars.length)
-          ? baiduLevelValuesAtBar(
-              CrawlerLevelsStore.load(_dataRoot, _selectedCode ?? ''),
-              [
-                for (final b in _allBars)
-                  DateTime.fromMillisecondsSinceEpoch(b.timeMs).copyWith(
-                      hour: 0,
-                      minute: 0,
-                      second: 0,
-                      millisecond: 0,
-                      microsecond: 0),
-              ],
-              _stepIdx)
-          : const {},
     );
     if (groups.isEmpty) return const SizedBox.shrink();
     return IndicatorLegendStrip(groups: groups);

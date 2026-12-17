@@ -110,15 +110,15 @@ effective_date,crawl_date,short_support,short_resistance,long_support,long_resis
     mains: baiduMainIndicators.toSet(),
     subs: const {},
     mathConfig: const MathIndicatorConfig(),
-    baiduValues: baiduLevelValuesAtBar(rows, bars, bars.indexOf(DateTime(2026, 12, 16))),
   );
   check(
-    'legend_six_lines_with_values',
+    'legend_six_names_no_values',
     legendGroups.length == 1 &&
         legendGroups.single.title == '百度' &&
         legendGroups.single.lines.length == 6 &&
-        legendGroups.single.lines.any((l) => l.label == '短期压力 1.27') &&
-        legendGroups.single.lines.any((l) => l.label == '多头止损 1.24'),
+        legendGroups.single.lines.any((l) => l.label == '短期压力') &&
+        legendGroups.single.lines.any((l) => l.label == '多头止损') &&
+        legendGroups.single.lines.every((l) => !RegExp(r'\d').hasMatch(l.label)),
     {
       'lines': legendGroups.isEmpty
           ? 0
@@ -168,10 +168,10 @@ effective_date,crawl_date,short_support,short_resistance,long_support,long_resis
     {'levels': [0, 1, 2]},
   );
   check(
-    'catalog_and_default_on',
+    'catalog_present_and_default_off',
     baiduMainIndicators.every((b) =>
         buildMainIndicatorCatalog(1).contains(b) &&
-        defaultMainIndicatorsK0().contains(b)),
+        !defaultMainIndicatorsK0().contains(b)),
     {'labels': baiduMainIndicators.map((e) => e.label).toList()},
   );
 
