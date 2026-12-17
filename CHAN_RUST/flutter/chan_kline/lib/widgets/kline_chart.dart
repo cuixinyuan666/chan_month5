@@ -45,6 +45,7 @@ import '../data/crawler_levels.dart';
 import '../data/crawler_margin.dart';
 import '../data/crawler_billboard.dart';
 import '../data/crawler_baidu.dart';
+import '../data/crawler_marker_columns.dart';
 import '../models/divergence_algo.dart';
 import '../models/math_indicator_config.dart';
 import '../compute/level_unit_bar_view_compute.dart';
@@ -2101,16 +2102,32 @@ class _KlineChartState extends State<KlineChart> {
     ];
   }
 
-  List<DateTime> _baiduBarDates() => [
-    for (final b in widget.bars)
-      DateTime.fromMillisecondsSinceEpoch(b.timeMs).copyWith(
-        hour: 0,
-        minute: 0,
-        second: 0,
-        millisecond: 0,
-        microsecond: 0,
-      ),
-  ];
+  // 读数/十字共用日期表缓存：按 bars 签名失效，避免每次重建逐根 copyWith。
+  List<DateTime>? _baiduBarDatesCache;
+  (int, int, int, int)? _baiduBarDatesSig;
+
+  List<DateTime> _baiduBarDates() {
+    final b = widget.bars;
+    final sig = b.isEmpty
+        ? (0, 0, 0, 0)
+        : (b.length, b.first.timeMs, b.last.timeMs, b.last.idx);
+    if (_baiduBarDatesCache != null && _baiduBarDatesSig == sig) {
+      return _baiduBarDatesCache!;
+    }
+    final dates = [
+      for (final bar in widget.bars)
+        DateTime.fromMillisecondsSinceEpoch(bar.timeMs).copyWith(
+          hour: 0,
+          minute: 0,
+          second: 0,
+          millisecond: 0,
+          microsecond: 0,
+        ),
+    ];
+    _baiduBarDatesCache = dates;
+    _baiduBarDatesSig = sig;
+    return dates;
+  }
 
   /// 十字信息里的百度六项读数（当前十字所在根及之前最近一组已生效快照）。
   List<CrosshairTooltipRow> _baiduCrosshairRowsAt(int barIdx) {
@@ -2222,14 +2239,28 @@ class _KlineChartState extends State<KlineChart> {
     return barIdx.clamp(0, widget.bars.length - 1);
   }
 
+  int? _baiduAllReadoutIdx;
+  List<BaiduSeriesRow>? _baiduAllReadoutSeries;
+  List<DateTime>? _baiduAllReadoutDates;
+  Map<BaiduField, String> _baiduAllReadoutCache = const {};
+
   /// 指标栏百度全部字段数值（目标价+副图四十项）：最近已生效快照。
+  /// 主图/副图图例同帧各调一次，按当前根缓存结果避免重复扫描。
   Map<BaiduField, String> _baiduAllReadoutTexts() {
     if (widget.baiduSeries.isEmpty || widget.bars.isEmpty) return const {};
-    return baiduValueTextsAtBar(
-      widget.baiduSeries,
-      _baiduBarDates(),
-      _readoutBarIdx(),
-    );
+    final idx = _readoutBarIdx();
+    final dates = _baiduBarDates();
+    if (_baiduAllReadoutIdx == idx &&
+        identical(_baiduAllReadoutSeries, widget.baiduSeries) &&
+        identical(_baiduAllReadoutDates, dates)) {
+      return _baiduAllReadoutCache;
+    }
+    final texts = baiduValueTextsAtBar(widget.baiduSeries, dates, idx);
+    _baiduAllReadoutIdx = idx;
+    _baiduAllReadoutSeries = widget.baiduSeries;
+    _baiduAllReadoutDates = dates;
+    _baiduAllReadoutCache = texts;
+    return texts;
   }
 
   /// 指标栏百度技术事件四类数值：每类最近已生效事件方向+名称。
@@ -3187,10 +3218,6 @@ class _KlineChartState extends State<KlineChart> {
     }
     final isMain = _pickerPane == _IndicatorPickerPane.main;
     if (isMain) {
-      final mainBaiduValues = _baiduReadoutTexts();
-      final mainBillboardValues = _billboardReadoutTexts();
-      final mainBaiduAllValues = _baiduAllReadoutTexts();
-      final mainBaiduEventValues = _baiduEventReadoutTexts();
       return IndicatorPickerOverlay<MainChartIndicator>(
         key: const ValueKey('main-indicator-picker'),
         title: widget.displayLevel == null ? '主图指标' : '主图指标（K${widget.displayLevel}）',
@@ -3202,29 +3229,18 @@ class _KlineChartState extends State<KlineChart> {
         displayLevelOf: (e) => e.displayLevel,
         categoryLabelOf: (e) => e.kind.categoryLabel,
         categoryOrderOf: (e) => e.kind.categoryOrder,
+        subCategoryLabelOf: (e) => e.kind.subCategoryLabel,
+        subCategoryOrderOf: (e) => e.kind.subCategoryOrder,
         itemOrderOf: (e) => e.kindOrderInLevel,
-        // 百度/龙虎榜数值在指标面板项右侧与窗内指标栏同步显示（不放顶栏图例）。
-        valueTextOf: (e) {
-          final f = e.kind.baiduField;
-          if (f != null) return mainBaiduValues[f];
-          final t = e.kind.baiduTargetField;
-          if (t != null) return mainBaiduAllValues[t];
-          final ev = e.kind.baiduEventCategory;
-          if (ev != null) return mainBaiduEventValues[ev];
-          final c = e.kind.billboardCategory;
-          return c == null ? null : mainBillboardValues[c];
-        },
-        // 分窗各层窗口：百度六项/龙虎榜五项并入本层区块（面板结构各层统一）;
-        // 单图集成：两类自然挂在 K0 层下，不跨层重复。
+        // 百度/龙虎榜数值只放窗内指标栏与十字；选择面板只显示指标名称，不带变量值。
+        // 分窗各层窗口：百度母类各项并入本层区块（面板结构各层统一）;
+        // 单图集成：百度母类自然挂在 K0 层下，不跨层重复。
         sharedLevelItem: widget.displayLevel == null
             ? null
             : (e) => e.kind.isBaiduLocal || e.kind.isBillboard,
         onClose: _closeIndicatorPicker,
       );
     }
-    final subValues = _subChipValueByInd();
-    final marginValues = _marginReadoutTexts();
-    final baiduSubValues = _baiduAllReadoutTexts();
     return IndicatorPickerOverlay<SubChartIndicator>(
       key: const ValueKey('sub-indicator-picker'),
       title: widget.displayLevel == null ? '副图指标' : '副图指标（K${widget.displayLevel}）',
@@ -3236,14 +3252,10 @@ class _KlineChartState extends State<KlineChart> {
       displayLevelOf: (e) => e.displayLevel,
       categoryLabelOf: (e) => e.kind.categoryLabel,
       categoryOrderOf: (e) => e.kind.categoryOrder,
+      subCategoryLabelOf: (e) => e.kind.subCategoryLabel,
+      subCategoryOrderOf: (e) => e.kind.subCategoryOrder,
       itemOrderOf: subIndicatorPickerOrder,
-      // 两融数值在指标面板项右侧与窗内指标栏同步显示（不再放顶栏图例）。
-      valueTextOf: (e) {
-        final f = e.kind.marginField;
-        if (f != null) return marginValues[f];
-        final b = e.kind.baiduSubField;
-        return b == null ? subValues[e] : baiduSubValues[b];
-      },
+      // 两融/百度数值只放窗内指标栏与十字；选择面板只显示指标名称，不带变量值。
       // 分窗各层窗口：两融母类三项并入本层区块（面板结构各层统一）；
       // 单图集成：两融自然挂在 K0 层下，不跨层重复。
       sharedLevelItem: widget.displayLevel == null
@@ -5080,46 +5092,11 @@ class _KlineCompositePainter extends CustomPainter {
           );
         }
       }
-      // 百度母类：六项各自独立勾选，按已勾选的字段集合一次画完
-      // （同价多标记仍需同槽分列错位，不能逐项各画一次）。
-      final baiduFields = <BaiduLevelField>{
-        for (final ind in mainIndicators)
-          if (ind.kind.baiduField != null) ind.kind.baiduField!,
-      };
-      if (baiduFields.isNotEmpty) {
-        _drawBaiduLevels(canvas, size.width, plotTop, plotH, slotW, baiduFields);
-      }
-      // 龙虎榜母类：五项各自独立勾选，按已开启类别集合一次画完
-      // （同根多事件横向错开+纵向叠层，不能逐项各画一次）。
-      final billboardCategories = <BillboardCategory>{
-        for (final ind in mainIndicators)
-          if (ind.kind.billboardCategory != null) ind.kind.billboardCategory!,
-      };
-      if (billboardCategories.isNotEmpty) {
-        _drawBillboardMarkers(
-            canvas, size.width, plotTop, plotH, slotW, billboardCategories);
-      }
-      // 百度目标价三项：空心五角星价格标记（快照孤立点，不连假线；
-      // 同价多标记槽内分列错位，一次画完）。
-      final baiduTargetFields = <BaiduField>{
-        for (final ind in mainIndicators)
-          if (ind.kind.baiduTargetField != null) ind.kind.baiduTargetField!,
-      };
-      if (baiduTargetFields.isNotEmpty) {
-        _drawBaiduTargetMarkers(
-            canvas, size.width, plotTop, plotH, slotW, baiduTargetFields);
-      }
-      // 百度技术事件四类：形状分类型、颜色分方向（看涨红贴最低价下方/
-      // 看跌绿贴最高价上方/其他灰），同根多事件横向错开+纵向叠层。
-      final baiduEventCategories = <BaiduEventCategory>{
-        for (final ind in mainIndicators)
-          if (ind.kind.baiduEventCategory != null)
-            ind.kind.baiduEventCategory!,
-      };
-      if (baiduEventCategories.isNotEmpty) {
-        _drawBaiduEventMarkers(
-            canvas, size.width, plotTop, plotH, slotW, baiduEventCategories);
-      }
+      // 爬虫主图四类标记（百度价位 / 龙虎榜 / 目标价 / 技术事件）：
+      // 一次算完 + 共享每根 K 的槽位列布局（同根多类互不重叠），
+      // 日期表/步进位走 painter 缓存，不再每类各建一遍。
+      _drawCrawlerMainMarkers(
+          canvas, size.width, plotTop, plotH, slotW, mainIndicators);
     }
     if (chanDraw && strategySignals.isNotEmpty) {
       // 策略买/卖与蜡烛同一套柱心，平移时跟 K 线走（不再单独一层 overlay）
@@ -6848,242 +6825,378 @@ class _KlineCompositePainter extends CustomPainter {
 
   /// 主图 Kn均线（kn=显示层；收盘价滑窗 MEAN）。
 
-  /// 百度母类标记（爬虫）：防未来对齐见 crawler_levels.dart。
-  /// 绘图区不画文字；数值在窗内指标栏对应指标名后显示（顶栏图例只留图形+名称，
-  /// 十字信息含百度读数）。每组快照只在对齐到的
-  /// 那根 K 槽位内画标记，无数据不画、不连线、不向未来延伸。
-  /// [fields] 为当前已勾选的百度指标字段（六选若干）。
-  void _drawBaiduLevels(
-    Canvas canvas,
-    double w,
-    double plotTop,
-    double plotH,
-    double slotW,
-    Set<BaiduLevelField> fields,
-  ) {
-    if (bars.isEmpty || baiduLevels.isEmpty || fields.isEmpty) return;
-    final barDates = [
-      for (final b in bars)
-        DateTime.fromMillisecondsSinceEpoch(b.timeMs).copyWith(
-          hour: 0, minute: 0, second: 0, millisecond: 0, microsecond: 0),
-    ];
-    var stepPos = bars.length - 1;
-    if (stepIdx >= 0) {
-      final i = bars.indexWhere((b) => b.idx == stepIdx);
-      if (i >= 0) stepPos = i;
-    }
-    if (segAsOf != null) {
-      final i = bars.lastIndexWhere((b) => b.idx <= segAsOf!);
-      if (i >= 0 && i < stepPos) stepPos = i;
-    }
-    final segs = baiduLevelSegments(
-      rows: baiduLevels,
-      barDates: barDates,
-      stepBarIdx: stepPos,
-    ).where((s) => fields.contains(s.field)).toList();
-    // 标记绘制：短期空心三角（支撑尖端朝上、压力尖端朝下）、长期空心菱形
-    // （正方形旋转 45°）、止损空心点。同价多标记槽内水平分列错位，互不遮挡
-    // （布局见 baiduMarkerLayout）。顶点对齐价位（2026-12-17 用户明确）：
-    // 三角/菱形用朝向那一侧的顶点贴住价位线，止损空心点圆心贴价位线。
-    for (final m in baiduMarkerLayout(segs, slotW)) {
-      final seg = m.segment;
-      final y = priceRange.yOf(seg.price, plotTop, plotH);
-      if (y < plotTop - 6 || y > plotTop + plotH + 6) continue;
-      final x1 = _barCenterX(bars[seg.startBarIdx].idx, w, slotW) - slotW / 2;
-      final cx = x1 + slotW * m.centerFraction;
-      final r = m.radius;
-      final paint = Paint()
-        ..color = BaiduLevelStyle.colorOf(seg.field)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = BaiduLevelStyle.markerStrokeWidth
-        ..strokeJoin = StrokeJoin.round;
-      // 与图例小样共用同一套图形与顶点对齐路径（crawler_levels.dart）。
-      canvas.drawPath(baiduMarkerPath(seg.field, cx, y, r), paint);
-    }
-  }
-
-  /// 龙虎榜母类事件标记（爬虫）：防未来对齐见 crawler_billboard.dart。
-  /// 绘图区不画文字；数值在窗内指标栏对应指标名后显示（顶栏图例只留
-  /// 图形+名称，十字信息含龙虎榜读数）。有事件才画、无数据不连线：
-  /// 每条事件只落在 effective_date 对齐的第一根 K，净买入画在该 K
-  /// 最低价下方（红）、净卖出画在最高价上方（绿）、净额为零灰色在下方；
-  /// 形状分类型（涨幅三角/跌幅倒三角/振幅菱形/换手圆点/其他方块），
-  /// 顶点/边贴价位；同根多事件横向错开+纵向叠层（billboardMarkerLayout）。
-  /// [categories] 为当前已勾选的龙虎榜类别（五选若干）。
-  void _drawBillboardMarkers(
-    Canvas canvas,
-    double w,
-    double plotTop,
-    double plotH,
-    double slotW,
-    Set<BillboardCategory> categories,
-  ) {
-    if (bars.isEmpty || billboardRows.isEmpty || categories.isEmpty) return;
-    final barDates = [
-      for (final b in bars)
-        DateTime.fromMillisecondsSinceEpoch(b.timeMs).copyWith(
-          hour: 0, minute: 0, second: 0, millisecond: 0, microsecond: 0),
-    ];
-    var stepPos = bars.length - 1;
-    if (stepIdx >= 0) {
-      final i = bars.indexWhere((b) => b.idx == stepIdx);
-      if (i >= 0) stepPos = i;
-    }
-    if (segAsOf != null) {
-      final i = bars.lastIndexWhere((b) => b.idx <= segAsOf!);
-      if (i >= 0 && i < stepPos) stepPos = i;
-    }
-    final events = billboardEventsByBar(
-      rows: billboardRows,
-      barDates: barDates,
-      stepBarIdx: stepPos,
-      categories: categories,
-    );
-    for (final m in billboardMarkerLayout(events, slotW)) {
-      final bar = bars[m.barIdx];
-      final anchorPrice = m.below ? bar.low : bar.high;
-      final anchorY = priceRange.yOf(anchorPrice, plotTop, plotH) +
-          (m.below ? m.layerOffset : -m.layerOffset);
-      if (anchorY < plotTop - 14 || anchorY > plotTop + plotH + 14) continue;
-      final x1 = _barCenterX(bar.idx, w, slotW) - slotW / 2;
-      final cx = x1 + slotW * m.centerFraction;
-      final path = billboardMarkerPath(
-        m.row.category,
-        cx,
-        anchorY,
-        m.radius,
-        below: m.below,
+  /// 爬虫主图四类标记统一入口（百度价位 / 龙虎榜 / 目标价 / 技术事件）：
+    /// 四类都只画在对齐到的 K 槽位，无数据不画、不连线；同一根 K 上同时
+    /// 出现多类标记时按标记总数共享槽宽等分列（见 crawler_marker_columns.dart），
+    /// 类内再各自分列/叠层，避免各类都挤槽中心互相盖住。
+    /// 日期表/步进位走 painter 缓存，一次 paint 只算一遍。
+    void _drawCrawlerMainMarkers(
+      Canvas canvas,
+      double w,
+      double plotTop,
+      double plotH,
+      double slotW,
+      Set<MainChartIndicator> indicators,
+    ) {
+      if (bars.isEmpty || indicators.isEmpty) return;
+      final levelFields = <BaiduLevelField>{
+        for (final ind in indicators)
+          if (ind.kind.baiduField != null) ind.kind.baiduField!,
+      };
+      final billboardCategories = <BillboardCategory>{
+        for (final ind in indicators)
+          if (ind.kind.billboardCategory != null) ind.kind.billboardCategory!,
+      };
+      final targetFields = <BaiduField>{
+        for (final ind in indicators)
+          if (ind.kind.baiduTargetField != null) ind.kind.baiduTargetField!,
+      };
+      final eventCategories = <BaiduEventCategory>{
+        for (final ind in indicators)
+          if (ind.kind.baiduEventCategory != null) ind.kind.baiduEventCategory!,
+      };
+      if (levelFields.isEmpty &&
+          billboardCategories.isEmpty &&
+          targetFields.isEmpty &&
+          eventCategories.isEmpty) {
+        return;
+      }
+      final barDates = _crawlerBarDates();
+      final stepPos = _crawlerStepPos();
+      final segs = (baiduLevels.isEmpty || levelFields.isEmpty)
+          ? const <BaiduLevelSegment>[]
+          : baiduLevelSegments(
+              rows: baiduLevels,
+              barDates: barDates,
+              stepBarIdx: stepPos,
+            ).where((s) => levelFields.contains(s.field)).toList();
+      final billByBar = (billboardRows.isEmpty || billboardCategories.isEmpty)
+          ? const <int, List<BillboardRow>>{}
+          : billboardEventsByBar(
+              rows: billboardRows,
+              barDates: barDates,
+              stepBarIdx: stepPos,
+              categories: billboardCategories,
+            );
+      final targetMarks = (baiduSeries.isEmpty || targetFields.isEmpty)
+          ? const <BaiduTargetMark>[]
+          : baiduTargetMarks(
+              rows: baiduSeries,
+              barDates: barDates,
+              stepBarIdx: stepPos,
+              fields: targetFields,
+            );
+      final eventByBar = (baiduEvents.isEmpty || eventCategories.isEmpty)
+          ? const <int, List<BaiduEventRow>>{}
+          : baiduEventsByBar(
+              rows: baiduEvents,
+              barDates: barDates,
+              stepBarIdx: stepPos,
+              categories: eventCategories,
+            );
+      if (segs.isEmpty &&
+          billByBar.isEmpty &&
+          targetMarks.isEmpty &&
+          eventByBar.isEmpty) {
+        return;
+      }
+      final levelCounts = <int, int>{};
+      for (final s in segs) {
+        levelCounts[s.startBarIdx] = (levelCounts[s.startBarIdx] ?? 0) + 1;
+      }
+      final targetCounts = <int, int>{};
+      for (final m in targetMarks) {
+        targetCounts[m.barIdx] = (targetCounts[m.barIdx] ?? 0) + 1;
+      }
+      final columns = buildCrawlerMarkerColumns(
+        baiduLevels: levelCounts,
+        billboard: {for (final e in billByBar.entries) e.key: e.value.length},
+        baiduTargets: targetCounts,
+        baiduEvents: {for (final e in eventByBar.entries) e.key: e.value.length},
       );
-      final color = BillboardStyle.colorOfNet(m.row.netAmt);
-      canvas.drawPath(
-        path,
-        Paint()
-          ..color = color
-          ..style = PaintingStyle.fill,
+      if (segs.isNotEmpty) {
+        _paintBaiduLevelMarkers(
+            canvas, w, plotTop, plotH, slotW, segs, columns);
+      }
+      if (billByBar.isNotEmpty) {
+        _paintBillboardMarkers(
+            canvas, w, plotTop, plotH, slotW, billByBar, columns);
+      }
+      if (targetMarks.isNotEmpty) {
+        _paintBaiduTargetMarkers(
+            canvas, w, plotTop, plotH, slotW, targetMarks, columns);
+      }
+      if (eventByBar.isNotEmpty) {
+        _paintBaiduEventMarkers(
+            canvas, w, plotTop, plotH, slotW, eventByBar, columns);
+      }
+    }
+  
+    /// 百度母类价位标记（爬虫）：防未来对齐见 crawler_levels.dart。
+    /// 绘图区不画文字；数值在窗内指标栏对应指标名后显示（顶栏图例只留图形+名称，
+    /// 十字信息含百度读数）。每组快照只在对齐到的那根 K 槽位内画标记，
+    /// 无数据不画、不连线、不向未来延伸。
+    void _paintBaiduLevelMarkers(
+      Canvas canvas,
+      double w,
+      double plotTop,
+      double plotH,
+      double slotW,
+      List<BaiduLevelSegment> segs,
+      CrawlerMarkerColumns columns,
+    ) {
+      final layouts = baiduMarkerLayout(
+        segs,
+        slotW,
+        slotWAt: (barIdx) =>
+            slotW * columns.spanOf(barIdx, CrawlerMarkerFamily.baiduLevels).width,
       );
-      // 同色描边加深轮廓，叠层/分列相邻时形状各自可辨。
-      canvas.drawPath(
-        path,
-        Paint()
-          ..color = color
+      // 标记绘制：短期空心三角、长期空心菱形、止损空心点；顶点对齐价位。
+      for (final m in layouts) {
+        final seg = m.segment;
+        final y = priceRange.yOf(seg.price, plotTop, plotH);
+        if (y < plotTop - 6 || y > plotTop + plotH + 6) continue;
+        final span = columns.spanOf(seg.startBarIdx, CrawlerMarkerFamily.baiduLevels);
+        final x1 = _barCenterX(bars[seg.startBarIdx].idx, w, slotW) - slotW / 2;
+        final segW = slotW * span.width;
+        final cx = x1 + slotW * span.start + segW * m.centerFraction;
+        final r = m.radius;
+        final paint = Paint()
+          ..color = BaiduLevelStyle.colorOf(seg.field)
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.0
-          ..strokeJoin = StrokeJoin.round,
+          ..strokeWidth = BaiduLevelStyle.markerStrokeWidth
+          ..strokeJoin = StrokeJoin.round;
+        // 与图例小样共用同一套图形与顶点对齐路径（crawler_levels.dart）。
+        canvas.drawPath(baiduMarkerPath(seg.field, cx, y, r), paint);
+      }
+    }
+  
+    /// 龙虎榜母类事件标记（爬虫）：防未来对齐见 crawler_billboard.dart。
+    /// 绘图区不画文字；数值在窗内指标栏对应指标名后显示（顶栏图例只留
+    /// 图形+名称，十字信息含龙虎榜读数）。有事件才画、无数据不连线：
+    /// 每条事件只落在 effective_date 对齐的第一根 K，净买入画在该 K
+    /// 最低价下方（红）、净卖出画在最高价上方（绿）、净额为零灰色在下方；
+    /// 形状分类型，顶点/边贴价位；同根多事件横向错开+纵向叠层。
+    void _paintBillboardMarkers(
+      Canvas canvas,
+      double w,
+      double plotTop,
+      double plotH,
+      double slotW,
+      Map<int, List<BillboardRow>> eventsByBar,
+      CrawlerMarkerColumns columns,
+    ) {
+      final layouts = billboardMarkerLayout(
+        eventsByBar,
+        slotW,
+        slotWAt: (barIdx) =>
+            slotW * columns.spanOf(barIdx, CrawlerMarkerFamily.billboard).width,
       );
+      for (final m in layouts) {
+        final bar = bars[m.barIdx];
+        final anchorPrice = m.below ? bar.low : bar.high;
+        final anchorY = priceRange.yOf(anchorPrice, plotTop, plotH) +
+            (m.below ? m.layerOffset : -m.layerOffset);
+        if (anchorY < plotTop - 14 || anchorY > plotTop + plotH + 14) continue;
+        final span = columns.spanOf(m.barIdx, CrawlerMarkerFamily.billboard);
+        final x1 = _barCenterX(bar.idx, w, slotW) - slotW / 2;
+        final segW = slotW * span.width;
+        final cx = x1 + slotW * span.start + segW * m.centerFraction;
+        final path = billboardMarkerPath(
+          m.row.category,
+          cx,
+          anchorY,
+          m.radius,
+          below: m.below,
+        );
+        final color = BillboardStyle.colorOfNet(m.row.netAmt);
+        canvas.drawPath(
+          path,
+          Paint()
+            ..color = color
+            ..style = PaintingStyle.fill,
+        );
+        // 同色描边加深轮廓，叠层/分列相邻时形状各自可辨。
+        canvas.drawPath(
+          path,
+          Paint()
+            ..color = color
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.0
+            ..strokeJoin = StrokeJoin.round,
+        );
+      }
     }
-  }
-
-
-  /// 步进/十字截止位置（爬虫标记共用）：stepIdx/segAsOf 取更早者。
-  int _crawlerStepPos() {
-    var stepPos = bars.length - 1;
-    if (stepIdx >= 0) {
-      final i = bars.indexWhere((b) => b.idx == stepIdx);
-      if (i >= 0) stepPos = i;
+  
+    /// 步进/十字截止位置（爬虫标记/副图共用）：stepIdx/segAsOf 取更早者。
+    /// painter 实例内缓存，一次 paint 多处复用。
+    int? _crawlerStepPosCache;
+  
+    int _crawlerStepPos() {
+      final cached = _crawlerStepPosCache;
+      if (cached != null) return cached;
+      var stepPos = bars.length - 1;
+      if (stepIdx >= 0) {
+        final i = bars.indexWhere((b) => b.idx == stepIdx);
+        if (i >= 0) stepPos = i;
+      }
+      if (segAsOf != null) {
+        final i = bars.lastIndexWhere((b) => b.idx <= segAsOf!);
+        if (i >= 0 && i < stepPos) stepPos = i;
+      }
+      return _crawlerStepPosCache = stepPos;
     }
-    if (segAsOf != null) {
-      final i = bars.lastIndexWhere((b) => b.idx <= segAsOf!);
-      if (i >= 0 && i < stepPos) stepPos = i;
-    }
-    return stepPos;
-  }
-
-  List<DateTime> _crawlerBarDates() => [
-        for (final b in bars)
-          DateTime.fromMillisecondsSinceEpoch(b.timeMs).copyWith(
-              hour: 0, minute: 0, second: 0, millisecond: 0, microsecond: 0),
-      ];
-
-  /// 百度目标价标记（爬虫）：防未来对齐见 crawler_baidu.dart。
-  /// 每组快照只占对齐到的那一根 K 槽位，空心五角星圆心贴目标价，
-  /// 不连线、不阶梯延伸；同根同价多标记水平分列错位。
-  /// 绘图区不画文字；数值在指标栏/十字（图例只图形+名称）。
-  void _drawBaiduTargetMarkers(
-    Canvas canvas,
-    double w,
-    double plotTop,
-    double plotH,
-    double slotW,
-    Set<BaiduField> fields,
-  ) {
-    if (bars.isEmpty || baiduSeries.isEmpty || fields.isEmpty) return;
-    final marks = baiduTargetMarks(
-      rows: baiduSeries,
-      barDates: _crawlerBarDates(),
-      stepBarIdx: _crawlerStepPos(),
-      fields: fields,
-    );
-    for (final m in baiduTargetLayout(marks, slotW)) {
-      // 目标价常远离现价区间：价位在图外时星标钳到绘图区上下边缘
-      // （x 槽位不变），否则标记永远看不见；数值看 chip/十字。
-      final y = priceRange
-          .yOf(m.mark.price, plotTop, plotH)
-          .clamp(plotTop + 8, plotTop + plotH - 8);
-      final x1 = _barCenterX(bars[m.mark.barIdx].idx, w, slotW) - slotW / 2;
-      final cx = x1 + slotW * m.centerFraction;
-      canvas.drawPath(
-        baiduTargetMarkerPath(cx, y, m.radius),
-        Paint()
-          ..color = BaiduStyle.targetColorOf(m.mark.field)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.6
-          ..strokeJoin = StrokeJoin.round,
+  
+    List<DateTime>? _crawlerDatesCache;
+  
+    List<DateTime> _crawlerBarDates() => _crawlerDatesCache ??= [
+          for (final b in bars)
+            DateTime.fromMillisecondsSinceEpoch(b.timeMs).copyWith(
+                hour: 0, minute: 0, second: 0, millisecond: 0, microsecond: 0),
+        ];
+  
+    /// 百度目标价标记（爬虫）：防未来对齐见 crawler_baidu.dart。
+    /// 每组快照只占对齐到的那一根 K 槽位，空心五角星圆心贴目标价（图内按
+    /// 真实价位 y）；价位超出绘图区时贴边并画外指箭头 + 价位文字（不再
+    /// 无声钳成一条边线，看不出真实价位与图外方向）。不连线、不阶梯延伸。
+    void _paintBaiduTargetMarkers(
+      Canvas canvas,
+      double w,
+      double plotTop,
+      double plotH,
+      double slotW,
+      List<BaiduTargetMark> marks,
+      CrawlerMarkerColumns columns,
+    ) {
+      final layouts = baiduTargetLayout(
+        marks,
+        slotW,
+        slotWAt: (barIdx) =>
+            slotW * columns.spanOf(barIdx, CrawlerMarkerFamily.baiduTargets).width,
       );
-    }
-  }
-
-  /// 百度技术事件标记（爬虫）：防未来对齐见 crawler_baidu.dart。
-  /// 有事件才画、无数据不连线；形状分类型（经典三角/蜡烛体/指标菱形/
-  /// 摆动圆点），颜色分方向（看涨红贴最低价下方、看跌绿贴最高价
-  /// 上方、其他灰在下方）；同根多事件横向错开+纵向叠层。
-  void _drawBaiduEventMarkers(
-    Canvas canvas,
-    double w,
-    double plotTop,
-    double plotH,
-    double slotW,
-    Set<BaiduEventCategory> categories,
-  ) {
-    if (bars.isEmpty || baiduEvents.isEmpty || categories.isEmpty) return;
-    final events = baiduEventsByBar(
-      rows: baiduEvents,
-      barDates: _crawlerBarDates(),
-      stepBarIdx: _crawlerStepPos(),
-      categories: categories,
-    );
-    for (final m in baiduEventLayout(events, slotW)) {
-      final bar = bars[m.barIdx];
-      final anchorPrice = m.below ? bar.low : bar.high;
-      final anchorY = priceRange.yOf(anchorPrice, plotTop, plotH) +
-          (m.below ? m.layerOffset : -m.layerOffset);
-      if (anchorY < plotTop - 14 || anchorY > plotTop + plotH + 14) continue;
-      final x1 = _barCenterX(bar.idx, w, slotW) - slotW / 2;
-      final cx = x1 + slotW * m.centerFraction;
-      final path = baiduEventMarkerPath(
-        m.row.category,
-        cx,
-        anchorY,
-        m.radius,
-        below: m.below,
-      );
-      final color = BaiduStyle.eventColorOf(m.row.direction);
-      canvas.drawPath(
-        path,
-        Paint()
+      final bottom = plotTop + plotH;
+      for (final m in layouts) {
+        final span = columns.spanOf(m.mark.barIdx, CrawlerMarkerFamily.baiduTargets);
+        final x1 = _barCenterX(bars[m.mark.barIdx].idx, w, slotW) - slotW / 2;
+        final segW = slotW * span.width;
+        final cx = x1 + slotW * span.start + segW * m.centerFraction;
+        final rawY = priceRange.yOf(m.mark.price, plotTop, plotH);
+        final place = baiduTargetMarkerPlacement(
+          rawY: rawY,
+          plotTop: plotTop,
+          plotH: plotH,
+          radius: m.radius + 8,
+        );
+        final color = BaiduStyle.targetColorOf(m.mark.field);
+        canvas.drawPath(
+          baiduTargetMarkerPath(cx, place.y, m.radius),
+          Paint()
+            ..color = color
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.6
+            ..strokeJoin = StrokeJoin.round,
+        );
+        if (!place.offscreen) continue;
+        final arrowPaint = Paint()
           ..color = color
-          ..style = PaintingStyle.fill,
-      );
-      canvas.drawPath(
-        path,
-        Paint()
-          ..color = color
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.0
-          ..strokeJoin = StrokeJoin.round,
-      );
+          ..style = PaintingStyle.fill;
+        if (place.edge == BaiduTargetEdge.above) {
+          const baseY = 6.0;
+          canvas.drawPath(
+            Path()
+              ..moveTo(cx, 1.0)
+              ..lineTo(cx - 3.2, baseY)
+              ..lineTo(cx + 3.2, baseY)
+              ..close(),
+            arrowPaint,
+          );
+        } else {
+          final baseY = bottom - 6.0;
+          canvas.drawPath(
+            Path()
+              ..moveTo(cx, bottom - 1.0)
+              ..lineTo(cx - 3.2, baseY)
+              ..lineTo(cx + 3.2, baseY)
+              ..close(),
+            arrowPaint,
+          );
+        }
+        final tp = TextPainter(
+          text: TextSpan(
+            text: m.mark.price.toStringAsFixed(2),
+            style: TextStyle(
+              color: color,
+              fontSize: 9,
+              height: 1.1,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        final tx = (cx - tp.width / 2)
+            .clamp(2.0, math.max(2.0, w - tp.width - 2.0))
+            .toDouble();
+        final ty = place.edge == BaiduTargetEdge.above
+            ? place.y + m.radius + 1.5
+            : place.y - m.radius - tp.height - 1.5;
+        tp.paint(canvas, Offset(tx, ty));
+        tp.dispose();
+      }
     }
-  }
-
+  
+    /// 百度技术事件标记（爬虫）：防未来对齐见 crawler_baidu.dart。
+    /// 有事件才画、无数据不连线；形状分类型（经典三角/蜡烛体/指标菱形/
+    /// 摆动圆点），颜色分方向（看涨红贴最低价下方、看跌绿贴最高价
+    /// 上方、其他灰在下方）；同根多事件横向错开+纵向叠层。
+    void _paintBaiduEventMarkers(
+      Canvas canvas,
+      double w,
+      double plotTop,
+      double plotH,
+      double slotW,
+      Map<int, List<BaiduEventRow>> eventsByBar,
+      CrawlerMarkerColumns columns,
+    ) {
+      final layouts = baiduEventLayout(
+        eventsByBar,
+        slotW,
+        slotWAt: (barIdx) =>
+            slotW * columns.spanOf(barIdx, CrawlerMarkerFamily.baiduEvents).width,
+      );
+      for (final m in layouts) {
+        final bar = bars[m.barIdx];
+        final anchorPrice = m.below ? bar.low : bar.high;
+        final anchorY = priceRange.yOf(anchorPrice, plotTop, plotH) +
+            (m.below ? m.layerOffset : -m.layerOffset);
+        if (anchorY < plotTop - 14 || anchorY > plotTop + plotH + 14) continue;
+        final span = columns.spanOf(m.barIdx, CrawlerMarkerFamily.baiduEvents);
+        final x1 = _barCenterX(bar.idx, w, slotW) - slotW / 2;
+        final segW = slotW * span.width;
+        final cx = x1 + slotW * span.start + segW * m.centerFraction;
+        final path = baiduEventMarkerPath(
+          m.row.category,
+          cx,
+          anchorY,
+          m.radius,
+          below: m.below,
+        );
+        final color = BaiduStyle.eventColorOf(m.row.direction);
+        canvas.drawPath(
+          path,
+          Paint()
+            ..color = color
+            ..style = PaintingStyle.fill,
+        );
+        canvas.drawPath(
+          path,
+          Paint()
+            ..color = color
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.0
+            ..strokeJoin = StrokeJoin.round,
+        );
+      }
+    }
   void _drawMeanLine(
     Canvas canvas,
     double w,
@@ -9530,7 +9643,43 @@ class _KlineCompositePainter extends CustomPainter {
       }
     }
 
-    if (subIndicators.any((e) => e.kind == SubIndicatorKind.volume)) {
+    // 两融母类 + 百度副图（爬虫）：每项一块独立面板（各自 y 轴，互不叠画）；
+    // 这组面板占一块区域，其余副图指标共用剩余上半段。
+    final marginFields = <MarginField>{
+      for (final e in subIndicators)
+        if (e.kind.marginField != null) e.kind.marginField!,
+    };
+    final baiduSubFields = <BaiduField>{
+      for (final e in subIndicators)
+        if (e.kind.baiduSubField != null) e.kind.baiduSubField!,
+    };
+    final crawlerPanelCount = (marginFields.isNotEmpty && marginRows.isNotEmpty
+            ? 1
+            : 0) +
+        (baiduSeries.isEmpty ? 0 : baiduSubFields.length);
+    final crawlerPickedCount = subIndicators
+        .where((e) => e.kind.marginField != null || e.kind.baiduSubField != null)
+        .length;
+    final otherSubCountAfter = otherSubCount - crawlerPickedCount;
+    var crawlerTop = innerTop;
+    var crawlerH = 0.0;
+    if (crawlerPanelCount > 0) {
+      if (otherSubCountAfter <= 0) {
+        crawlerH = innerH;
+        crawlerTop = innerTop;
+        innerH = 0.0;
+        innerBottom = innerTop;
+      } else {
+        final share = (crawlerPanelCount / (crawlerPanelCount + 1.0))
+            .clamp(0.30, 0.75);
+        crawlerH = innerH * share;
+        crawlerTop = innerTop + (innerH - crawlerH);
+        innerH = innerH - crawlerH;
+        innerBottom = innerTop + innerH;
+      }
+    }
+
+    if (innerH > 0 && subIndicators.any((e) => e.kind == SubIndicatorKind.volume)) {
       final volKns = subIndicators
           .where((e) => e.kind == SubIndicatorKind.volume)
           .map((e) => e.kn)
@@ -9787,25 +9936,17 @@ class _KlineCompositePainter extends CustomPainter {
     _drawChenhaoSubs(
       canvas, w, chenhaoTop, chenhaoH, slotW, chenhaoItems,
     );
-    // 两融母类（爬虫）：净买入柱 + 占比线 + 融券线，共用副图内区；
-    // 每项独立开关，勾哪项画哪项。
-    final marginFields = <MarginField>{
-      for (final e in subIndicators)
-        if (e.kind.marginField != null) e.kind.marginField!,
-    };
-    if (marginFields.isNotEmpty) {
-      _drawMarginSubChart(
-        canvas, w, innerTop, innerH, barW, slotW, marginFields,
-      );
-    }
-    // 百度副图四十项：已开启字段一次画完（柱同槽分列、线各自归一）。
-    final baiduSubFields = <BaiduField>{
-      for (final e in subIndicators)
-        if (e.kind.baiduSubField != null) e.kind.baiduSubField!,
-    };
-    if (baiduSubFields.isNotEmpty) {
-      _drawBaiduSubChart(
-        canvas, w, innerTop, innerH, barW, slotW, baiduSubFields,
+    // 两融 + 百度副图：独立面板区（每项一块面板，各自 y 轴，互不叠画）。
+    if (crawlerPanelCount > 0) {
+      _drawCrawlerSubPanels(
+        canvas,
+        w,
+        crawlerTop,
+        crawlerH,
+        barW,
+        slotW,
+        marginFields,
+        baiduSubFields,
       );
     }
     // Kn Demark 已迁主图
@@ -10354,46 +10495,211 @@ class _KlineCompositePainter extends CustomPainter {
   /// 也不用最近已生效值补画（最近已生效只用于读数）。
   /// 比例：三项量纲不同（元 vs %），各自按自身全程极值归一（双轴口径），
   /// 柱以 0 为轴；数值看指标栏/十字信息。
-  void _drawMarginSubChart(
-    Canvas canvas,
-    double w,
-    double innerTop,
-    double innerH,
-    double barW,
-    double slotW,
-    Set<MarginField> fields,
-  ) {
-    if (marginRows.isEmpty || bars.isEmpty || innerH <= 0) return;
-    final barDates = [
-      for (final b in bars)
-        DateTime.fromMillisecondsSinceEpoch(b.timeMs).copyWith(
-          hour: 0, minute: 0, second: 0, millisecond: 0, microsecond: 0),
-    ];
-    var stepPos = bars.length - 1;
-    if (stepIdx >= 0) {
-      final i = bars.indexWhere((b) => b.idx == stepIdx);
-      if (i >= 0) stepPos = i;
-    }
-    if (segAsOf != null) {
-      final i = bars.lastIndexWhere((b) => b.idx <= segAsOf!);
-      if (i >= 0 && i < stepPos) stepPos = i;
-    }
-    final bottom = innerTop + innerH;
-    double cxOf(int i) => _barCenterX(bars[i].idx, w, slotW);
-
-    // 净买入柱：极值含 0 对称取整轴（步进截止内全程极值，不随平移跳变）。
-    if (fields.contains(MarginField.netBuy)) {
-      final vals = marginSeriesAtBars(
-        rows: marginRows,
-        barDates: barDates,
-        stepBarIdx: stepPos,
-        field: MarginField.netBuy,
-      );
-      var maxAbs = 0.0;
-      for (final v in vals) {
-        if (v != null && v.abs() > maxAbs) maxAbs = v.abs();
+  /// 副图爬虫面板区：两融（一块）+ 百度每字段一块，纵向等分，
+    /// 项间 2px + 分隔虚线；每块面板独立裁剪与 y 轴，不再几十项叠画一窗。
+    void _drawCrawlerSubPanels(
+      Canvas canvas,
+      double w,
+      double top,
+      double innerH,
+      double barW,
+      double slotW,
+      Set<MarginField> marginFields,
+      Set<BaiduField> baiduFields,
+    ) {
+      if (bars.isEmpty || innerH <= 0) return;
+      final hasMargin = marginFields.isNotEmpty && marginRows.isNotEmpty;
+      final orderedBaidu = baiduSeries.isEmpty
+          ? const <BaiduField>[]
+          : [
+              for (final f in BaiduField.values)
+                if (baiduFields.contains(f)) f,
+            ];
+      final n = (hasMargin ? 1 : 0) + orderedBaidu.length;
+      if (n <= 0) return;
+      var gap = n > 1 ? 2.0 : 0.0;
+      var bandH = (innerH - gap * (n - 1)) / n;
+      if (bandH < 4) {
+        gap = 0.0;
+        bandH = innerH / n;
       }
-      if (maxAbs > 0) {
+      final sepPaint = Paint()
+        ..color = AppPalette.rgb(0x3347546B)
+        ..strokeWidth = 1
+        ..style = PaintingStyle.stroke;
+      final barDates = _crawlerBarDates();
+      final stepPos = _crawlerStepPos();
+      final baiduValues = orderedBaidu.isEmpty
+          ? const <BaiduField, List<double?>>{}
+          : baiduSeriesAtBarsForFields(
+              rows: baiduSeries,
+              barDates: barDates,
+              stepBarIdx: stepPos,
+              fields: orderedBaidu.toSet(),
+            );
+      final marginValues = hasMargin
+          ? {
+              for (final f in marginFields)
+                f: marginSeriesAtBars(
+                  rows: marginRows,
+                  barDates: barDates,
+                  stepBarIdx: stepPos,
+                  field: f,
+                ),
+            }
+          : const <MarginField, List<double?>>{};
+      var curTop = top;
+      var panelIdx = 0;
+      if (hasMargin) {
+        canvas.save();
+        canvas.clipRect(Rect.fromLTWH(0, curTop, w, bandH));
+        _drawMarginPanel(
+            canvas, w, curTop, bandH, barW, slotW, marginFields, marginValues);
+        canvas.restore();
+        curTop += bandH + gap;
+        panelIdx++;
+      }
+      for (final f in orderedBaidu) {
+        if (panelIdx > 0) {
+          _drawDashedLine(
+            canvas,
+            Offset(KlineViewport.padL, curTop - gap / 2),
+            Offset(w - KlineViewport.padR, curTop - gap / 2),
+            sepPaint,
+          );
+        }
+        canvas.save();
+        canvas.clipRect(Rect.fromLTWH(0, curTop, w, bandH));
+        _drawBaiduFieldPanel(canvas, w, curTop, bandH, barW, slotW, f,
+            baiduValues[f] ?? const []);
+        canvas.restore();
+        curTop += bandH + gap;
+        panelIdx++;
+      }
+    }
+  
+    /// 两融面板：净买入柱 + 占比线 + 融券线，共用本面板内区（各自归一）。
+    void _drawMarginPanel(
+      Canvas canvas,
+      double w,
+      double innerTop,
+      double innerH,
+      double barW,
+      double slotW,
+      Set<MarginField> fields,
+      Map<MarginField, List<double?>> values,
+    ) {
+      if (innerH <= 0) return;
+      final stepPos = _crawlerStepPos();
+      final bottom = innerTop + innerH;
+      double cxOf(int i) => _barCenterX(bars[i].idx, w, slotW);
+  
+      // 净买入柱：极值含 0 对称取整轴（步进截止内全程极值，不随平移跳变）。
+      if (fields.contains(MarginField.netBuy)) {
+        final vals = values[MarginField.netBuy] ?? const <double?>[];
+        var maxAbs = 0.0;
+        for (final v in vals) {
+          if (v != null && v.abs() > maxAbs) maxAbs = v.abs();
+        }
+        if (maxAbs > 0) {
+          maxAbs *= 1.08;
+          final zeroY = innerTop + innerH / 2;
+          final dash = Paint()
+            ..color = const Color(0xFF9E9E9E).withValues(alpha: 0.5)
+            ..strokeWidth = 1;
+          for (var x = 0.0; x < w; x += 8) {
+            canvas.drawLine(
+                Offset(x, zeroY), Offset(math.min(x + 4, w), zeroY), dash);
+          }
+          final upPaint = Paint()..color = MarginStyle.netBuyUp;
+          final downPaint = Paint()..color = MarginStyle.netBuyDown;
+          final bw = math.max(1.0, barW * 0.7);
+          for (var i = 0; i <= stepPos && i < vals.length; i++) {
+            final v = vals[i];
+            if (v == null || v == 0) continue;
+            final cx = cxOf(i);
+            if (cx < -slotW || cx > w + slotW) continue;
+            final y = zeroY - (v / maxAbs) * (innerH / 2);
+            canvas.drawRect(
+              Rect.fromLTRB(cx - bw / 2, math.min(y, zeroY), cx + bw / 2,
+                  math.max(y, zeroY)),
+              v > 0 ? upPaint : downPaint,
+            );
+          }
+        }
+      }
+  
+      // 占比/融券线：各自全程极值归一到内区（留 6% 边距）；相邻两根都有值
+      // 才连段，空值/无行处断线；孤立单点画小圆点。
+      for (final f in const [
+        MarginField.balanceRatio,
+        MarginField.shortBalance,
+      ]) {
+        if (!fields.contains(f)) continue;
+        final vals = values[f] ?? const <double?>[];
+        double? lo, hi;
+        for (final v in vals) {
+          if (v == null) continue;
+          if (lo == null || v < lo) lo = v;
+          if (hi == null || v > hi) hi = v;
+        }
+        if (lo == null || hi == null) continue;
+        var span = hi - lo;
+        if (span <= 0) span = hi.abs() > 0 ? hi.abs() * 0.1 : 1.0;
+        final pad = span * 0.06;
+        final minV = lo - pad;
+        final maxV = hi + pad;
+        double yOf(double v) => bottom - ((v - minV) / (maxV - minV)) * innerH;
+        final linePaint = Paint()
+          ..color = MarginStyle.colorOf(f)
+          ..strokeWidth = 1.4
+          ..style = PaintingStyle.stroke;
+        final dotPaint = Paint()..color = MarginStyle.colorOf(f);
+        for (var i = 0; i <= stepPos && i < vals.length; i++) {
+          final v = vals[i];
+          if (v == null) continue;
+          final cx = cxOf(i);
+          if (cx < -slotW || cx > w + slotW) continue;
+          final prev = i > 0 ? vals[i - 1] : null;
+          final next = i + 1 < vals.length ? vals[i + 1] : null;
+          if (prev != null) {
+            canvas.drawLine(
+              Offset(cxOf(i - 1), yOf(prev)),
+              Offset(cx, yOf(v)),
+              linePaint,
+            );
+          } else if (next == null) {
+            canvas.drawCircle(Offset(cx, yOf(v)), 1.8, dotPaint);
+          }
+        }
+      }
+    }
+  
+    /// 百度副图单字段面板（爬虫快照）：防未来对齐见 crawler_baidu.dart。
+    /// 一块面板只画一个字段、独立 y 轴：快照孤立点，相邻两根都有值才连线，
+    /// 孤立单点画小圆点；柱按自身极值含 0 对称定轴，正/负柱各用该字段
+    /// 专属正负色（与其它字段、与图例一致）。
+    void _drawBaiduFieldPanel(
+      Canvas canvas,
+      double w,
+      double innerTop,
+      double innerH,
+      double barW,
+      double slotW,
+      BaiduField field,
+      List<double?> vals,
+    ) {
+      if (innerH <= 0 || vals.isEmpty) return;
+      final stepPos = _crawlerStepPos();
+      final bottom = innerTop + innerH;
+      double cxOf(int i) => _barCenterX(bars[i].idx, w, slotW);
+  
+      if (field.isBar) {
+        var maxAbs = 0.0;
+        for (final v in vals) {
+          if (v != null && v.abs() > maxAbs) maxAbs = v.abs();
+        }
+        if (maxAbs <= 0) return;
         maxAbs *= 1.08;
         final zeroY = innerTop + innerH / 2;
         final dash = Paint()
@@ -10403,10 +10709,10 @@ class _KlineCompositePainter extends CustomPainter {
           canvas.drawLine(
               Offset(x, zeroY), Offset(math.min(x + 4, w), zeroY), dash);
         }
-        final upPaint = Paint()..color = MarginStyle.netBuyUp;
-        final downPaint = Paint()..color = MarginStyle.netBuyDown;
-        final bw = math.max(1.0, barW * 0.7);
-        for (var i = 0; i <= stepPos; i++) {
+        final posPaint = Paint()..color = BaiduStyle.barPositiveOf(field);
+        final negPaint = Paint()..color = BaiduStyle.barNegativeOf(field);
+        final bw = math.max(1.0, math.min(barW * 0.7, slotW * 0.7));
+        for (var i = 0; i <= stepPos && i < vals.length; i++) {
           final v = vals[i];
           if (v == null || v == 0) continue;
           final cx = cxOf(i);
@@ -10415,162 +10721,32 @@ class _KlineCompositePainter extends CustomPainter {
           canvas.drawRect(
             Rect.fromLTRB(cx - bw / 2, math.min(y, zeroY), cx + bw / 2,
                 math.max(y, zeroY)),
-            v > 0 ? upPaint : downPaint,
+            v > 0 ? posPaint : negPaint,
           );
         }
+        return;
       }
-    }
-
-    // 占比/融券线：各自全程极值归一到内区（留 6% 边距）；相邻两根都有值
-    // 才连段，空值/无行处断线；孤立单点画小圆点。
-    for (final f in const [
-      MarginField.balanceRatio,
-      MarginField.shortBalance,
-    ]) {
-      if (!fields.contains(f)) continue;
-      final vals = marginSeriesAtBars(
-        rows: marginRows,
-        barDates: barDates,
-        stepBarIdx: stepPos,
-        field: f,
-      );
+  
       double? lo, hi;
       for (final v in vals) {
         if (v == null) continue;
         if (lo == null || v < lo) lo = v;
         if (hi == null || v > hi) hi = v;
       }
-      if (lo == null || hi == null) continue;
+      if (lo == null || hi == null) return;
       var span = hi - lo;
       if (span <= 0) span = hi.abs() > 0 ? hi.abs() * 0.1 : 1.0;
       final pad = span * 0.06;
       final minV = lo - pad;
       final maxV = hi + pad;
       double yOf(double v) => bottom - ((v - minV) / (maxV - minV)) * innerH;
-      final linePaint = Paint()
-        ..color = MarginStyle.colorOf(f)
-        ..strokeWidth = 1.4
-        ..style = PaintingStyle.stroke;
-      final dotPaint = Paint()..color = MarginStyle.colorOf(f);
-      for (var i = 0; i <= stepPos; i++) {
-        final v = vals[i];
-        if (v == null) continue;
-        final cx = cxOf(i);
-        if (cx < -slotW || cx > w + slotW) continue;
-        final prev = i > 0 ? vals[i - 1] : null;
-        final next = i + 1 < vals.length ? vals[i + 1] : null;
-        if (prev != null) {
-          canvas.drawLine(
-            Offset(cxOf(i - 1), yOf(prev)),
-            Offset(cx, yOf(v)),
-            linePaint,
-          );
-        } else if (next == null) {
-          canvas.drawCircle(Offset(cx, yOf(v)), 1.8, dotPaint);
-        }
-      }
-    }
-  }
-
-
-  /// 百度副图（爬虫快照）：防未来对齐见 crawler_baidu.dart。
-  /// 快照孤立点：有数据才画、无数据断线不连假曲线（线只连相邻两根
-  /// 都有值的点，孤立单点画小圆点；柱只画有值的槽）。
-  /// 多字段同窗各自量纲（与两融同一方案）：柱按自身极值含 0 对称
-  /// 定轴（多柱字段同槽横向分列、红正绿负），线按自身全程极值
-  /// 归一到内区（留 6% 边距）；数值看 chip/面板/十字，不硬共轴。
-  void _drawBaiduSubChart(
-    Canvas canvas,
-    double w,
-    double innerTop,
-    double innerH,
-    double barW,
-    double slotW,
-    Set<BaiduField> fields,
-  ) {
-    if (baiduSeries.isEmpty || bars.isEmpty || innerH <= 0) return;
-    final barDates = _crawlerBarDates();
-    final stepPos = _crawlerStepPos();
-    final bottom = innerTop + innerH;
-    double cxOf(int i) => _barCenterX(bars[i].idx, w, slotW);
-    final ordered = [
-      for (final f in BaiduField.values)
-        if (fields.contains(f)) f,
-    ];
-
-    // 柱字段：同槽分列，零线只画一次。
-    final barFields = [for (final f in ordered) if (f.isBar) f];
-    if (barFields.isNotEmpty) {
-      final zeroY = innerTop + innerH / 2;
-      final dash = Paint()
-        ..color = const Color(0xFF9E9E9E).withValues(alpha: 0.5)
-        ..strokeWidth = 1;
-      for (var x = 0.0; x < w; x += 8) {
-        canvas.drawLine(
-            Offset(x, zeroY), Offset(math.min(x + 4, w), zeroY), dash);
-      }
-      final upPaint = Paint()..color = BaiduStyle.barUp;
-      final downPaint = Paint()..color = BaiduStyle.barDown;
-      final colW = slotW / barFields.length;
-      final bw = math.max(1.0, math.min(barW * 0.7, colW * 0.8));
-      for (var fi = 0; fi < barFields.length; fi++) {
-        final vals = baiduSeriesAtBars(
-          rows: baiduSeries,
-          barDates: barDates,
-          stepBarIdx: stepPos,
-          field: barFields[fi],
-        );
-        var maxAbs = 0.0;
-        for (final v in vals) {
-          if (v != null && v.abs() > maxAbs) maxAbs = v.abs();
-        }
-        if (maxAbs <= 0) continue;
-        maxAbs *= 1.08;
-        final offset = (fi - (barFields.length - 1) / 2) * colW;
-        for (var i = 0; i <= stepPos; i++) {
-          final v = vals[i];
-          if (v == null || v == 0) continue;
-          final cx = cxOf(i) + offset;
-          if (cx < -slotW || cx > w + slotW) continue;
-          final y = zeroY - (v / maxAbs) * (innerH / 2);
-          canvas.drawRect(
-            Rect.fromLTRB(cx - bw / 2, math.min(y, zeroY), cx + bw / 2,
-                math.max(y, zeroY)),
-            v > 0 ? upPaint : downPaint,
-          );
-        }
-      }
-    }
-
-    // 线字段：各自极值归一，相邻都有值才连段，孤立点画圆点。
-    for (final f in ordered) {
-      if (f.isBar) continue;
-      final vals = baiduSeriesAtBars(
-        rows: baiduSeries,
-        barDates: barDates,
-        stepBarIdx: stepPos,
-        field: f,
-      );
-      double? lo, hi;
-      for (final v in vals) {
-        if (v == null) continue;
-        if (lo == null || v < lo) lo = v;
-        if (hi == null || v > hi) hi = v;
-      }
-      if (lo == null || hi == null) continue;
-      var span = hi - lo;
-      if (span <= 0) span = hi.abs() > 0 ? hi.abs() * 0.1 : 1.0;
-      final pad = span * 0.06;
-      final minV = lo - pad;
-      final maxV = hi + pad;
-      double yOf(double v) => bottom - ((v - minV) / (maxV - minV)) * innerH;
-      final color = BaiduStyle.colorOf(f);
+      final color = BaiduStyle.colorOf(field);
       final linePaint = Paint()
         ..color = color
         ..strokeWidth = 1.4
         ..style = PaintingStyle.stroke;
       final dotPaint = Paint()..color = color;
-      for (var i = 0; i <= stepPos; i++) {
+      for (var i = 0; i <= stepPos && i < vals.length; i++) {
         final v = vals[i];
         if (v == null) continue;
         final cx = cxOf(i);
@@ -10588,8 +10764,6 @@ class _KlineCompositePainter extends CustomPainter {
         }
       }
     }
-  }
-
   /// 副图陈浩筹码。一项一块面板：纵向等分，项与项之间留 2px 并画一条分隔虚线。
   /// 比例类用 0～1，盈亏和带宽按自己的数撑开。不改 K 线画法。
   void _drawChenhaoSubs(

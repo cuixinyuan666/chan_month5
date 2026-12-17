@@ -318,8 +318,9 @@ class BaiduMarkerLayout {
 /// 保证相邻标记中心距 >= 两半径之和的 0.8 倍（轮廓可辨、不糊成一团）。
 List<BaiduMarkerLayout> baiduMarkerLayout(
   List<BaiduLevelSegment> segs,
-  double slotW,
-) {
+  double slotW, {
+  double Function(int barIdx)? slotWAt,
+}) {
   final groups = <String, List<BaiduLevelSegment>>{};
   for (final seg in segs) {
     final key = '${seg.startBarIdx}|${seg.price.toStringAsFixed(4)}';
@@ -329,14 +330,16 @@ List<BaiduMarkerLayout> baiduMarkerLayout(
   for (final g in groups.values) {
     g.sort((a, b) => a.field.index.compareTo(b.field.index));
     final n = g.length;
+    // 共享列布局：该根 K 若同时有其它类标记，本类只占分给它的列宽。
+    final w = slotWAt?.call(g.first.startBarIdx) ?? slotW;
     for (var i = 0; i < n; i++) {
       final base = BaiduLevelStyle.patternOf(g[i].field) ==
               BaiduLinePattern.hollowDot
           ? BaiduLevelStyle.hollowDotRadius
           : BaiduLevelStyle.markerRadius;
-      // 分列中心距 = slotW/(n)；半径上限取中心距的 0.62 倍，
+      // 分列中心距 = w/(n)；半径上限取中心距的 0.62 倍，
       // 相邻轮廓可轻微交叠但中心与形状各自可辨。
-      final cap = n == 1 ? base : (slotW / n) * 0.62;
+      final cap = n == 1 ? base : (w / n) * 0.62;
       final r = base < cap ? base : (cap < 2.2 ? 2.2 : cap);
       out.add(BaiduMarkerLayout(g[i], (i + 0.5) / n, r));
     }

@@ -192,6 +192,8 @@ int _firstBarOnOrAfter(List<DateTime> barDates, DateTime d) {
 
 /// 把事件对齐到 K 线日期序列：键 = K 下标（bars 列表位置），
 /// 每条事件只落在对齐到的那一根 K；同日/同根多事件全部保留（不覆盖）。
+/// 生效日在区间首根之前的事件与百度价位/副图同一口径：对齐画在首根
+/// （读数与图一致，不再出现「读数有、图上无」）。
 /// [stepBarIdx] 步进当步下标：对齐根 > 当步的事件不入表（防未来）。
 /// [categories] 非空时只保留已开启类别的事件。
 Map<int, List<BillboardRow>> billboardEventsByBar({
@@ -209,9 +211,6 @@ Map<int, List<BillboardRow>> billboardEventsByBar({
     if (categories != null && !categories.contains(r.category)) continue;
     final i = _firstBarOnOrAfter(barDates, r.effectiveDate);
     if (i < 0 || i > lastVisible) continue;
-    // 生效日在可见区间首根之前：事件发生在区间外，不许全堆到首根 K
-    // （读数仍可取它作最近已生效，见 billboardLatestEventAtBar）。
-    if (i == 0 && r.effectiveDate.isBefore(barDates.first)) continue;
     out.putIfAbsent(i, () => []).add(r);
   }
   return out;
@@ -305,12 +304,14 @@ class BillboardMarkerLayout {
 /// 上下两侧互不影响（净买在下、净卖在上天然分开）。
 List<BillboardMarkerLayout> billboardMarkerLayout(
   Map<int, List<BillboardRow>> eventsByBar,
-  double slotW,
-) {
+  double slotW, {
+  double Function(int barIdx)? slotWAt,
+}) {
   final out = <BillboardMarkerLayout>[];
   final barIdxs = eventsByBar.keys.toList()..sort();
   for (final barIdx in barIdxs) {
     final events = eventsByBar[barIdx]!;
+    final w = slotWAt?.call(barIdx) ?? slotW;
     for (final below in const [true, false]) {
       final group = [
         for (final e in events)
@@ -319,10 +320,10 @@ List<BillboardMarkerLayout> billboardMarkerLayout(
       if (group.isEmpty) continue;
       final n = group.length;
       // 横向能分几列：每列至少约 11px；槽太窄退到 1 列纵向叠层。
-      var cols = (slotW / 11).floor();
+      var cols = (w / 11).floor();
       if (cols < 1) cols = 1;
       if (cols > n) cols = n;
-      final cap = (slotW / cols) * 0.42;
+      final cap = (w / cols) * 0.42;
       var r = BillboardStyle.markerRadius;
       if (cap < r) r = cap < 2.6 ? 2.6 : cap;
       for (var i = 0; i < n; i++) {

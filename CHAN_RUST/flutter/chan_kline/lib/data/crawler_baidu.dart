@@ -213,6 +213,53 @@ enum BaiduField {
       this == BaiduField.targetMax ||
       this == BaiduField.targetMin;
 
+  /// 十字分组汇总的短名（去掉组名前缀，避免一行拼太长把十字框撑宽）。
+  String get shortLabel => switch (this) {
+        BaiduField.scoreSynthesis => '综合',
+        BaiduField.scoreTechnology => '技术',
+        BaiduField.scoreCapital => '资金',
+        BaiduField.scoreMarket => '市场',
+        BaiduField.scoreFinance => '财务',
+        BaiduField.analysisSynthesis => '综合',
+        BaiduField.analysisPrice => '行情',
+        BaiduField.analysisIncome => '收益',
+        BaiduField.analysisFinance => '财务',
+        BaiduField.analysisValuation => '估值',
+        BaiduField.analysisRisk => '风险',
+        BaiduField.analysisBeatPct => '打败',
+        BaiduField.beta => 'Beta',
+        BaiduField.corr => '相关性',
+        BaiduField.vol90d => '90日波动',
+        BaiduField.vol5y => '5年波动',
+        BaiduField.fundSuperNet => '超大',
+        BaiduField.fundLargeNet => '大单',
+        BaiduField.fundMediumNet => '中单',
+        BaiduField.fundLittleNet => '小单',
+        BaiduField.fundMainNet => '主力',
+        BaiduField.fundMainRank => '排名',
+        BaiduField.fundFloatPct => '占流通',
+        BaiduField.industryL1MainNet => '一级',
+        BaiduField.industryL2MainNet => '二级',
+        BaiduField.industryL2Net3d => '二级3日',
+        BaiduField.industryL2Net5d => '二级5日',
+        BaiduField.industryL2Net10d => '二级10日',
+        BaiduField.industryL2Net20d => '二级20日',
+        BaiduField.voteUpRate => '看涨',
+        BaiduField.voteWeekRate => '周看涨',
+        BaiduField.sentimentGoodPct => '好',
+        BaiduField.sentimentNeutralPct => '中',
+        BaiduField.sentimentBadPct => '差',
+        BaiduField.sentimentRank => '排名',
+        BaiduField.sentimentNewsCount => '新闻',
+        BaiduField.holderCount => '户数',
+        BaiduField.top10HolderPct => '十大股东',
+        BaiduField.top10FloatPct => '十大流通',
+        BaiduField.floatShareRatio => '流通占比',
+        BaiduField.targetAvg => '均值',
+        BaiduField.targetMax => '最高',
+        BaiduField.targetMin => '最低',
+      };
+
   static BaiduField? fromKey(String key) {
     for (final f in BaiduField.values) {
       if (f.key == key) return f;
@@ -305,27 +352,55 @@ class BaiduEventRow {
 
 /// 百度样式唯一出处：主图/副图绘制与顶栏图例共用。
 abstract final class BaiduStyle {
-  /// 副图字段色：按字段序取色板（同组相邻字段色相拉开）。
-  static const List<Color> _palette = [
-    Color(0xFF2563EB),
-    Color(0xFFDC2626),
-    Color(0xFF16A34A),
-    Color(0xFFF59E0B),
-    Color(0xFF9333EA),
-    Color(0xFF0891B2),
-    Color(0xFFDB2777),
-    Color(0xFF65A30D),
-    Color(0xFFEA580C),
-    Color(0xFF4F46E5),
-    Color(0xFF0D9488),
-    Color(0xFFB45309),
-  ];
+  /// 副图字段色：40 个副图字段按黄金角分色相（旧 12 色板 `index % 12`
+  /// 会让 17 个字段撞色）。每 12 个循环再微调饱和度/明度，任意两字段
+  /// 颜色不同；柱字段也用自己字段色（正=实色、负=同色半透明），
+  /// 图例与图上同源，不再所有柱都是同一对红绿。
+  static Color colorOf(BaiduField f) {
+    final i = f.index;
+    final hue = (i * 137.507764) % 360.0;
+    const sats = [0.78, 0.66, 0.90];
+    const vals = [0.88, 0.76, 0.96];
+    final cycle = i ~/ 12;
+    final sat = sats[cycle % sats.length];
+    final val = vals[(cycle ~/ sats.length) % vals.length];
+    return _hsvColor(hue, sat, val);
+  }
 
-  static Color colorOf(BaiduField f) => _palette[f.index % _palette.length];
+  /// 柱字段正/负色：同一字段同一色相（正=colorOf，负=同色 52% 透明度），
+  /// 方向看柱在零线上下，字段靠颜色区分。
+  static Color barPositiveOf(BaiduField f) => colorOf(f);
+  static Color barNegativeOf(BaiduField f) =>
+      colorOf(f).withValues(alpha: 0.52);
 
-  /// 柱正/负色（与 MACD 柱/量柱同口径红涨绿跌）。
-  static const Color barUp = Color(0xCCDC2626);
-  static const Color barDown = Color(0xCC16A34A);
+  static Color _hsvColor(double hueDeg, double s, double v) {
+    final h = (hueDeg % 360) / 60.0;
+    final c = v * s;
+    final x = c * (1 - ((h % 2) - 1).abs());
+    double r = 0, g = 0, b = 0;
+    if (h < 1) {
+      r = c;
+      g = x;
+    } else if (h < 2) {
+      r = x;
+      g = c;
+    } else if (h < 3) {
+      g = c;
+      b = x;
+    } else if (h < 4) {
+      g = x;
+      b = c;
+    } else if (h < 5) {
+      r = x;
+      b = c;
+    } else {
+      r = c;
+      b = x;
+    }
+    final m = v - c;
+    int ch(double u) => ((u + m) * 255).round().clamp(0, 255);
+    return Color.fromARGB(255, ch(r), ch(g), ch(b));
+  }
 
   /// 目标价标记色：均值金、最高橙红、最低青。
   static Color targetColorOf(BaiduField f) => switch (f) {
@@ -475,6 +550,29 @@ int _lastVisible(List<DateTime> barDates, int stepBarIdx) => stepBarIdx < 0
     ? barDates.length - 1
     : (stepBarIdx > barDates.length - 1 ? barDates.length - 1 : stepBarIdx);
 
+/// 多个字段的逐 K 序列（与 bars 同长）：单遍扫描 rows，每个对齐根只做一次
+/// 二分；同槽多行只保留最后一行，其余为 null。[stepBarIdx] 之后一律 null。
+Map<BaiduField, List<double?>> baiduSeriesAtBarsForFields({
+  required List<BaiduSeriesRow> rows,
+  required List<DateTime> barDates,
+  required int stepBarIdx,
+  required Set<BaiduField> fields,
+}) {
+  final out = <BaiduField, List<double?>>{
+    for (final f in fields) f: List<double?>.filled(barDates.length, null),
+  };
+  if (rows.isEmpty || barDates.isEmpty || fields.isEmpty) return out;
+  final last = _lastVisible(barDates, stepBarIdx);
+  for (final r in rows) {
+    final vals = out[r.field];
+    if (vals == null) continue;
+    final i = _firstBarOnOrAfter(barDates, r.effectiveDate);
+    if (i < 0 || i > last) continue;
+    vals[i] = r.value; // 同槽后行覆盖先行
+  }
+  return out;
+}
+
 /// 某字段逐 K 序列（与 bars 同长）：快照只占对齐到的那一根 K，
 /// 同槽多行只保留最后一行，其余为 null（绘制断线/不画柱）。
 /// [stepBarIdx] 之后一律 null（防未来）。
@@ -484,16 +582,12 @@ List<double?> baiduSeriesAtBars({
   required int stepBarIdx,
   required BaiduField field,
 }) {
-  final out = List<double?>.filled(barDates.length, null);
-  if (rows.isEmpty || barDates.isEmpty) return out;
-  final last = _lastVisible(barDates, stepBarIdx);
-  for (final r in rows) {
-    if (r.field != field) continue;
-    final i = _firstBarOnOrAfter(barDates, r.effectiveDate);
-    if (i < 0 || i > last) continue;
-    out[i] = r.value; // 同槽后行覆盖先行
-  }
-  return out;
+  return baiduSeriesAtBarsForFields(
+    rows: rows,
+    barDates: barDates,
+    stepBarIdx: stepBarIdx,
+    fields: {field},
+  )[field]!;
 }
 
 /// 某字段当前读数行：对齐根 <= [stepBarIdx] 的最近一行已生效快照。
@@ -548,18 +642,27 @@ String baiduValueText(BaiduSeriesRow row) {
 }
 
 /// 全部字段当前读数文本：无已生效快照的字段不入表。
+/// 单遍扫描 rows（每个对齐根只二分一次），不再 43 字段逐个全表扫。
 Map<BaiduField, String> baiduValueTextsAtBar(
   List<BaiduSeriesRow> rows,
   List<DateTime> barDates,
   int stepBarIdx,
 ) {
   if (rows.isEmpty || barDates.isEmpty || stepBarIdx < 0) return const {};
-  final out = <BaiduField, String>{};
-  for (final f in BaiduField.values) {
-    final r = baiduLatestRowAtBar(rows, barDates, stepBarIdx, f);
-    if (r != null) out[f] = baiduValueText(r);
+  final last = _lastVisible(barDates, stepBarIdx);
+  final curBar = <BaiduField, int>{};
+  final curRow = <BaiduField, BaiduSeriesRow>{};
+  for (final r in rows) {
+    final i = _firstBarOnOrAfter(barDates, r.effectiveDate);
+    if (i < 0 || i > last) continue;
+    final prev = curBar[r.field];
+    if (prev == null || i >= prev) {
+      curBar[r.field] = i;
+      curRow[r.field] = r; // 同根后行覆盖先行
+    }
   }
-  return out;
+  if (curRow.isEmpty) return const {};
+  return {for (final e in curRow.entries) e.key: baiduValueText(e.value)};
 }
 
 /// 一个目标价标记：对齐根 + 字段 + 价格（快照孤立点，不连假线）。
@@ -571,8 +674,8 @@ class BaiduTargetMark {
 }
 
 /// 已开启目标价字段的标记表：每行快照只占对齐到的那一根 K，
-/// 同字段同槽只保留最后一行；生效日在区间首根之前的快照不堆到
-/// 首根（读数仍可取它作最近已生效）。
+/// 同字段同槽只保留最后一行。生效日在区间首根之前的快照与百度价位
+/// 同一口径：对齐画在首根（读数与图一致，不再出现「读数有、图上无」）。
 List<BaiduTargetMark> baiduTargetMarks({
   required List<BaiduSeriesRow> rows,
   required List<DateTime> barDates,
@@ -586,7 +689,6 @@ List<BaiduTargetMark> baiduTargetMarks({
     if (!fields.contains(r.field) || r.value <= 0) continue;
     final i = _firstBarOnOrAfter(barDates, r.effectiveDate);
     if (i < 0 || i > last) continue;
-    if (i == 0 && r.effectiveDate.isBefore(barDates.first)) continue;
     bySlot[(i, r.field)] = BaiduTargetMark(i, r.field, r.value);
   }
   final out = bySlot.values.toList()
@@ -608,8 +710,9 @@ class BaiduTargetLayout {
 
 List<BaiduTargetLayout> baiduTargetLayout(
   List<BaiduTargetMark> marks,
-  double slotW,
-) {
+  double slotW, {
+  double Function(int barIdx)? slotWAt,
+}) {
   // 同根多档（均/高/低）槽内水平分列：三档价位钳到绘图区边缘时
   // 纵向同高，分列才互不遮挡；价位在图内时横向错开不影响读数。
   final groups = <int, List<BaiduTargetMark>>{};
@@ -619,7 +722,8 @@ List<BaiduTargetLayout> baiduTargetLayout(
   final out = <BaiduTargetLayout>[];
   for (final g in groups.values) {
     final n = g.length;
-    final cap = (slotW / n) * 0.42;
+    final w = slotWAt?.call(g.first.barIdx) ?? slotW;
+    final cap = (w / n) * 0.42;
     var r = BaiduStyle.markerRadius + 1;
     if (cap < r) r = cap < 2.6 ? 2.6 : cap;
     for (var i = 0; i < n; i++) {
@@ -646,9 +750,36 @@ Path baiduTargetMarkerPath(double cx, double cy, double r) {
   return path..close();
 }
 
+/// 目标价标记超出绘图区的方向。
+enum BaiduTargetEdge { none, above, below }
+
+/// 目标价标记落点：价位在绘图区内按真实价位 y 画；高于顶边/低于底边时
+/// 贴边（留 [radius] 余量）并标记方向，由绘制层补外指箭头与价位文字，
+/// 不再把多颗星无声地全钳成同一条边线（看不出真实价位、也看不出在图外）。
+class BaiduTargetPlacement {
+  final double y;
+  final BaiduTargetEdge edge;
+  const BaiduTargetPlacement(this.y, this.edge);
+
+  bool get offscreen => edge != BaiduTargetEdge.none;
+}
+
+BaiduTargetPlacement baiduTargetMarkerPlacement({
+  required double rawY,
+  required double plotTop,
+  required double plotH,
+  double radius = 6,
+}) {
+  final top = plotTop + radius;
+  final bottom = plotTop + plotH - radius;
+  if (rawY < top) return BaiduTargetPlacement(top, BaiduTargetEdge.above);
+  if (rawY > bottom) return BaiduTargetPlacement(bottom, BaiduTargetEdge.below);
+  return BaiduTargetPlacement(rawY, BaiduTargetEdge.none);
+}
+
 /// 技术事件对齐表：键 = K 下标，同根多事件全部保留（不覆盖）；
-/// [categories] 非空时只保留已开启类别；生效日在区间首根之前的
-/// 事件不堆到首根（读数仍可取最近已生效）。
+/// [categories] 非空时只保留已开启类别。生效日在区间首根之前的
+/// 事件与百度价位/副图同一口径：对齐画在首根（读数与图一致）。
 Map<int, List<BaiduEventRow>> baiduEventsByBar({
   required List<BaiduEventRow> rows,
   required List<DateTime> barDates,
@@ -662,7 +793,6 @@ Map<int, List<BaiduEventRow>> baiduEventsByBar({
     if (categories != null && !categories.contains(r.category)) continue;
     final i = _firstBarOnOrAfter(barDates, r.effectiveDate);
     if (i < 0 || i > last) continue;
-    if (i == 0 && r.effectiveDate.isBefore(barDates.first)) continue;
     out.putIfAbsent(i, () => []).add(r);
   }
   return out;
@@ -696,17 +826,28 @@ String baiduEventValueText(BaiduEventRow e) =>
     e.name.isEmpty ? e.direction.label : '${e.direction.label} ${e.name}';
 
 /// 每类技术事件当前读数文本：该类尚无已生效事件不入表。
+/// 单遍扫描 rows。
 Map<BaiduEventCategory, String> baiduEventValueTextsAtBar(
   List<BaiduEventRow> rows,
   List<DateTime> barDates,
   int stepBarIdx,
 ) {
-  final out = <BaiduEventCategory, String>{};
-  for (final c in BaiduEventCategory.values) {
-    final e = baiduLatestEventAtBar(rows, barDates, stepBarIdx, category: c);
-    if (e != null) out[c] = baiduEventValueText(e);
+  if (rows.isEmpty || barDates.isEmpty || stepBarIdx < 0) return const {};
+  final last = _lastVisible(barDates, stepBarIdx);
+  final curBar = <BaiduEventCategory, int>{};
+  final curRow = <BaiduEventCategory, BaiduEventRow>{};
+  for (final r in rows) {
+    final i = _firstBarOnOrAfter(barDates, r.effectiveDate);
+    if (i < 0 || i > last) continue;
+    final prev = curBar[r.category];
+    if (prev == null || i >= prev) {
+      curBar[r.category] = i;
+      curRow[r.category] = r;
+    }
   }
-  return out;
+  return {
+    for (final e in curRow.entries) e.key: baiduEventValueText(e.value),
+  };
 }
 
 /// 一个技术事件标记的布局（仿龙虎榜 billboardMarkerLayout）：
@@ -732,12 +873,14 @@ class BaiduEventLayout {
 
 List<BaiduEventLayout> baiduEventLayout(
   Map<int, List<BaiduEventRow>> eventsByBar,
-  double slotW,
-) {
+  double slotW, {
+  double Function(int barIdx)? slotWAt,
+}) {
   final out = <BaiduEventLayout>[];
   final barIdxs = eventsByBar.keys.toList()..sort();
   for (final barIdx in barIdxs) {
     final events = eventsByBar[barIdx]!;
+    final w = slotWAt?.call(barIdx) ?? slotW;
     for (final below in const [true, false]) {
       final group = [
         for (final e in events)
@@ -745,10 +888,10 @@ List<BaiduEventLayout> baiduEventLayout(
       ];
       if (group.isEmpty) continue;
       final n = group.length;
-      var cols = (slotW / 11).floor();
+      var cols = (w / 11).floor();
       if (cols < 1) cols = 1;
       if (cols > n) cols = n;
-      final cap = (slotW / cols) * 0.42;
+      final cap = (w / cols) * 0.42;
       var r = BaiduStyle.markerRadius;
       if (cap < r) r = cap < 2.6 ? 2.6 : cap;
       for (var i = 0; i < n; i++) {
@@ -832,21 +975,32 @@ abstract final class CrawlerBaiduStore {
     final dir = '$dataRoot${sep}crawler$sep$code';
     final seriesFile = File('$dir${sep}baidu_series.csv');
     final eventsFile = File('$dir${sep}baidu_events.csv');
-    int mtime(File f) =>
-        f.existsSync() ? f.lastModifiedSync().millisecondsSinceEpoch : -1;
-    final key = '$dir|${mtime(seriesFile)}|${mtime(eventsFile)}';
+    // 一次 stat 同时拿存在性与修改时间，避免 2 文件 4 次同步磁盘查询。
+    int mtime(File f) {
+      try {
+        final st = f.statSync();
+        return st.type == FileSystemEntityType.file
+            ? st.modified.millisecondsSinceEpoch
+            : -1;
+      } catch (_) {
+        return -1;
+      }
+    }
+    final seriesMtime = mtime(seriesFile);
+    final eventsMtime = mtime(eventsFile);
+    final key = '$dir|$seriesMtime|$eventsMtime';
     if (_key == key) return _data;
     List<BaiduSeriesRow> series = const [];
     List<BaiduEventRow> events = const [];
     try {
-      if (seriesFile.existsSync()) {
+      if (seriesMtime >= 0) {
         series = parseBaiduSeriesCsv(seriesFile.readAsStringSync());
       }
     } catch (_) {
       series = const [];
     }
     try {
-      if (eventsFile.existsSync()) {
+      if (eventsMtime >= 0) {
         events = parseBaiduEventsCsv(eventsFile.readAsStringSync());
       }
     } catch (_) {

@@ -9,6 +9,10 @@ bool pickerHasUniqueChild<T>(List<T> items) => items.length == 1;
 /// 母类展开态键：同一分类在不同层级下各自记忆展开/收起。
 String pickerCategoryKey(int level, String category) => '$level|$category';
 
+/// 二级分组（嵌套下拉）展开态键：同层级同母类下各自记忆。
+String pickerSubCategoryKey(int level, String category, String subCategory) =>
+    '$level|$category|$subCategory';
+
 /// 面板默认展开：不预展开任何母类（2026-12-17 用户明确：仅展开到母类，
 /// 母类内部默认不展开；延伸、均线、筹码峰、百度等同口径）。
 
@@ -46,7 +50,8 @@ class IndicatorPickerOverlay<T> extends StatefulWidget {
     required this.categoryLabelOf,
     required this.categoryOrderOf,
     required this.onClose,
-    this.valueTextOf,
+    this.subCategoryLabelOf,
+    this.subCategoryOrderOf,
     this.itemOrderOf,
     this.sharedLevelItem,
   });
@@ -59,8 +64,12 @@ class IndicatorPickerOverlay<T> extends StatefulWidget {
   final int Function(T) displayLevelOf;
   final String Function(T) categoryLabelOf;
   final int Function(T) categoryOrderOf;
+
+  /// 母类下的二级分组（可选）：返回非空时，同母类的指标按子分组再套一层
+  /// 可展开/收起的分组头（如 百度 → 价位/目标价/技术事件/龙虎榜）。
+  final String? Function(T)? subCategoryLabelOf;
+  final int Function(T)? subCategoryOrderOf;
   final int Function(T)? itemOrderOf;
-  final String? Function(T)? valueTextOf;
   final VoidCallback onClose;
 
   /// 跨层共用项判定（如分窗里的百度母类六项）：返回 true 的条目不参与层级划分，
@@ -75,12 +84,12 @@ class IndicatorPickerOverlay<T> extends StatefulWidget {
 class _IndicatorPickerOverlayState<T> extends State<IndicatorPickerOverlay<T>> {
   static Color get _activeColor => AppPalette.textPrimary;
   static Color get _inactiveColor => AppPalette.textMuted;
-  static Color get _valueColor => AppPalette.accent;
   static Color get _hintColor => AppPalette.textSecondary;
   static Color get _sectionColor => AppPalette.textPrimary;
 
   late Set<int> _expandedLevels;
   late Set<String> _expandedCategories;
+  late Set<String> _expandedSubCategories;
 
   @override
   void initState() {
@@ -109,15 +118,20 @@ class _IndicatorPickerOverlayState<T> extends State<IndicatorPickerOverlay<T>> {
         final lv = int.tryParse(key.split('|').first) ?? -1;
         return !newLevels.contains(lv);
       });
+      _expandedSubCategories.removeWhere((key) {
+        final lv = int.tryParse(key.split('|').first) ?? -1;
+        return !newLevels.contains(lv);
+      });
     }
   }
 
   void _seedExpanded() {
     // 左侧箭头展开主图/副图指标后，直接展示 Kn 层级及其下各母类标题行
     //（延伸/均线/筹码峰/百度等），无需再点一次 Kn（2026-12-17 用户明确）；
-    // 母类内部默认全部折叠，点母类箭头才展开指标项。
+    // 母类内部默认全部折叠，点母类箭头才展开指标项（有子分组再展开到子分组）。
     _expandedLevels = _levels.toSet();
     _expandedCategories = {};
+    _expandedSubCategories = {};
   }
 
   bool _isSharedLevelItem(T e) => widget.sharedLevelItem?.call(e) ?? false;
@@ -198,6 +212,61 @@ class _IndicatorPickerOverlayState<T> extends State<IndicatorPickerOverlay<T>> {
     });
   }
 
+  void _toggleSubCategory(int lv, String category, String sub) {
+    final key = pickerSubCategoryKey(lv, category, sub);
+    setState(() {
+      if (_expandedSubCategories.contains(key)) {
+        _expandedSubCategories.remove(key);
+      } else {
+        _expandedSubCategories.add(key);
+      }
+    });
+  }
+
+  String? _subLabelOf(T e) {
+    final label = widget.subCategoryLabelOf?.call(e);
+    return (label == null || label.isEmpty) ? null : label;
+  }
+
+  /// 母类下的二级分组（按出现/排序）：仅当该母类存在带子分组标签的条目时才启用。
+  /// 返回每组的标签、排序值与条目；无子分组时不调用（退回平铺指标项）。
+  List<({String label, int order, int first, List<T> items})>
+      _subGroupsInCategory(int lv, String category) {
+    final items = _itemsInCategory(lv, category);
+    final orderOf = widget.subCategoryOrderOf ?? (_) => 0;
+    final orderMap = <String, int>{};
+    final firstIdx = <String, int>{};
+    final grouped = <String, List<T>>{};
+    var idx = 0;
+    for (final e in items) {
+      final label = _subLabelOf(e);
+      if (label == null) continue;
+      grouped.putIfAbsent(label, () => []).add(e);
+      firstIdx.putIfAbsent(label, () => idx++);
+      final o = orderOf(e);
+      final prev = orderMap[label];
+      if (prev == null || o < prev) orderMap[label] = o;
+    }
+    final out = orderMap.entries
+        .map((e) => (
+              label: e.key,
+              order: e.value,
+              first: firstIdx[e.key] ?? 0,
+              items: grouped[e.key] ?? const [],
+            ))
+        .toList()
+      ..sort((a, b) {
+        final c = a.order.compareTo(b.order);
+        return c != 0 ? c : a.first.compareTo(b.first);
+      });
+    return out;
+  }
+
+  bool _categoryHasSubGroups(int lv, String category) {
+    if (widget.subCategoryLabelOf == null) return false;
+    return _itemsInCategory(lv, category).any((e) => _subLabelOf(e) != null);
+  }
+
   /// 母类行：只有一项的类别直接勾选；多项目录点击展开/收起其下指标项
   /// （默认收起，2026-12-17 用户明确恢复折叠口径）。
   void _onCategoryTap(int lv, String category) {
@@ -218,15 +287,15 @@ class _IndicatorPickerOverlayState<T> extends State<IndicatorPickerOverlay<T>> {
         decorationColor: _inactiveColor,
       );
 
-  Widget _itemRow(T item) {
+  Widget _itemRow(T item, {double left = 56}) {
     final selected = widget.selected.contains(item);
-    final value = widget.valueTextOf?.call(item);
     return InkWell(
       onTap: () => widget.onToggle(item),
       child: Padding(
         // 缩进：类别头文字在 48px（22 padding + 22 箭头 + 4 间距），
-        // 指标项再缩进 8px 到 56px，形成 层级→类别→指标 一致的三级树缩进。
-        padding: const EdgeInsets.fromLTRB(56, 10, 14, 10),
+        // 指标项再缩进 8px 到 56px，二级分组下的指标项再到 72px。
+        // 选择面板只显示指标名称，不显示变量/读数（数值看窗内指标栏与十字）。
+        padding: EdgeInsets.fromLTRB(left, 10, 14, 10),
         child: Text.rich(
           TextSpan(
             children: [
@@ -234,15 +303,6 @@ class _IndicatorPickerOverlayState<T> extends State<IndicatorPickerOverlay<T>> {
                 text: widget.labelOf(item),
                 style: _rowStyle(selected),
               ),
-              if (value != null && value.isNotEmpty)
-                TextSpan(
-                  text: '  $value',
-                  style: TextStyle(
-                    color: selected ? _valueColor : _inactiveColor,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
             ],
           ),
         ),
@@ -300,6 +360,29 @@ class _IndicatorPickerOverlayState<T> extends State<IndicatorPickerOverlay<T>> {
     return InkWell(onTap: onTap, child: row);
   }
 
+  Widget _subGroupBlock(
+    int lv, String category, ({String label, int order, int first, List<T> items}) group) {
+    final items = group.items;
+    if (items.isEmpty) return const SizedBox.shrink();
+    final cnt = _selectedCount(items);
+    final key = pickerSubCategoryKey(lv, category, group.label);
+    final expanded = _expandedSubCategories.contains(key);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _sectionHeader(
+          title: group.label,
+          subtitle: cnt > 0 ? '已选 $cnt 项' : '${items.length} 项可选',
+          expanded: expanded,
+          onTap: () => _toggleSubCategory(lv, category, group.label),
+          padding: const EdgeInsets.fromLTRB(38, 7, 8, 7),
+        ),
+        if (expanded)
+          for (final item in items) _itemRow(item, left: 72),
+      ],
+    );
+  }
+
   Widget _categoryBlock(int lv, ({String label, int order}) cat) {
     final items = _itemsInCategory(lv, cat.label);
     if (items.isEmpty) return const SizedBox.shrink();
@@ -310,7 +393,13 @@ class _IndicatorPickerOverlayState<T> extends State<IndicatorPickerOverlay<T>> {
     final key = pickerCategoryKey(lv, cat.label);
     final expanded = _expandedCategories.contains(key);
     // 母类标题行（名称+已选计数+折叠箭头）：默认收起，
-    // 点箭头才展开其下指标项（2026-12-17 用户明确）。
+    // 点箭头才展开其下指标项；有二级分组时展开后先列子分组（再各自展开）。
+    final hasSubs = _categoryHasSubGroups(lv, cat.label);
+    final subs = hasSubs
+        ? _subGroupsInCategory(lv, cat.label)
+        : <({String label, int order, int first, List<T> items})>[];
+    final directItems =
+        hasSubs ? [for (final item in items) if (_subLabelOf(item) == null) item] : items;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -321,8 +410,11 @@ class _IndicatorPickerOverlayState<T> extends State<IndicatorPickerOverlay<T>> {
           onTap: () => _onCategoryTap(lv, cat.label),
           padding: const EdgeInsets.fromLTRB(22, 8, 8, 8),
         ),
-        if (expanded)
-          for (final item in items) _itemRow(item),
+        if (expanded) ...[
+          for (final item in directItems) _itemRow(item),
+          if (hasSubs)
+            for (final sub in subs) _subGroupBlock(lv, cat.label, sub),
+        ],
       ],
     );
   }
@@ -465,7 +557,6 @@ class _IndicatorPickerOverlayState<T> extends State<IndicatorPickerOverlay<T>> {
       fontWeight: FontWeight.w600,
       height: 1.35,
     );
-    const valueStyle = TextStyle(fontSize: 14, fontWeight: FontWeight.w600);
     const headerStyle = TextStyle(fontSize: 15, fontWeight: FontWeight.w600);
     // 标题：关闭图标(~48) + 标题文字 + 间距
     tp.text = TextSpan(
@@ -475,22 +566,24 @@ class _IndicatorPickerOverlayState<T> extends State<IndicatorPickerOverlay<T>> {
     tp.layout();
     maxW = 56.0 + tp.width;
     for (final e in widget.catalog) {
-      double w = 56.0 + 14.0; // 指标项左右 padding
+      double w = 72.0 + 14.0; // 指标项左右 padding（子分组下最深一级 72）
       tp.text = TextSpan(text: widget.labelOf(e), style: rowStyle);
       tp.layout();
       w += tp.width;
-      final v = widget.valueTextOf?.call(e);
-      if (v != null && v.isNotEmpty) {
-        tp.text = TextSpan(text: '  $v', style: valueStyle);
-        tp.layout();
-        w += tp.width;
-      }
       // 分类/层级头（左 padding 22 + 箭头 22 + 间距 4 + 右 padding 14）也计入
       final cat = widget.categoryLabelOf(e);
       tp.text = TextSpan(text: cat, style: headerStyle);
       tp.layout();
       final headerW = 22.0 + 4.0 + 14.0 + tp.width;
       if (headerW > w) w = headerW;
+      // 二级分组头（左 padding 38 + 箭头 22 + 间距 4 + 右 padding 14）
+      final sub = _subLabelOf(e);
+      if (sub != null) {
+        tp.text = TextSpan(text: sub, style: headerStyle);
+        tp.layout();
+        final subHeaderW = 38.0 + 4.0 + 14.0 + tp.width;
+        if (subHeaderW > w) w = subHeaderW;
+      }
       if (w > maxW) maxW = w;
     }
     tp.dispose();

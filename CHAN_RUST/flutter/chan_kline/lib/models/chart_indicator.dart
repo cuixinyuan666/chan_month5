@@ -242,7 +242,7 @@ extension MainIndicatorKindMeta on MainIndicatorKind {
       case MainIndicatorKind.billboardAmplitude:
       case MainIndicatorKind.billboardTurnover:
       case MainIndicatorKind.billboardOther:
-        return '龙虎榜';
+        return '百度';
     }
   }
 
@@ -301,7 +301,52 @@ extension MainIndicatorKindMeta on MainIndicatorKind {
       case MainIndicatorKind.billboardAmplitude:
       case MainIndicatorKind.billboardTurnover:
       case MainIndicatorKind.billboardOther:
-        return 11;
+        return 10;
+    }
+  }
+
+  /// 百度母类下的二级分组（选择面板嵌套下拉用；其余母类返回 null）。
+  String? get subCategoryLabel {
+    switch (this) {
+      case MainIndicatorKind.baiduShortSupport:
+      case MainIndicatorKind.baiduShortResistance:
+      case MainIndicatorKind.baiduLongSupport:
+      case MainIndicatorKind.baiduLongResistance:
+      case MainIndicatorKind.baiduStopLossBull:
+      case MainIndicatorKind.baiduStopLossBear:
+        return '价位';
+      case MainIndicatorKind.baiduTargetAvg:
+      case MainIndicatorKind.baiduTargetMax:
+      case MainIndicatorKind.baiduTargetMin:
+        return '目标价';
+      case MainIndicatorKind.baiduEventClassic:
+      case MainIndicatorKind.baiduEventCandlestick:
+      case MainIndicatorKind.baiduEventIndicator:
+      case MainIndicatorKind.baiduEventOscillator:
+        return '技术事件';
+      case MainIndicatorKind.billboardRise:
+      case MainIndicatorKind.billboardFall:
+      case MainIndicatorKind.billboardAmplitude:
+      case MainIndicatorKind.billboardTurnover:
+      case MainIndicatorKind.billboardOther:
+        return '龙虎榜';
+      default:
+        return null;
+    }
+  }
+
+  int get subCategoryOrder {
+    switch (subCategoryLabel) {
+      case '价位':
+        return 0;
+      case '目标价':
+        return 1;
+      case '技术事件':
+        return 2;
+      case '龙虎榜':
+        return 3;
+      default:
+        return 0;
     }
   }
 }
@@ -931,12 +976,12 @@ extension SubIndicatorKindMeta on SubIndicatorKind {
       case SubIndicatorKind.baiduAnalysisValuation:
       case SubIndicatorKind.baiduAnalysisRisk:
       case SubIndicatorKind.baiduAnalysisBeatPct:
-        return '百度评分';
+        return '百度';
       case SubIndicatorKind.baiduBeta:
       case SubIndicatorKind.baiduCorr:
       case SubIndicatorKind.baiduVol90d:
       case SubIndicatorKind.baiduVol5y:
-        return '百度分析';
+        return '百度';
       case SubIndicatorKind.baiduFundSuperNet:
       case SubIndicatorKind.baiduFundLargeNet:
       case SubIndicatorKind.baiduFundMediumNet:
@@ -950,7 +995,7 @@ extension SubIndicatorKindMeta on SubIndicatorKind {
       case SubIndicatorKind.baiduIndustryL2Net5d:
       case SubIndicatorKind.baiduIndustryL2Net10d:
       case SubIndicatorKind.baiduIndustryL2Net20d:
-        return '百度资金';
+        return '百度';
       case SubIndicatorKind.baiduVoteUpRate:
       case SubIndicatorKind.baiduVoteWeekRate:
       case SubIndicatorKind.baiduSentimentGoodPct:
@@ -958,12 +1003,12 @@ extension SubIndicatorKindMeta on SubIndicatorKind {
       case SubIndicatorKind.baiduSentimentBadPct:
       case SubIndicatorKind.baiduSentimentRank:
       case SubIndicatorKind.baiduSentimentNewsCount:
-        return '百度情绪';
+        return '百度';
       case SubIndicatorKind.baiduHolderCount:
       case SubIndicatorKind.baiduTop10HolderPct:
       case SubIndicatorKind.baiduTop10FloatPct:
       case SubIndicatorKind.baiduFloatShareRatio:
-        return '百度股东';
+        return '百度';
     }
   }
 
@@ -1044,83 +1089,153 @@ extension SubIndicatorKindMeta on SubIndicatorKind {
       case SubIndicatorKind.baiduScoreSynthesis:
         return 40;
       case SubIndicatorKind.baiduScoreTechnology:
-        return 41;
+        return 40;
       case SubIndicatorKind.baiduScoreCapital:
-        return 42;
+        return 40;
       case SubIndicatorKind.baiduScoreMarket:
-        return 43;
+        return 40;
       case SubIndicatorKind.baiduScoreFinance:
-        return 44;
+        return 40;
       case SubIndicatorKind.baiduAnalysisSynthesis:
-        return 45;
+        return 40;
       case SubIndicatorKind.baiduAnalysisPrice:
-        return 46;
+        return 40;
       case SubIndicatorKind.baiduAnalysisIncome:
-        return 47;
+        return 40;
       case SubIndicatorKind.baiduAnalysisFinance:
-        return 48;
+        return 40;
       case SubIndicatorKind.baiduAnalysisValuation:
-        return 49;
+        return 40;
       case SubIndicatorKind.baiduAnalysisRisk:
-        return 50;
+        return 40;
       case SubIndicatorKind.baiduAnalysisBeatPct:
-        return 51;
+        return 40;
       case SubIndicatorKind.baiduBeta:
-        return 52;
+        return 40;
       case SubIndicatorKind.baiduCorr:
-        return 53;
+        return 40;
       case SubIndicatorKind.baiduVol90d:
-        return 54;
+        return 40;
       case SubIndicatorKind.baiduVol5y:
-        return 55;
+        return 40;
       case SubIndicatorKind.baiduFundSuperNet:
-        return 56;
+        return 40;
       case SubIndicatorKind.baiduFundLargeNet:
-        return 57;
+        return 40;
       case SubIndicatorKind.baiduFundMediumNet:
-        return 58;
+        return 40;
       case SubIndicatorKind.baiduFundLittleNet:
-        return 59;
+        return 40;
       case SubIndicatorKind.baiduFundMainNet:
-        return 60;
+        return 40;
       case SubIndicatorKind.baiduFundMainRank:
-        return 61;
+        return 40;
       case SubIndicatorKind.baiduFundFloatPct:
-        return 62;
+        return 40;
       case SubIndicatorKind.baiduIndustryL1MainNet:
-        return 63;
+        return 40;
       case SubIndicatorKind.baiduIndustryL2MainNet:
-        return 64;
+        return 40;
       case SubIndicatorKind.baiduIndustryL2Net3d:
-        return 65;
+        return 40;
       case SubIndicatorKind.baiduIndustryL2Net5d:
-        return 66;
+        return 40;
       case SubIndicatorKind.baiduIndustryL2Net10d:
-        return 67;
+        return 40;
       case SubIndicatorKind.baiduIndustryL2Net20d:
-        return 68;
+        return 40;
       case SubIndicatorKind.baiduVoteUpRate:
-        return 69;
+        return 40;
       case SubIndicatorKind.baiduVoteWeekRate:
-        return 70;
+        return 40;
       case SubIndicatorKind.baiduSentimentGoodPct:
-        return 71;
+        return 40;
       case SubIndicatorKind.baiduSentimentNeutralPct:
-        return 72;
+        return 40;
       case SubIndicatorKind.baiduSentimentBadPct:
-        return 73;
+        return 40;
       case SubIndicatorKind.baiduSentimentRank:
-        return 74;
+        return 40;
       case SubIndicatorKind.baiduSentimentNewsCount:
-        return 75;
+        return 40;
       case SubIndicatorKind.baiduHolderCount:
-        return 76;
+        return 40;
       case SubIndicatorKind.baiduTop10HolderPct:
-        return 77;
+        return 40;
       case SubIndicatorKind.baiduTop10FloatPct:
-        return 78;
+        return 40;
       case SubIndicatorKind.baiduFloatShareRatio:
-        return 79;
+        return 40;
+    }
+  }
+
+  /// 百度母类下的二级分组（选择面板嵌套下拉用；两融/其它母类返回 null）。
+  String? get subCategoryLabel {
+    switch (this) {
+      case SubIndicatorKind.baiduScoreSynthesis:
+      case SubIndicatorKind.baiduScoreTechnology:
+      case SubIndicatorKind.baiduScoreCapital:
+      case SubIndicatorKind.baiduScoreMarket:
+      case SubIndicatorKind.baiduScoreFinance:
+        return '评分';
+      case SubIndicatorKind.baiduAnalysisSynthesis:
+      case SubIndicatorKind.baiduAnalysisPrice:
+      case SubIndicatorKind.baiduAnalysisIncome:
+      case SubIndicatorKind.baiduAnalysisFinance:
+      case SubIndicatorKind.baiduAnalysisValuation:
+      case SubIndicatorKind.baiduAnalysisRisk:
+      case SubIndicatorKind.baiduAnalysisBeatPct:
+      case SubIndicatorKind.baiduBeta:
+      case SubIndicatorKind.baiduCorr:
+      case SubIndicatorKind.baiduVol90d:
+      case SubIndicatorKind.baiduVol5y:
+        return '分析';
+      case SubIndicatorKind.baiduFundSuperNet:
+      case SubIndicatorKind.baiduFundLargeNet:
+      case SubIndicatorKind.baiduFundMediumNet:
+      case SubIndicatorKind.baiduFundLittleNet:
+      case SubIndicatorKind.baiduFundMainNet:
+      case SubIndicatorKind.baiduFundMainRank:
+      case SubIndicatorKind.baiduFundFloatPct:
+      case SubIndicatorKind.baiduIndustryL1MainNet:
+      case SubIndicatorKind.baiduIndustryL2MainNet:
+      case SubIndicatorKind.baiduIndustryL2Net3d:
+      case SubIndicatorKind.baiduIndustryL2Net5d:
+      case SubIndicatorKind.baiduIndustryL2Net10d:
+      case SubIndicatorKind.baiduIndustryL2Net20d:
+        return '资金';
+      case SubIndicatorKind.baiduVoteUpRate:
+      case SubIndicatorKind.baiduVoteWeekRate:
+      case SubIndicatorKind.baiduSentimentGoodPct:
+      case SubIndicatorKind.baiduSentimentNeutralPct:
+      case SubIndicatorKind.baiduSentimentBadPct:
+      case SubIndicatorKind.baiduSentimentRank:
+      case SubIndicatorKind.baiduSentimentNewsCount:
+        return '情绪';
+      case SubIndicatorKind.baiduHolderCount:
+      case SubIndicatorKind.baiduTop10HolderPct:
+      case SubIndicatorKind.baiduTop10FloatPct:
+      case SubIndicatorKind.baiduFloatShareRatio:
+        return '股东';
+      default:
+        return null;
+    }
+  }
+
+  int get subCategoryOrder {
+    switch (subCategoryLabel) {
+      case '评分':
+        return 0;
+      case '分析':
+        return 1;
+      case '资金':
+        return 2;
+      case '情绪':
+        return 3;
+      case '股东':
+        return 4;
+      default:
+        return 0;
     }
   }
 }
@@ -1708,7 +1823,9 @@ int subIndicatorPickerOrder(SubChartIndicator e) {
     case SubIndicatorKind.buyN:
       return 2 + (e.bsClass ?? 3);
     default:
-      return e.kind.categoryOrder * 1000 + e.kn;
+      return e.kind.categoryOrder * 1000 +
+          e.kind.subCategoryOrder * 100 +
+          e.kn;
   }
 }
 
@@ -2096,6 +2213,8 @@ int compareMainIndicatorsByPanelOrder(
   if (la != lb) return la.compareTo(lb);
   final c = a.kind.categoryOrder.compareTo(b.kind.categoryOrder);
   if (c != 0) return c;
+  final sc = a.kind.subCategoryOrder.compareTo(b.kind.subCategoryOrder);
+  if (sc != 0) return sc;
   return a.kindOrderInLevel.compareTo(b.kindOrderInLevel);
 }
 

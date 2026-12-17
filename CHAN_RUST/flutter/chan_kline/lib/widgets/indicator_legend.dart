@@ -671,9 +671,13 @@ List<IndicatorLegendGroup> buildIndicatorLegends({
               for (final f in fields)
                 LegendLine(
                   f.label,
-                  color: f.isBar ? BaiduStyle.barUp : BaiduStyle.colorOf(f),
+                  // 柱字段用各自字段色（正实色/负同色半透明），与图上同源，
+                  // 不再所有柱都是同一对红绿导致图例分不清字段。
+                  color: f.isBar
+                      ? BaiduStyle.barPositiveOf(f)
+                      : BaiduStyle.colorOf(f),
                   bar: f.isBar,
-                  color2: f.isBar ? BaiduStyle.barDown : null,
+                  color2: f.isBar ? BaiduStyle.barNegativeOf(f) : null,
                 ),
             ]));
           }

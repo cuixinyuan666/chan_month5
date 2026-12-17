@@ -197,7 +197,8 @@ List<CrosshairTooltipRow> billboardCrosshairTooltipRows({
 
 /// 十字信息里的百度全部指标读数行（目标价/评分/分析/资金/情绪/股东/
 /// 技术事件，与百度价位同口径：纳入十字信息、与开关解耦）。
-/// 43 字段按组汇总成行（组内字段以空格分隔），无已生效快照的组不占行；
+/// 43 字段按组汇总成行：组内用 [BaiduField.shortLabel] 短名 + 值（空格分隔），
+/// 避免每行拼四十多个字把十字框撑宽；无已生效快照的组不占行；
 /// 每字段取当前十字所在根及之前最近一行已生效快照（防未来管读数）。
 List<CrosshairTooltipRow> baiduAllCrosshairTooltipRows({
   required List<BaiduSeriesRow> series,
@@ -211,7 +212,7 @@ List<CrosshairTooltipRow> baiduAllCrosshairTooltipRows({
   String? group(List<BaiduField> fields) {
     final parts = [
       for (final f in fields)
-        if (texts[f] != null) '${f.label}${texts[f]}',
+        if (texts[f] != null) '${f.shortLabel}${texts[f]}',
     ];
     return parts.isEmpty ? null : parts.join(' ');
   }

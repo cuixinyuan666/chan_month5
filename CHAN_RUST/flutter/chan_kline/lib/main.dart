@@ -2289,8 +2289,8 @@ class _KlineHomePageState extends State<KlineHomePage>
         _applySplitMainIndicators(resolved.main);
         // 分窗时龙虎榜五项走各窗本地开关（不读全局集）：Agent API 显式
         // 给出龙虎榜项时，把每层窗本地集设为这批项，截图/自动化才开得
-        // 起来（与两融同一通道；百度六项暂无此通道，见 lessons 37）。
-        // 分窗时百度母类十三项（价位/目标价/技术事件）走各窗本地开关：
+        // 起来（与两融/百度同一通道）。
+        // 分窗时百度母类各项（价位/目标价/技术事件/龙虎榜）走各窗本地开关：
         // Agent API 显式给出百度项时，把每层窗本地集设为这批项。
         if (mainLabels.any((l) => [
               ...baiduMainIndicators,
@@ -2331,8 +2331,7 @@ class _KlineHomePageState extends State<KlineHomePage>
       if (LevelWindowSettingsStore.enabled) {
         _applySplitSubIndicators(resolved.sub);
         // 分窗时两融三项走各窗本地开关（不读全局集）：Agent API 显式给出
-        // 两融项时，把每层窗本地集设为这批项，截图/自动化才开得起来
-        // （百度六项暂无此通道，见 lessons 37 已知缺口）。
+        // 两融项时，把每层窗本地集设为这批项，截图/自动化才开得起来。
         // 分窗时百度副图四十项走各窗本地开关：Agent API 显式给出时
         // 把每层窗本地集设为这批项（与两融同一通道）。
         if (subLabels
@@ -6926,6 +6925,9 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
     // 2026-12-08：行情配置已改但尚未加载时，主图交互整体锁住，
     // 等用户点「加载数据」并成功加载后才恢复。
     final gesturesOn = _hasSession && !_busy && !_marketInputLocked;
+    final crawlerCode = _selectedCode ?? '';
+    // 百度主图/副图共用同一份加载结果：一次 stat/load，不重复读文件。
+    final crawlerBaidu = CrawlerBaiduStore.load(_dataRoot, crawlerCode);
     final chart = KlineChart(
       // 每窗独立 State：层级换槽位时不复用旧窗的十字线/静音状态。
       key: ValueKey<String>(split ? 'level-$level' : 'single'),
@@ -6965,13 +6967,11 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
       preFirstFractalMode: _preFirstFractalMode,
       showBuildingDash: _showBuildingDash,
       chipOnlyMode: _chipOnlyMode,
-      baiduLevels: CrawlerLevelsStore.load(_dataRoot, _selectedCode ?? ''),
-      marginRows: CrawlerMarginStore.load(_dataRoot, _selectedCode ?? ''),
-      billboardRows: CrawlerBillboardStore.load(_dataRoot, _selectedCode ?? ''),
-      baiduSeries:
-          CrawlerBaiduStore.load(_dataRoot, _selectedCode ?? '').series,
-      baiduEvents:
-          CrawlerBaiduStore.load(_dataRoot, _selectedCode ?? '').events,
+      baiduLevels: CrawlerLevelsStore.load(_dataRoot, crawlerCode),
+      marginRows: CrawlerMarginStore.load(_dataRoot, crawlerCode),
+      billboardRows: CrawlerBillboardStore.load(_dataRoot, crawlerCode),
+      baiduSeries: crawlerBaidu.series,
+      baiduEvents: crawlerBaidu.events,
       // 筹码 / 笔数分布只在主窗生效：其余窗各自可操作，但不需要重复一份浮层。
       chipConfig: primary ? _sessionChipConfig : const ChipConfig(),
       tickDistConfig: primary ? _sessionTickDistConfig : const TickDistConfig(),
