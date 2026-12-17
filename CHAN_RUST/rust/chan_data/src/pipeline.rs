@@ -580,9 +580,8 @@ impl LevelState {
         } else {
             PreFirstMergeMode::LowLow
         };
-        // 2026-12-02 用户确认：只有「层级早生成」档才让首分型前的分型判定看真包络；
-        // 经典档（early_dynamic_unit=false）保持框沿即判定值，行为不变。
-        engine.pre_first_fx_real = opt.early_dynamic_unit;
+        // 2026-12-17 用户明确：分型对比统一基于合并框边界（高高/低低并框后的框沿），
+        // 全程不使用真包络；经典档与层级早生成档同一比较口径。
         Self {
             level,
             validity_check: opt.validity_check,

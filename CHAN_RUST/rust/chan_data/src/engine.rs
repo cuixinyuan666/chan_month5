@@ -52,15 +52,7 @@ pub struct MergeUnit {
 pub struct MergedGroup {
     pub high: f64,
     pub low: f64,
-    /// 真实包络（max(high) / min(low)），不受高高/低低改写。
-    /// 2026-12-02 用户确认：首分型前的并框只改**画框沿**（high/low），
-    /// **分型判定**一律看真包络（real_high/real_low），否则高高会把
-    /// 首框下沿抬到 11.95，让 K1 首分型提前成立、真高点被丢掉。
-    pub real_high: f64,
-    pub real_low: f64,
-    /// 该组是否被「首分型前并框」吸收过（absorb_pre_first）。
-    /// 只有被并过的组，分型判定才改用真包络；经典档不受影响。
-    pub pre_first_merged: bool,
+    // 2026-12-17 用户明确：分型对比统一基于合并框边界（本组 high/low），全程不使用真包络。
     pub dir: MergeDir,
     pub fx: FxKind,
     pub x1: i32,
@@ -330,9 +322,6 @@ impl MergedGroup {
         Self {
             high: u.high,
             low: u.low,
-            real_high: u.high,
-            real_low: u.low,
-            pre_first_merged: false,
             dir,
             fx: FxKind::Unknown,
             x1: u.x1,
@@ -355,8 +344,6 @@ impl MergedGroup {
         self.x2 = u.x2;
         self.last_uid = u.uid;
         self.unit_count += 1;
-        self.real_high = self.real_high.max(u.high);
-        self.real_low = self.real_low.min(u.low);
     }
 
     /// 首分型前首框包含吸收：按用户设置的高高/低低取框沿（不跟随组方向）。
@@ -374,19 +361,6 @@ impl MergedGroup {
         self.x2 = u.x2;
         self.last_uid = u.uid;
         self.unit_count += 1;
-        // 真包络不受高低档影响：分型判定只看它（2026-12-02 用户确认）
-        self.real_high = self.real_high.max(u.high);
-        self.real_low = self.real_low.min(u.low);
-        self.pre_first_merged = true;
-    }
-
-    /// 分型判定用高低：被「首分型前并框」吸收过的组取真包络，其余仍取框沿。
-    fn fx_high_low(&self, use_real: bool) -> (f64, f64) {
-        if use_real && self.pre_first_merged {
-            (self.real_high, self.real_low)
-        } else {
-            (self.high, self.low)
-        }
     }
 
     fn to_event(&self) -> FxEvent {
@@ -448,11 +422,6 @@ pub struct CombineEngine {
     seed_leave_seen: bool,
     /// 首分型前首框包含吸收口径（从 PipelineOptions 拷入；全层同构）
     pub pre_first_mode: PreFirstMergeMode,
-    /// 首分型前的分型判定是否只看真包络（2026-12-02 用户确认，仅「层级早生成」档）。
-    ///
-    /// 开：并框只改画框沿（high/low），分型比较用 real_high/real_low；
-    /// 关（经典档）：沿用原口径，框沿即判定值。
-    pub pre_first_fx_real: bool,
 }
 
 impl Default for CombineEngine {
@@ -462,7 +431,6 @@ impl Default for CombineEngine {
             seed_skip_first: true,
             seed_leave_seen: false,
             pre_first_mode: PreFirstMergeMode::HighHigh,
-            pre_first_fx_real: false,
         }
     }
 }
@@ -474,7 +442,6 @@ impl CombineEngine {
             seed_skip_first: true,
             seed_leave_seen: false,
             pre_first_mode: PreFirstMergeMode::HighHigh,
-            pre_first_fx_real: false,
         }
     }
 
@@ -487,12 +454,15 @@ impl CombineEngine {
     }
 
 
-    /// 首分型前的「两元素分型」（2026-11-17 用户口径，已实施）。
+    /// 首分型前的「两元素分型」（2026-11-17 用户口径，已实施；2026-12-17 起统一比合并框边界）。
     ///
     /// 该层**还没有任何分型**时，相邻两组即可判：
     /// - 中组（倒数第二组）的 high、low 都**高于**右组 → 中组判**顶分型**；
     /// - 中组 high、low 都**低于**右组 → 中组判**底分型**；
     /// - 其余（含包含/交叉）→ 不判，继续攒组。
+    ///
+    /// 比较值 = 合并框边界 `high/low`（高高/低低并框后的框沿），
+    /// 不使用真包络（2026-12-17 用户明确，废止 2026-12-02 真包络口径）。
     ///
     /// 与截断的区别：只盖章、**不改价、不拆组**。因此不会再出现
     /// `9.76 → 9.760022` 这类尾差；代价是「包含」形态下判不出分型。
@@ -504,8 +474,8 @@ impl CombineEngine {
         if n < 2 {
             return None;
         }
-        let (mh, ml) = self.groups[n - 2].fx_high_low(self.pre_first_fx_real);
-        let (nh, nl) = self.groups[n - 1].fx_high_low(self.pre_first_fx_real);
+        let (mh, ml) = (self.groups[n - 2].high, self.groups[n - 2].low);
+        let (nh, nl) = (self.groups[n - 1].high, self.groups[n - 1].low);
         let fx = if mh > nh && ml > nl {
             FxKind::Top
         } else if mh < nh && ml < nl {
@@ -794,6 +764,54 @@ mod tests {
         assert_eq!(eng.groups().len(), 1);
         assert_eq!(eng.groups()[0].high, 10.0);
         assert_eq!(eng.groups()[0].low, 8.0);
+    }
+
+    /// 首分型前两元素分型（高高档）：比较值 = 合并框边界（框沿 max/max），不含真包络。
+    ///
+    /// 002269 日线 0..2 组（1.52/1.47、1.51/1.47、1.52/1.46）并后框沿 (1.52, 1.47)，
+    /// 右组 (1.50, 1.46)：框沿 1.52>1.50 && 1.47>1.46 → TOP@3[0..2]
+    /// （若按原真包络 low=1.46 比较，则 1.46>1.46 不成立、判不出顶）。
+    #[test]
+    fn pre_first_high_high_pair_fx_uses_box_edge() {
+        let mut eng = CombineEngine::new();
+        eng.pre_first_mode = PreFirstMergeMode::HighHigh;
+        assert!(eng.feed(&unit(0, 1.52, 1.47)).is_none());
+        assert!(eng.feed(&unit(1, 1.51, 1.47)).is_none());
+        assert!(eng.feed(&unit(2, 1.52, 1.46)).is_none());
+        let ev = eng.feed(&unit(3, 1.50, 1.46)).expect("框沿双高应盖 TOP");
+        assert_eq!(ev.fx, FxKind::Top);
+        assert!(!ev.truncated);
+        assert_eq!((ev.x1, ev.x2), (0, 2));
+        assert_eq!((ev.high, ev.low), (1.52, 1.47));
+        let g = eng.groups();
+        assert_eq!(g.len(), 2);
+        assert_eq!(g[0].fx, FxKind::Top);
+        assert_eq!(g[1].fx, FxKind::Unknown);
+        assert_eq!((g[0].high, g[0].low), (1.52, 1.47));
+    }
+
+    /// 首分型前两元素分型（低低档）：比较值 = 合并框边界（框沿 min/min），为高高档价格镜像。
+    ///
+    /// (1.53/1.48、1.53/1.49、1.54/1.48) 并后框沿 (1.53, 1.48)，右组 (1.54, 1.50)：
+    /// 框沿 1.53<1.54 && 1.48<1.50 → BOTTOM@3[0..2]
+    /// （若按原真包络 high=1.54 比较，则 1.54<1.54 不成立、判不出底）。
+    #[test]
+    fn pre_first_low_low_pair_fx_uses_box_edge() {
+        let mut eng = CombineEngine::new();
+        eng.pre_first_mode = PreFirstMergeMode::LowLow;
+        assert!(eng.feed(&unit(0, 1.53, 1.48)).is_none());
+        assert!(eng.feed(&unit(1, 1.53, 1.49)).is_none());
+        assert!(eng.feed(&unit(2, 1.54, 1.48)).is_none());
+        let ev = eng.feed(&unit(3, 1.54, 1.50)).expect("框沿双低应盖 BOTTOM");
+        assert_eq!(ev.fx, FxKind::Bottom);
+        assert!(!ev.truncated);
+        assert_eq!((ev.x1, ev.x2), (0, 2));
+        assert_eq!((ev.high, ev.low), (1.53, 1.48));
+        let g = eng.groups();
+        assert_eq!(g.len(), 2);
+        assert_eq!(g[0].fx, FxKind::Bottom);
+        assert_eq!(g[1].fx, FxKind::Unknown);
+        assert_eq!((g[0].high, g[0].low), (1.53, 1.48));
     }
 
     /// Up 组合并同高一字线：应按高低=max 抬低点（不再跳过一字线）

@@ -75,6 +75,11 @@ const Map<String, RobotVerifySuiteMeta> kRobotVerifySuiteMetas = {
     id: 'display_track_unify_20261216',
     continuousStepFreeze: false,
   ),
+  // 2026-12-17 首分型前分型对比统一基于合并框边界（去掉真包络）
+  'k0_box_edge_fx_20261217': RobotVerifySuiteMeta(
+    id: 'k0_box_edge_fx_20261217',
+    continuousStepFreeze: false,
+  ),
 };
 
 RobotVerifySuiteMeta? metaForSuite(String suiteId) =>

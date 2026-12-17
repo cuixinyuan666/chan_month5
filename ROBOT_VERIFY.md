@@ -117,6 +117,7 @@ powershell -NoProfile -File CHAN_RUST/scripts/robot_verify_agent_finish.ps1 -NoC
 | **`display_track_extract_20261216`** | **步骤 A · 展示框与承载单元公共入口抽取专项**（`DisplayTrackComputer` 承接主图私有展示轨逻辑，`kline_chart` 只做委托；默认 002269 日线 70 步 × 单图/分窗 × 5 层新入口输出与旧逻辑快照逐字节一致）2026-12-16 | 否 |
 | **`open_tip_pole_units_20261216`** | **步骤 B · 开口端点按承载单元取价 + 同根极点去重边界专项**（同根交界 K 推进最后盖章框身份/方向/起点端点；更新框必须是未盖章框；开口终点优先取最新框内承载单元端点，完整单元优先、仅起点同根返回 null、无单元才退回 K0；默认 002269 日线 K1 仍 `53@1.05 -> 67@1.14`，K2+ 落单元端点且不来回跳）2026-12-16 | 否 |
 | **`display_track_unify_20261216`** | **步骤 C · 比值/斜率/步进节奏/回归基准/回测共用统一展示轨专项**（透传 displayFrames + poleUnits；冻结仓比值/斜率/节奏缓存版本号失效重算；默认 002269 日线产物校验 + 002003 分笔耗时对比）2026-12-16 | 否 |
+| **`k0_box_edge_fx_20261217`** | **首分型前分型对比统一基于合并框边界（去掉真包络）专项**（Rust `engine.rs` 删除 `real_high`/`real_low`/`pre_first_merged`/`pre_first_fx_real`/`fx_high_low`，两元素分型直接比合并框高/低框沿；默认 002269 日线 idx=3 盖 `TOP@3[0..2]` 且 idx3 独立成框、idx=5 为 `0..2 TOP` + `3..4 BOTTOM`；默认快照按新口径重新定基）2026-12-17 | 否 |
 
 - 注册表：`lib/robot_verify/robot_verify_registry.dart`
 - 能力开关：`lib/robot_verify/robot_verify_suite_meta.dart`（`continuousStepFreeze: true` 时自动挂载 `continuous_step_freeze` 阶段）

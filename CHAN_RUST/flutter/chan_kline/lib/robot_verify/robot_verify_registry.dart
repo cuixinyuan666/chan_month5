@@ -11,6 +11,7 @@ import 'suites/jiyou_keypoint_20261001.dart';
 import 'suites/kn_lines_20261203.dart';
 import 'suites/kline_cache_20261216.dart';
 import 'suites/k1_candle_gate_20261216.dart';
+import 'suites/k0_box_edge_fx_20261217.dart';
 import 'suites/open_tip_latest_frame_20261216.dart';
 import 'suites/open_tip_pole_units_20261216.dart';
 
@@ -89,6 +90,11 @@ Future<List<RobotVerifyPhase>> runRobotVerifySuitePhases({
       );
     case kDisplayTrackUnify20261216SuiteId:
       return runDisplayTrackUnify20261216Phases(
+        klineRoot: klineRoot,
+        skipFlutterTest: skipFlutterTest,
+      );
+    case kK0BoxEdgeFx20261217SuiteId:
+      return runK0BoxEdgeFx20261217Phases(
         klineRoot: klineRoot,
         skipFlutterTest: skipFlutterTest,
       );
