@@ -80,6 +80,11 @@ const Map<String, RobotVerifySuiteMeta> kRobotVerifySuiteMetas = {
     id: 'k0_box_edge_fx_20261217',
     continuousStepFreeze: false,
   ),
+  // 2026-12-17 百度母类面板（六项/母类不折叠/分窗并入本层）+ 统一红绿配色
+  'baidu_panel_20261217': RobotVerifySuiteMeta(
+    id: 'baidu_panel_20261217',
+    continuousStepFreeze: false,
+  ),
 };
 
 RobotVerifySuiteMeta? metaForSuite(String suiteId) =>

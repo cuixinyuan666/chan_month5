@@ -141,7 +141,7 @@ effective_date,crawl_date,short_support,short_resistance,long_support,long_resis
       }
     });
 
-    test('顶部图例六线齐全：颜色+线型+当步有数据才显数值', () {
+    test('顶部图例：组名「百度」，只列已勾选项，颜色+线型+当步有数据才显数值', () {
       final rows = parseBaiduLevelsCsv(_csv);
       final bars = _bars(120);
       final dec16 = bars.indexOf(DateTime(2026, 12, 16));
@@ -151,13 +151,15 @@ effective_date,crawl_date,short_support,short_resistance,long_support,long_resis
       // 当步无数据（10月空档/生效日前）只显名称：数值为空
       expect(baiduLevelValuesAtBar(rows, bars, 40), isEmpty);
       expect(baiduLevelValuesAtBar(rows, bars, 2), isEmpty);
+      // 六项全勾：一组六行
       final groups = buildIndicatorLegends(
-        mains: {const MainChartIndicator.baiduLevels(0)},
+        mains: baiduMainIndicators.toSet(),
         subs: const {},
         mathConfig: const MathIndicatorConfig(),
         baiduValues: values,
       );
       expect(groups.length, 1);
+      expect(groups.single.title, '百度');
       expect(groups.single.lines.length, 6);
       final labels = groups.single.lines.map((l) => l.label).toList();
       expect(labels, contains('短期压力 1.27'));
@@ -167,9 +169,30 @@ effective_date,crawl_date,short_support,short_resistance,long_support,long_resis
       expect(byLabel['短期支撑 1.10']!.baiduPattern, BaiduLinePattern.hollowTriangle);
       expect(byLabel['长期压力 1.91']!.baiduPattern, BaiduLinePattern.hollowStar);
       expect(byLabel['空头止损 0.99']!.baiduPattern, BaiduLinePattern.hollowDot);
+      // 颜色统一：支撑侧红、压力侧绿（短/长/止损同色）
+      expect(byLabel['短期支撑 1.10']!.color, const Color(0xFFFF1744));
+      expect(byLabel['长期支撑 1.10']!.color, const Color(0xFFFF1744));
+      expect(byLabel['多头止损 1.24']!.color, const Color(0xFFFF1744));
+      expect(byLabel['短期压力 1.27']!.color, const Color(0xFF00C853));
+      expect(byLabel['长期压力 1.91']!.color, const Color(0xFF00C853));
+      expect(byLabel['空头止损 0.99']!.color, const Color(0xFF00C853));
+      // 只勾两项：图例只列那两项（顺序按字段序）
+      final partial = buildIndicatorLegends(
+        mains: {
+          const MainChartIndicator.baiduShortResistance(0),
+          const MainChartIndicator.baiduLongSupport(0),
+        },
+        subs: const {},
+        mathConfig: const MathIndicatorConfig(),
+        baiduValues: values,
+      );
+      expect(partial.length, 1);
+      expect(partial.single.title, '百度');
+      expect(partial.single.lines.map((l) => l.label).toList(),
+          ['短期压力 1.27', '长期支撑 1.10']);
     });
 
-    test('六线样式一眼可分：空心三角短期/空心五角星长期/空心点止损，颜色互不相同', () {
+    test('六项统一成两色：支撑侧红、压力侧绿；形状仍分短/长/止损', () {
       expect(BaiduLevelStyle.patternOf(BaiduLevelField.shortSupport),
           BaiduLinePattern.hollowTriangle);
       expect(BaiduLevelStyle.patternOf(BaiduLevelField.shortResistance),
@@ -185,15 +208,15 @@ effective_date,crawl_date,short_support,short_resistance,long_support,long_resis
       final colors = {
         for (final f in BaiduLevelField.values) BaiduLevelStyle.colorOf(f)
       };
-      expect(colors.length, 6);
-      expect(BaiduLevelStyle.colorOf(BaiduLevelField.shortSupport),
-          const Color(0xFF00C853));
-      expect(BaiduLevelStyle.colorOf(BaiduLevelField.longSupport),
-          const Color(0xFF00838F));
-      expect(BaiduLevelStyle.colorOf(BaiduLevelField.shortResistance),
-          const Color(0xFFFF1744));
-      expect(BaiduLevelStyle.colorOf(BaiduLevelField.longResistance),
-          const Color(0xFFC51162));
+      expect(colors.length, 2);
+      const red = Color(0xFFFF1744);
+      const green = Color(0xFF00C853);
+      expect(BaiduLevelStyle.colorOf(BaiduLevelField.shortSupport), red);
+      expect(BaiduLevelStyle.colorOf(BaiduLevelField.longSupport), red);
+      expect(BaiduLevelStyle.colorOf(BaiduLevelField.stopLossBull), red);
+      expect(BaiduLevelStyle.colorOf(BaiduLevelField.shortResistance), green);
+      expect(BaiduLevelStyle.colorOf(BaiduLevelField.longResistance), green);
+      expect(BaiduLevelStyle.colorOf(BaiduLevelField.stopLossBear), green);
     });
 
     test('同价重合错位：短/长支撑同为1.10时三角与五角星分列不遮挡', () {
@@ -224,14 +247,14 @@ effective_date,crawl_date,short_support,short_resistance,long_support,long_resis
       expect(solo.centerFraction, 0.5);
     });
 
-    test('子窗口同步：开关开启时各层级窗都画，关闭时都不画', () {
-      const baidu = MainChartIndicator.baiduLevels(0);
+    test('子窗口同步：六项开关同步，开启时各层级窗都画，关闭时都不画', () {
+      const baidu = MainChartIndicator.baiduShortSupport(0);
       final catalog = buildMainIndicatorCatalog(3);
       final selected = <MainChartIndicator>{
         MainChartIndicator.kn(0),
         MainChartIndicator.kn(1),
         MainChartIndicator.kn(2),
-        baidu,
+        ...baiduMainIndicators,
       };
       for (final lv in [0, 1, 2]) {
         final drawn = drawnMainIndicatorsForLevel(
@@ -240,9 +263,11 @@ effective_date,crawl_date,short_support,short_resistance,long_support,long_resis
           muted: const {},
           catalog: catalog,
         );
-        expect(drawn, contains(baidu), reason: 'level=$lv 应画百度价位');
+        for (final b in baiduMainIndicators) {
+          expect(drawn, contains(b), reason: 'level=$lv 应画 $b');
+        }
       }
-      // 关闭（勾选集无百度）：各窗都不画
+      // 关掉一项：各窗都不画该项、其余五项仍画
       final off = selected.difference({baidu});
       for (final lv in [0, 1, 2]) {
         final drawn = drawnMainIndicatorsForLevel(
@@ -252,19 +277,34 @@ effective_date,crawl_date,short_support,short_resistance,long_support,long_resis
           catalog: catalog,
         );
         expect(drawn, isNot(contains(baidu)), reason: 'level=$lv 不应画');
+        expect(drawn, contains(const MainChartIndicator.baiduShortResistance(0)));
       }
-      // 分窗默认集含百度开关
-      expect(defaultLevelWindowMainIndicators([0, 1, 2]), contains(baidu));
+      // 分窗默认集含百度六项开关
+      final def = defaultLevelWindowMainIndicators([0, 1, 2]);
+      for (final b in baiduMainIndicators) {
+        expect(def, contains(b));
+      }
     });
   });
 
   group('指标注册', () {
-    test('catalog 含百度价位且默认开启', () {
+    test('百度母类六项在 catalog 内且默认全开，标签与分类名', () {
       final catalog = buildMainIndicatorCatalog(1);
-      expect(catalog, contains(const MainChartIndicator.baiduLevels(0)));
-      expect(defaultMainIndicatorsK0(),
-          contains(const MainChartIndicator.baiduLevels(0)));
-      expect(const MainChartIndicator.baiduLevels(0).label, '百度价位');
+      final def = defaultMainIndicatorsK0();
+      for (final b in baiduMainIndicators) {
+        expect(catalog, contains(b));
+        expect(def, contains(b));
+        expect(b.kind.categoryLabel, '百度');
+        expect(b.kind.isBaiduLevel, isTrue);
+      }
+      expect(baiduMainIndicators.map((e) => e.label).toList(),
+          ['短期支撑', '短期压力', '长期支撑', '长期压力', '多头止损', '空头止损']);
+      expect(baiduMainIndicators.map((e) => e.kind.baiduField).toSet(),
+          BaiduLevelField.values.toSet());
+      // 与延伸/均线/筹码峰同级（同一 category 层）
+      expect(catalog.any((e) => e.kind.categoryLabel == '延伸'), isTrue);
+      expect(catalog.any((e) => e.kind.categoryLabel == '均线'), isTrue);
+      expect(catalog.any((e) => e.kind.categoryLabel == '筹码峰'), isTrue);
     });
   });
 }

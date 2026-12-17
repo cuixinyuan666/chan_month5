@@ -107,7 +107,7 @@ effective_date,crawl_date,short_support,short_resistance,long_support,long_resis
     {'atDec1': decAt1.length, 'atDec2': decAt2.length},
   );
   final legendGroups = buildIndicatorLegends(
-    mains: {const MainChartIndicator.baiduLevels(0)},
+    mains: baiduMainIndicators.toSet(),
     subs: const {},
     mathConfig: const MathIndicatorConfig(),
     baiduValues: baiduLevelValuesAtBar(rows, bars, bars.indexOf(DateTime(2026, 12, 16))),
@@ -115,6 +115,7 @@ effective_date,crawl_date,short_support,short_resistance,long_support,long_resis
   check(
     'legend_six_lines_with_values',
     legendGroups.length == 1 &&
+        legendGroups.single.title == '百度' &&
         legendGroups.single.lines.length == 6 &&
         legendGroups.single.lines.any((l) => l.label == '短期压力 1.27') &&
         legendGroups.single.lines.any((l) => l.label == '多头止损 1.24'),
@@ -142,34 +143,35 @@ effective_date,crawl_date,short_support,short_resistance,long_support,long_resis
         at110[0].centerFraction != at110[1].centerFraction,
     {'at110': at110.length},
   );
-  const baiduInd = MainChartIndicator.baiduLevels(0);
   final catalog3 = buildMainIndicatorCatalog(3);
   final selOn = <MainChartIndicator>{
     MainChartIndicator.kn(0),
     MainChartIndicator.kn(1),
     MainChartIndicator.kn(2),
-    baiduInd,
+    ...baiduMainIndicators,
   };
-  bool drawnAt(int lv, Set<MainChartIndicator> sel) =>
+  bool drawnAt(int lv, Set<MainChartIndicator> sel, MainChartIndicator ind) =>
       drawnMainIndicatorsForLevel(
         level: lv,
         selected: sel,
         muted: const {},
         catalog: catalog3,
-      ).contains(baiduInd);
+      ).contains(ind);
+  final offOne = selOn.difference({baiduMainIndicators.first});
   check(
     'subwindow_switch_synced_all_levels',
-    [0, 1, 2].every((lv) => drawnAt(lv, selOn)) &&
-        [0, 1, 2].every((lv) => !drawnAt(lv, selOn.difference({baiduInd}))),
+    [0, 1, 2].every(
+            (lv) => baiduMainIndicators.every((b) => drawnAt(lv, selOn, b))) &&
+        [0, 1, 2].every((lv) => !drawnAt(lv, offOne, baiduMainIndicators.first)) &&
+        [0, 1, 2].every((lv) => drawnAt(lv, offOne, baiduMainIndicators[1])),
     {'levels': [0, 1, 2]},
   );
   check(
     'catalog_and_default_on',
-    buildMainIndicatorCatalog(1)
-            .contains(const MainChartIndicator.baiduLevels(0)) &&
-        defaultMainIndicatorsK0()
-            .contains(const MainChartIndicator.baiduLevels(0)),
-    {'label': const MainChartIndicator.baiduLevels(0).label},
+    baiduMainIndicators.every((b) =>
+        buildMainIndicatorCatalog(1).contains(b) &&
+        defaultMainIndicatorsK0().contains(b)),
+    {'labels': baiduMainIndicators.map((e) => e.label).toList()},
   );
 
   final failed = <String>[

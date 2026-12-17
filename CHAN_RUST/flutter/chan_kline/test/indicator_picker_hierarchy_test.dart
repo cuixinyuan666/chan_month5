@@ -1,5 +1,6 @@
 import 'package:chan_kline/models/chart_indicator.dart';
 import 'package:chan_kline/widgets/indicator_picker_overlay.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// 三级树形分组口径：层级 → 类别 → 指标。
@@ -58,13 +59,80 @@ void main() {
     expect(pickerHasUniqueChild(knNbs), isFalse);
   });
 
-  test('延伸/均线/KnN类BS/背驰 默认展开；K 层默认折叠', () {
-    expect(pickerCategoryDefaultExpanded('延伸'), isTrue);
-    expect(pickerCategoryDefaultExpanded('均线'), isTrue);
-    expect(pickerCategoryDefaultExpanded('KnN类BS'), isTrue);
-    expect(pickerCategoryDefaultExpanded('背驰'), isTrue);
-    expect(pickerCategoryDefaultExpanded('成交量'), isFalse);
-    expect(pickerCategoryKey(1, '延伸'), '1|延伸');
+  // 2026-12-17 用户明确方案 A：点左侧展开箭头只展开 Kn 层级；
+// 延伸/均线/筹码峰/百度等母类不再继续折叠——保留母类标题行与箭头图标，
+// 展开 Kn 后直接列出全部指标项可直接勾选。
+  Widget wrapPicker(Widget child) => MaterialApp(
+        home: Scaffold(body: Stack(children: [child])),
+      );
+
+  testWidgets('方案A：Kn 默认折叠，点开 K0 后母类不折叠、全部指标项直接可见', (tester) async {
+    final cat = buildMainIndicatorCatalog(1)
+        .where((e) => e.displayLevel == 0)
+        .toList();
+    await tester.pumpWidget(wrapPicker(IndicatorPickerOverlay<MainChartIndicator>(
+      title: '主图指标',
+      catalog: cat,
+      selected: const {},
+      onToggle: (_) {},
+      labelOf: (e) => e.label,
+      displayLevelOf: (e) => e.displayLevel,
+      categoryLabelOf: (e) => e.kind.categoryLabel,
+      categoryOrderOf: (e) => e.kind.categoryOrder,
+      itemOrderOf: (e) => e.kindOrderInLevel,
+      onClose: () {},
+    )));
+    // 默认折叠：K0 标题在，指标项与母类标题不在
+    expect(find.text('K0'), findsOneWidget);
+    expect(find.text('延伸'), findsNothing);
+    expect(find.text('短期支撑'), findsNothing);
+    // 点 K0 展开
+    await tester.tap(find.text('K0'));
+    await tester.pump();
+    expect(find.text('延伸'), findsOneWidget);
+    expect(find.text('均线'), findsOneWidget);
+    expect(find.text('筹码峰'), findsOneWidget);
+    expect(find.text('百度'), findsOneWidget);
+    // 母类下全部指标项直接可见（无需再点母类）
+    for (final label in ['短期支撑', '短期压力', '长期支撑', '长期压力', '多头止损', '空头止损']) {
+      expect(find.text(label), findsOneWidget, reason: label);
+    }
+    expect(find.text('K0三极平行线'), findsOneWidget);
+    // 母类折叠箭头图标暂时保留（恒为展开态图标）
+    expect(find.byIcon(Icons.expand_more), findsWidgets);
+    // 点母类标题不折叠：指标项仍然可见
+    await tester.tap(find.text('百度'), warnIfMissed: false);
+    await tester.pump();
+    expect(find.text('短期支撑'), findsOneWidget);
+  });
+
+  testWidgets('分窗：百度母类六项并入本层区块，不额外冒出 K0 区块', (tester) async {
+    const lv = 1;
+    final cat = buildMainIndicatorCatalog(3)
+        .where((e) => e.displayLevel == lv || e.kind.isBaiduLevel)
+        .toList();
+    await tester.pumpWidget(wrapPicker(IndicatorPickerOverlay<MainChartIndicator>(
+      title: '主图指标（K1）',
+      catalog: cat,
+      selected: const {},
+      onToggle: (_) {},
+      labelOf: (e) => e.label,
+      displayLevelOf: (e) => e.displayLevel,
+      categoryLabelOf: (e) => e.kind.categoryLabel,
+      categoryOrderOf: (e) => e.kind.categoryOrder,
+      itemOrderOf: (e) => e.kindOrderInLevel,
+      sharedLevelItem: (e) => e.kind.isBaiduLevel,
+      onClose: () {},
+    )));
+    expect(find.text('K1'), findsOneWidget);
+    expect(find.text('K0'), findsNothing);
+    await tester.tap(find.text('K1'));
+    await tester.pump();
+    expect(find.text('K0'), findsNothing);
+    expect(find.text('百度'), findsOneWidget);
+    for (final label in ['短期支撑', '短期压力', '长期支撑', '长期压力', '多头止损', '空头止损']) {
+      expect(find.text(label), findsOneWidget, reason: label);
+    }
   });
 
   test('KnN类BS 内排序：一类→二类→三类', () {

@@ -1,4 +1,5 @@
 import 'robot_verify_model.dart';
+import 'suites/baidu_panel_20261217.dart';
 import 'suites/chip_base_20261215.dart';
 import 'suites/chip_decay_20261216.dart';
 import 'suites/crawler_levels_20261216.dart';
@@ -95,6 +96,11 @@ Future<List<RobotVerifyPhase>> runRobotVerifySuitePhases({
       );
     case kK0BoxEdgeFx20261217SuiteId:
       return runK0BoxEdgeFx20261217Phases(
+        klineRoot: klineRoot,
+        skipFlutterTest: skipFlutterTest,
+      );
+    case kBaiduPanel20261217SuiteId:
+      return runBaiduPanel20261217Phases(
         klineRoot: klineRoot,
         skipFlutterTest: skipFlutterTest,
       );

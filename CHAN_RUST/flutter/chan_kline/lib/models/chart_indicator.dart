@@ -1,3 +1,4 @@
+import '../data/crawler_levels.dart';
 import 'divergence_algo.dart';
 import 'k0_line.dart';
 import 'level_models.dart';
@@ -47,8 +48,44 @@ enum MainIndicatorKind {
   costMa,
   /// K0筹码分布直方图（与「筹码分布·峰线」同源细桶；价格纵轴、筹码量横轴，只画当前那一根；右侧分两列时占外列）
   chipHistogram,
-  /// 百度价位（爬虫：支撑/压力短长 + 多空止损；仅挂 K0，K0/K1 窗口都画；防未来见 crawler_levels.dart）
-  baiduLevels,
+  /// 百度·短期支撑（爬虫数据，仅挂 K0；跨层价格标记，各层窗口都画；防未来见 crawler_levels.dart）
+  baiduShortSupport,
+  /// 百度·短期压力（爬虫数据，仅挂 K0；跨层价格标记）
+  baiduShortResistance,
+  /// 百度·长期支撑（爬虫数据，仅挂 K0；跨层价格标记）
+  baiduLongSupport,
+  /// 百度·长期压力（爬虫数据，仅挂 K0；跨层价格标记）
+  baiduLongResistance,
+  /// 百度·多头止损（爬虫数据，仅挂 K0；跨层价格标记）
+  baiduStopLossBull,
+  /// 百度·空头止损（爬虫数据，仅挂 K0；跨层价格标记）
+  baiduStopLossBear,
+}
+
+/// 百度母类主图指标（2026-12-17 用户明确：「百度」与延伸/均线/筹码峰同级，
+/// 母类下含短期支撑/短期压力/长期支撑/长期压力/多头止损/空头止损六项）。
+/// 六项均为跨层价格标记，只挂 K0 显示层，但各层级窗口都画、开关全局同步。
+extension MainIndicatorKindBaidu on MainIndicatorKind {
+  bool get isBaiduLevel =>
+      this == MainIndicatorKind.baiduShortSupport ||
+      this == MainIndicatorKind.baiduShortResistance ||
+      this == MainIndicatorKind.baiduLongSupport ||
+      this == MainIndicatorKind.baiduLongResistance ||
+      this == MainIndicatorKind.baiduStopLossBull ||
+      this == MainIndicatorKind.baiduStopLossBear;
+
+  /// 百度主图指标 → 爬虫价位字段（非百度类返回 null）。
+  BaiduLevelField? get baiduField => switch (this) {
+        MainIndicatorKind.baiduShortSupport => BaiduLevelField.shortSupport,
+        MainIndicatorKind.baiduShortResistance =>
+          BaiduLevelField.shortResistance,
+        MainIndicatorKind.baiduLongSupport => BaiduLevelField.longSupport,
+        MainIndicatorKind.baiduLongResistance =>
+          BaiduLevelField.longResistance,
+        MainIndicatorKind.baiduStopLossBull => BaiduLevelField.stopLossBull,
+        MainIndicatorKind.baiduStopLossBear => BaiduLevelField.stopLossBear,
+        _ => null,
+      };
 }
 
 /// 是否筹码峰类主图指标（三种编号模式同属一组，UI 与冻结仓按方案区分）。
@@ -96,8 +133,13 @@ extension MainIndicatorKindMeta on MainIndicatorKind {
       case MainIndicatorKind.costMa:
       case MainIndicatorKind.chipHistogram:
         return '筹码';
-      case MainIndicatorKind.baiduLevels:
-        return '爬虫';
+      case MainIndicatorKind.baiduShortSupport:
+      case MainIndicatorKind.baiduShortResistance:
+      case MainIndicatorKind.baiduLongSupport:
+      case MainIndicatorKind.baiduLongResistance:
+      case MainIndicatorKind.baiduStopLossBull:
+      case MainIndicatorKind.baiduStopLossBear:
+        return '百度';
     }
   }
 
@@ -137,7 +179,12 @@ extension MainIndicatorKindMeta on MainIndicatorKind {
         return 8;
       case MainIndicatorKind.chipHistogram:
         return 9;
-      case MainIndicatorKind.baiduLevels:
+      case MainIndicatorKind.baiduShortSupport:
+      case MainIndicatorKind.baiduShortResistance:
+      case MainIndicatorKind.baiduLongSupport:
+      case MainIndicatorKind.baiduLongResistance:
+      case MainIndicatorKind.baiduStopLossBull:
+      case MainIndicatorKind.baiduStopLossBear:
         return 10;
     }
   }
@@ -192,9 +239,24 @@ class MainChartIndicator {
   /// 仅 K0。筹码分布直方图（筹码峰同源细桶，按可见价段重采样）。
   const MainChartIndicator.chipHistogram(this.kn)
       : kind = MainIndicatorKind.chipHistogram;
-  /// 仅挂 K0。百度价位阶梯线（数据按股票代码读 crawler CSV）。
-  const MainChartIndicator.baiduLevels(this.kn)
-      : kind = MainIndicatorKind.baiduLevels;
+  /// 仅挂 K0。百度·短期支撑（数据按股票代码读 crawler CSV）。
+  const MainChartIndicator.baiduShortSupport(this.kn)
+      : kind = MainIndicatorKind.baiduShortSupport;
+  /// 仅挂 K0。百度·短期压力。
+  const MainChartIndicator.baiduShortResistance(this.kn)
+      : kind = MainIndicatorKind.baiduShortResistance;
+  /// 仅挂 K0。百度·长期支撑。
+  const MainChartIndicator.baiduLongSupport(this.kn)
+      : kind = MainIndicatorKind.baiduLongSupport;
+  /// 仅挂 K0。百度·长期压力。
+  const MainChartIndicator.baiduLongResistance(this.kn)
+      : kind = MainIndicatorKind.baiduLongResistance;
+  /// 仅挂 K0。百度·多头止损。
+  const MainChartIndicator.baiduStopLossBull(this.kn)
+      : kind = MainIndicatorKind.baiduStopLossBull;
+  /// 仅挂 K0。百度·空头止损。
+  const MainChartIndicator.baiduStopLossBear(this.kn)
+      : kind = MainIndicatorKind.baiduStopLossBear;
 
   String get label {
     switch (kind) {
@@ -245,8 +307,18 @@ class MainChartIndicator {
         return '成本均线';
       case MainIndicatorKind.chipHistogram:
         return '筹码分布直方图';
-      case MainIndicatorKind.baiduLevels:
-        return '百度价位';
+      case MainIndicatorKind.baiduShortSupport:
+        return '短期支撑';
+      case MainIndicatorKind.baiduShortResistance:
+        return '短期压力';
+      case MainIndicatorKind.baiduLongSupport:
+        return '长期支撑';
+      case MainIndicatorKind.baiduLongResistance:
+        return '长期压力';
+      case MainIndicatorKind.baiduStopLossBull:
+        return '多头止损';
+      case MainIndicatorKind.baiduStopLossBear:
+        return '空头止损';
     }
   }
 
@@ -304,8 +376,18 @@ class MainChartIndicator {
         return 21;
       case MainIndicatorKind.chipHistogram:
         return 22;
-      case MainIndicatorKind.baiduLevels:
+      case MainIndicatorKind.baiduShortSupport:
         return 23;
+      case MainIndicatorKind.baiduShortResistance:
+        return 24;
+      case MainIndicatorKind.baiduLongSupport:
+        return 25;
+      case MainIndicatorKind.baiduLongResistance:
+        return 26;
+      case MainIndicatorKind.baiduStopLossBull:
+        return 27;
+      case MainIndicatorKind.baiduStopLossBear:
+        return 28;
     }
   }
 
@@ -891,8 +973,14 @@ List<MainChartIndicator> buildMainIndicatorCatalog(int maxKn) {
   out.add(const MainChartIndicator.costMa(0));
   // 筹码分布直方图：只挂 K0。与峰线同开时右侧分两列并排（峰线内、直方图外）；默认不勾。
   out.add(const MainChartIndicator.chipHistogram(0));
-  // 百度价位：只挂 K0（爬虫数据按代码读；无 CSV 的股票不画）。
-  out.add(const MainChartIndicator.baiduLevels(0));
+  // 百度母类（短期支撑/短期压力/长期支撑/长期压力/多头止损/空头止损）：
+  // 只挂 K0（爬虫数据按代码读；无 CSV 的股票不画）。
+  out.add(const MainChartIndicator.baiduShortSupport(0));
+  out.add(const MainChartIndicator.baiduShortResistance(0));
+  out.add(const MainChartIndicator.baiduLongSupport(0));
+  out.add(const MainChartIndicator.baiduLongResistance(0));
+  out.add(const MainChartIndicator.baiduStopLossBull(0));
+  out.add(const MainChartIndicator.baiduStopLossBear(0));
   // 回归通道（父层连线绑定：只画最新一段并外推到 asOf；归「延伸」组，与中枢同号 d=0→K0）
   for (var d = 0; d <= maxKn; d++) {
     out.add(MainChartIndicator.regressionChannel(d));
@@ -1008,6 +1096,16 @@ List<SubChartIndicator> buildSubIndicatorCatalog(
   return out;
 }
 
+/// 百度母类六项主图指标（只挂 K0 显示层；跨层价格标记）。
+const List<MainChartIndicator> baiduMainIndicators = <MainChartIndicator>[
+  MainChartIndicator.baiduShortSupport(0),
+  MainChartIndicator.baiduShortResistance(0),
+  MainChartIndicator.baiduLongSupport(0),
+  MainChartIndicator.baiduLongResistance(0),
+  MainChartIndicator.baiduStopLossBull(0),
+  MainChartIndicator.baiduStopLossBear(0),
+];
+
 /// 主图「K{displayLevel}指标」层全选成员（仅返回 catalog 内存在的项）。
 /// 层内序：… → 趋势线 → 均线 → 通道。
 List<MainChartIndicator> mainIndicatorsForLevel(
@@ -1041,7 +1139,7 @@ List<MainChartIndicator> mainIndicatorsForLevel(
       MainChartIndicator.chipPeakPure(0),
       const MainChartIndicator.costMa(0),
       const MainChartIndicator.chipHistogram(0),
-      const MainChartIndicator.baiduLevels(0),
+      ...baiduMainIndicators,
     ],
   ];
   return candidates.where(allow.contains).toList();
@@ -1159,8 +1257,8 @@ Set<MainChartIndicator> defaultLevelWindowMainIndicators(
       MainChartIndicator.combine(lv),
       MainChartIndicator.line(lv),
     ],
-    // 百度价位默认开（无 CSV 不画）；各窗都画，见 drawnMainIndicatorsForLevel。
-    const MainChartIndicator.baiduLevels(0),
+    // 百度母类六项默认开（无 CSV 不画）；各窗都画，见 drawnMainIndicatorsForLevel。
+    ...baiduMainIndicators,
   };
 }
 
@@ -1180,9 +1278,10 @@ Set<MainChartIndicator> drawnMainIndicatorsForLevel({
       .difference(muted);
   final allowed = catalog.toSet();
   final out = base.where(allowed.contains).toSet();
-  // 百度价位是价格线、与层级无关：勾选后每个主图窗口都画（K0/K1 同显）。
-  const baidu = MainChartIndicator.baiduLevels(0);
-  if (selected.contains(baidu) && !muted.contains(baidu)) out.add(baidu);
+  // 百度母类六项是价格线、与层级无关：勾选后每个主图窗口都画（K0/K1 同显）。
+  for (final b in baiduMainIndicators) {
+    if (selected.contains(b) && !muted.contains(b)) out.add(b);
+  }
   final own = MainChartIndicator.kn(level);
   // 兜底只防「没勾选导致整窗没有 K 线」；用户在本窗点掉（静音）本层 Kn 时必须尊重，
   // 与单图 `showK0`（未含 kn(0) 就不画）同口径（2026-12-07 用户明确 · 全层同构）。
@@ -1212,8 +1311,13 @@ bool isDefaultDrawnMain(MainChartIndicator e) {
     case MainIndicatorKind.combine:
     case MainIndicatorKind.zs:
     case MainIndicatorKind.line:
-    // 百度价位默认开：无爬虫 CSV 的股票自动不画，有数据的直接可见。
-    case MainIndicatorKind.baiduLevels:
+    // 百度母类六项默认开：无爬虫 CSV 的股票自动不画，有数据的直接可见。
+    case MainIndicatorKind.baiduShortSupport:
+    case MainIndicatorKind.baiduShortResistance:
+    case MainIndicatorKind.baiduLongSupport:
+    case MainIndicatorKind.baiduLongResistance:
+    case MainIndicatorKind.baiduStopLossBull:
+    case MainIndicatorKind.baiduStopLossBear:
       return true;
     case MainIndicatorKind.fxTripleParallel:
     case MainIndicatorKind.fxQuadPair:

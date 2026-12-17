@@ -885,11 +885,11 @@ class _KlineChartState extends State<KlineChart> {
   List<MainChartIndicator> get _pickerMainCatalog {
     final lv = widget.displayLevel;
     if (lv == null) return _mainCatalog;
-    // 百度价位是跨层价格标记（只挂 K0 一项）：每个层级窗的选择面板
-    // 都要能开关它，否则 K1/K2 窗无入口、开关不同步（2026-12-17 bug）。
+    // 百度母类六项是跨层价格标记（只挂 K0 显示层）：每个层级窗的选择面板
+    // 都要能开关它们，否则 K1/K2 窗无入口、开关不同步。
+    // 面板展示时由 sharedLevelItem 并入本窗层级区块（不再额外冒出 K0 区块）。
     return _mainCatalog
-        .where((e) =>
-            e.displayLevel == lv || e.kind == MainIndicatorKind.baiduLevels)
+        .where((e) => e.displayLevel == lv || e.kind.isBaiduLevel)
         .toList();
   }
 
@@ -2933,6 +2933,11 @@ class _KlineChartState extends State<KlineChart> {
         categoryLabelOf: (e) => e.kind.categoryLabel,
         categoryOrderOf: (e) => e.kind.categoryOrder,
         itemOrderOf: (e) => e.kindOrderInLevel,
+        // 分窗各层窗口：百度母类六项并入本层区块（面板结构各层统一）;
+        // 单图集成：百度自然挂在 K0 层下，不跨层重复。
+        sharedLevelItem: widget.displayLevel == null
+            ? null
+            : (e) => e.kind.isBaiduLevel,
         onClose: _closeIndicatorPicker,
       );
     }
@@ -3102,9 +3107,9 @@ class _KlineChartState extends State<KlineChart> {
   void _toggleMuteMain(MainChartIndicator item) {
     if (!widget.indicatorsEnabled) return;
     _clearTickIdleYinYang(rebuild: false);
-    // 百度价位跨层共用一个开关：chip 点按直接改全局勾选集，
+    // 百度母类六项跨层共用一个开关：chip 点按直接改全局勾选集，
     // 各层级窗同步开/关；不能走每窗独立的静音集（只关本窗）。
-    if (item.kind == MainIndicatorKind.baiduLevels &&
+    if (item.kind.isBaiduLevel &&
         widget.onMainIndicatorsChanged != null) {
       _toggleMainSelection(item);
       return;
@@ -3131,12 +3136,11 @@ class _KlineChartState extends State<KlineChart> {
   }
 
   List<IndicatorChipEntry> _mainChipEntries() {
-    // 百度价位跨层：各窗顶部 chip 都显示其开关，与绘制集同口径。
+    // 百度母类六项跨层：各窗顶部 chip 都显示其开关，与绘制集同口径。
     final list = _mainCatalog
         .where((e) =>
             _levelMains.contains(e) ||
-            (e.kind == MainIndicatorKind.baiduLevels &&
-                _activeMains.contains(e)))
+            (e.kind.isBaiduLevel && _activeMains.contains(e)))
         .toList()
       ..sort((a, b) {
         final lv = a.displayLevel.compareTo(b.displayLevel);
@@ -4553,8 +4557,6 @@ class _KlineCompositePainter extends CustomPainter {
             slotW,
             ind.kn,
           );
-        } else if (ind.kind == MainIndicatorKind.baiduLevels) {
-          _drawBaiduLevels(canvas, size.width, plotTop, plotH, slotW);
         } else if (ind.kind.isChipPeak) {
           _drawChipPeakLines(
             canvas,
@@ -4565,6 +4567,15 @@ class _KlineCompositePainter extends CustomPainter {
             ind,
           );
         }
+      }
+      // 百度母类：六项各自独立勾选，按已勾选的字段集合一次画完
+      // （同价多标记仍需同槽分列错位，不能逐项各画一次）。
+      final baiduFields = <BaiduLevelField>{
+        for (final ind in mainIndicators)
+          if (ind.kind.baiduField != null) ind.kind.baiduField!,
+      };
+      if (baiduFields.isNotEmpty) {
+        _drawBaiduLevels(canvas, size.width, plotTop, plotH, slotW, baiduFields);
       }
     }
     if (chanDraw && strategySignals.isNotEmpty) {
@@ -6294,17 +6305,19 @@ class _KlineCompositePainter extends CustomPainter {
 
   /// 主图 Kn均线（kn=显示层；收盘价滑窗 MEAN）。
 
-  /// 百度价位标记（爬虫）：防未来对齐见 crawler_levels.dart。
+  /// 百度母类标记（爬虫）：防未来对齐见 crawler_levels.dart。
   /// 绘图区不画文字（名称/数值在顶部图例）；每组快照只在对齐到的
   /// 那根 K 槽位内画标记，无数据不画、不连线、不向未来延伸。
+  /// [fields] 为当前已勾选的百度指标字段（六选若干）。
   void _drawBaiduLevels(
     Canvas canvas,
     double w,
     double plotTop,
     double plotH,
     double slotW,
+    Set<BaiduLevelField> fields,
   ) {
-    if (bars.isEmpty || baiduLevels.isEmpty) return;
+    if (bars.isEmpty || baiduLevels.isEmpty || fields.isEmpty) return;
     final barDates = [
       for (final b in bars)
         DateTime.fromMillisecondsSinceEpoch(b.timeMs).copyWith(
@@ -6323,7 +6336,7 @@ class _KlineCompositePainter extends CustomPainter {
       rows: baiduLevels,
       barDates: barDates,
       stepBarIdx: stepPos,
-    );
+    ).where((s) => fields.contains(s.field)).toList();
     // 标记绘制：短期空心三角（支撑朝上/压力朝下）、长期空心五角星、
     // 止损空心点。同价多标记槽内水平分列错位，互不遮挡
     // （布局见 baiduMarkerLayout）；标记中心落在价位线上，不偏移价格。

@@ -206,6 +206,13 @@ List<IndicatorLegendGroup> buildIndicatorLegends({
     });
   final meanPeriods = mathConfig.meanPeriods.toList()..sort();
   final channelPeriods = mathConfig.channelPeriods.toList()..sort();
+  // 百度母类：六项拆成独立指标后，图例仍合成一组「百度」，
+  // 只列已勾选的那几项（字段序固定）。
+  final baiduFields = <BaiduLevelField>[
+    for (final f in BaiduLevelField.values)
+      if (sortedMains.any((m) => m.kind.baiduField == f)) f,
+  ];
+  var baiduLegendAdded = false;
 
   for (final m in sortedMains) {
     switch (m.kind) {
@@ -226,16 +233,24 @@ List<IndicatorLegendGroup> buildIndicatorLegends({
           LegendLine('34日', color: Color(0xFF38BDF8)),
           LegendLine('无穷', color: Color(0xFFF97316)),
         ]));
-      case MainIndicatorKind.baiduLevels:
-        out.add(IndicatorLegendGroup(m.label, [
-          for (final f in BaiduLevelField.values)
-            LegendLine(
-                baiduValues[f] == null
-                    ? f.label
-                    : '${f.label} ${baiduValues[f]!.toStringAsFixed(2)}',
-                color: BaiduLevelStyle.colorOf(f),
-                baiduPattern: BaiduLevelStyle.patternOf(f)),
-        ]));
+      case MainIndicatorKind.baiduShortSupport:
+      case MainIndicatorKind.baiduShortResistance:
+      case MainIndicatorKind.baiduLongSupport:
+      case MainIndicatorKind.baiduLongResistance:
+      case MainIndicatorKind.baiduStopLossBull:
+      case MainIndicatorKind.baiduStopLossBear:
+        if (!baiduLegendAdded && baiduFields.isNotEmpty) {
+          baiduLegendAdded = true;
+          out.add(IndicatorLegendGroup('百度', [
+            for (final f in baiduFields)
+              LegendLine(
+                  baiduValues[f] == null
+                      ? f.label
+                      : '${f.label} ${baiduValues[f]!.toStringAsFixed(2)}',
+                  color: BaiduLevelStyle.colorOf(f),
+                  baiduPattern: BaiduLevelStyle.patternOf(f)),
+          ]));
+        }
       case MainIndicatorKind.chipHistogram:
         out.add(IndicatorLegendGroup(m.label, const [
           LegendLine('获利盘', color: Color(0xFFF43F5E)),

@@ -2152,18 +2152,19 @@ class _KlineHomePageState extends State<KlineHomePage>
     );
   }
 
-  /// 百度价位跨层共用一个开关：单图集与分窗集之间镜像其勾选状态，
-  /// 任一形态里开关，另一形态与各层级窗同步（2026-12-17 bug 修复）。
+  /// 百度母类六项跨层共用一个开关：单图集与分窗集之间镜像其勾选状态，
+  /// 任一形态里开关，另一形态与各层级窗同步（2026-12-17 拆六项后扩到逐项镜像）。
   Set<MainChartIndicator> _mirrorBaiduSwitch(
     Set<MainChartIndicator> target,
     Set<MainChartIndicator> source,
   ) {
-    const baidu = MainChartIndicator.baiduLevels(0);
     final out = Set<MainChartIndicator>.from(target);
-    if (source.contains(baidu)) {
-      out.add(baidu);
-    } else {
-      out.remove(baidu);
+    for (final baidu in baiduMainIndicators) {
+      if (source.contains(baidu)) {
+        out.add(baidu);
+      } else {
+        out.remove(baidu);
+      }
     }
     return out;
   }

@@ -1,7 +1,8 @@
 import 'dart:io';
 import 'dart:ui' show Color;
 
-/// 百度价位（爬虫指标一期）：支撑/压力（短期100柱/长期500柱）+ 多空止损。
+/// 百度（爬虫指标）：母类下含短期支撑/短期压力/长期支撑/长期压力/多头止损/空头止损六项，
+/// 支撑/压力（短期100柱/长期500柱）+ 多空止损。
 ///
 /// 数据文件：`<dataRoot>/crawler/<code>/baidu_levels.csv`，
 /// 由 CHAN_RUST/scripts/export_crawler_levels.py 从 pachong 库导出。
@@ -181,9 +182,11 @@ abstract final class CrawlerLevelsStore {
 /// 百度价位标记样式：空心三角=短期、空心五角星=长期、空心点=止损。
 enum BaiduLinePattern { hollowTriangle, hollowStar, hollowDot }
 
-/// 六条线的颜色与标记样式（图例与主图绘制共用一份，避免两处不一致）。
-/// 颜色长短拉开：短期支撑亮绿/长期支撑深青蓝绿、短期压力亮红/
-/// 长期压力品红；止损多头橙黄、空头深紫。
+/// 六项统一配色（2026-12-17 用户明确 · 覆盖原先六色互异）：
+/// 支撑侧（短期支撑 / 长期支撑 / 多头止损）= 红；
+/// 压力侧（短期压力 / 长期压力 / 空头止损）= 绿。
+/// 短期/长期/止损仍靠标记形状区分（空心三角 / 空心五角星 / 空心点）。
+/// 图例与主图绘制共用一份，避免两处不一致。
 abstract final class BaiduLevelStyle {
   /// 标记外接半径（px）：三角/五角星同档，止损空心点小一档；
   /// 同价多标记分列时按槽宽再收缩（见 [baiduMarkerLayout]）。
@@ -191,13 +194,21 @@ abstract final class BaiduLevelStyle {
   static const double hollowDotRadius = 2.6;
   static const double markerStrokeWidth = 1.5;
 
+  /// 支撑侧统一红（原短期压力亮红）。
+  static const Color supportColor = Color(0xFFFF1744);
+
+  /// 压力侧统一绿（原短期支撑亮绿）。
+  static const Color resistanceColor = Color(0xFF00C853);
+
   static Color colorOf(BaiduLevelField f) => switch (f) {
-        BaiduLevelField.shortSupport => const Color(0xFF00C853),
-        BaiduLevelField.shortResistance => const Color(0xFFFF1744),
-        BaiduLevelField.longSupport => const Color(0xFF00838F),
-        BaiduLevelField.longResistance => const Color(0xFFC51162),
-        BaiduLevelField.stopLossBull => const Color(0xFFFF6D00),
-        BaiduLevelField.stopLossBear => const Color(0xFF6200EA),
+        BaiduLevelField.shortSupport ||
+        BaiduLevelField.longSupport ||
+        BaiduLevelField.stopLossBull =>
+          supportColor,
+        BaiduLevelField.shortResistance ||
+        BaiduLevelField.longResistance ||
+        BaiduLevelField.stopLossBear =>
+          resistanceColor,
       };
 
   static BaiduLinePattern patternOf(BaiduLevelField f) => switch (f) {

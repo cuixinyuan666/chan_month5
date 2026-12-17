@@ -6,20 +6,29 @@ import 'package:chan_kline/theme/app_palette.dart';
 /// 分类下只有一项时，点击分类直接勾选，不再展开子列表。
 bool pickerHasUniqueChild<T>(List<T> items) => items.length == 1;
 
-/// 主/副图指标选择面板：层级 → 类别 → 指标，默认可展开树。
-const pickerDefaultExpandedCategories = <String>{
-  '延伸',
-  '均线',
-  'KnN类BS',
-  '背驰',
-};
+/// 面板要列出的层级列表（升序）。
+/// [sharedLevelItem] 返回 true 的条目（如分窗里的百度母类六项）是跨层共用项，
+/// 不参与层级划分——只并入每个层级区块，不会单独撑出一个层级（如 K0 区块）。
+List<int> pickerVisibleLevels<T>(
+  List<T> catalog,
+  int Function(T) displayLevelOf, {
+  bool Function(T item)? sharedLevelItem,
+}) {
+  final s = <int>{};
+  for (final e in catalog) {
+    if (sharedLevelItem?.call(e) ?? false) continue;
+    s.add(displayLevelOf(e));
+  }
+  return s.toList()..sort();
+}
 
-String pickerCategoryKey(int level, String category) => '$level|$category';
-
-bool pickerCategoryDefaultExpanded(String categoryLabel) =>
-    pickerDefaultExpandedCategories.contains(categoryLabel);
-
-/// 层级 → 类别 → 指标 三级树形选择面板（主/副图通用）。
+/// 主/副图指标选择面板：层级 → 类别 → 指标。
+///
+/// 展开口径（2026-12-17 用户明确 · 全模式统一）：
+/// - 点击左侧展开箭头只控制 Kn 层级展开/收起；
+/// - 延伸、均线、筹码峰、百度等母类不再继续折叠：母类标题行仍保留
+///   （名称 + 已选计数 + 箭头图标，箭头暂不删除、恒显示展开态），
+///   展开 Kn 后直接列出该层各母类下全部指标项，可直接勾选。
 class IndicatorPickerOverlay<T> extends StatefulWidget {
   const IndicatorPickerOverlay({
     super.key,
@@ -34,6 +43,7 @@ class IndicatorPickerOverlay<T> extends StatefulWidget {
     required this.onClose,
     this.valueTextOf,
     this.itemOrderOf,
+    this.sharedLevelItem,
   });
 
   final String title;
@@ -48,6 +58,10 @@ class IndicatorPickerOverlay<T> extends StatefulWidget {
   final String? Function(T)? valueTextOf;
   final VoidCallback onClose;
 
+  /// 跨层共用项判定（如分窗里的百度母类六项）：返回 true 的条目不参与层级划分，
+  /// 直接并入每个层级区块（各层窗口面板结构一致、开关跨层同步）。
+  final bool Function(T item)? sharedLevelItem;
+
   @override
   State<IndicatorPickerOverlay<T>> createState() =>
       _IndicatorPickerOverlayState<T>();
@@ -61,7 +75,6 @@ class _IndicatorPickerOverlayState<T> extends State<IndicatorPickerOverlay<T>> {
   static Color get _sectionColor => AppPalette.textPrimary;
 
   late Set<int> _expandedLevels;
-  late Set<String> _expandedCategories;
 
   @override
   void initState() {
@@ -73,39 +86,30 @@ class _IndicatorPickerOverlayState<T> extends State<IndicatorPickerOverlay<T>> {
   void didUpdateWidget(covariant IndicatorPickerOverlay<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.catalog != widget.catalog) {
-      // 取消「勾选指标即缩回父目录」：保留用户已展开的层级/类别，
-      // 仅同步层级集合（丢弃已消失的层级、其类别键一并清理），不强制重置展开态。
+      // 取消「勾选指标即缩回父目录」：保留用户已展开的层级，
+      // 仅同步层级集合（丢弃已消失的层级）；新增层级保持折叠（K 层默认折叠）。
       final newLevels = _levels.toSet();
       _expandedLevels.removeWhere((l) => !newLevels.contains(l));
-      _expandedCategories.removeWhere((key) {
-        final lv = int.tryParse(key.split('|').first) ?? -1;
-        return !newLevels.contains(lv);
-      });
-      // 新增层级保持折叠（与首次打开一致），不强制展开。
     }
   }
 
   void _seedExpanded() {
+    // K 层默认折叠；点左侧展开箭头才展开本层。
     _expandedLevels = {};
-    _expandedCategories = {
-      for (final lv in _levels)
-        for (final cat in _categoriesAtLevel(lv))
-          if (pickerCategoryDefaultExpanded(cat.label))
-            pickerCategoryKey(lv, cat.label),
-    };
   }
 
-  List<int> get _levels {
-    final s = <int>{};
-    for (final e in widget.catalog) {
-      s.add(widget.displayLevelOf(e));
-    }
-    final out = s.toList()..sort();
-    return out;
-  }
+  bool _isSharedLevelItem(T e) => widget.sharedLevelItem?.call(e) ?? false;
 
-  List<T> _itemsAtLevel(int lv) =>
-      widget.catalog.where((e) => widget.displayLevelOf(e) == lv).toList();
+  List<int> get _levels => pickerVisibleLevels<T>(
+        widget.catalog,
+        widget.displayLevelOf,
+        sharedLevelItem: widget.sharedLevelItem,
+      );
+
+  List<T> _itemsAtLevel(int lv) => widget.catalog
+      .where((e) =>
+          widget.displayLevelOf(e) == lv || _isSharedLevelItem(e))
+      .toList();
 
   List<({String label, int order})> _categoriesAtLevel(int lv) {
     final map = <String, int>{};
@@ -149,24 +153,12 @@ class _IndicatorPickerOverlayState<T> extends State<IndicatorPickerOverlay<T>> {
     });
   }
 
-  void _toggleCategory(int lv, String category) {
-    final key = pickerCategoryKey(lv, category);
-    setState(() {
-      if (_expandedCategories.contains(key)) {
-        _expandedCategories.remove(key);
-      } else {
-        _expandedCategories.add(key);
-      }
-    });
-  }
-
+  /// 母类行不再折叠：点一下仍然保留（旧行为：可折叠；2026-12-17 起按用户口径恒展开），
+  /// 只有 Kn 层级行可展开/收起。
   void _onCategoryTap(int lv, String category) {
-    final items = _itemsInCategory(lv, category);
-    if (pickerHasUniqueChild(items)) {
-      widget.onToggle(items.first);
-      return;
+    if (pickerHasUniqueChild(_itemsInCategory(lv, category))) {
+      widget.onToggle(_itemsInCategory(lv, category).first);
     }
-    _toggleCategory(lv, category);
   }
 
   TextStyle _rowStyle(bool selected) => TextStyle(
@@ -214,51 +206,50 @@ class _IndicatorPickerOverlayState<T> extends State<IndicatorPickerOverlay<T>> {
     required String title,
     String? subtitle,
     required bool expanded,
-    required VoidCallback onTap,
+    VoidCallback? onTap,
     EdgeInsets padding = const EdgeInsets.fromLTRB(14, 12, 8, 12),
   }) {
-    return InkWell(
-      onTap: onTap,
-      child: Padding(
-        padding: padding,
-        child: Row(
-          children: [
-            Icon(
-              expanded ? Icons.expand_more : Icons.chevron_right,
-              size: 22,
-              color: _hintColor,
-            ),
-            const SizedBox(width: 4),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: TextStyle(
-                      color: _sectionColor,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                    ),
+    final row = Padding(
+      padding: padding,
+      child: Row(
+        children: [
+          Icon(
+            expanded ? Icons.expand_more : Icons.chevron_right,
+            size: 22,
+            color: _hintColor,
+          ),
+          const SizedBox(width: 4),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(
+                    color: _sectionColor,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
                   ),
-                  if (subtitle != null && subtitle.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 3),
-                      child: Text(
-                        subtitle,
-                        style: TextStyle(
-                          color: _hintColor,
-                          fontSize: 12,
-                        ),
+                ),
+                if (subtitle != null && subtitle.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 3),
+                    child: Text(
+                      subtitle,
+                      style: TextStyle(
+                        color: _hintColor,
+                        fontSize: 12,
                       ),
                     ),
-                ],
-              ),
+                  ),
+              ],
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
+    if (onTap == null) return row;
+    return InkWell(onTap: onTap, child: row);
   }
 
   Widget _categoryBlock(int lv, ({String label, int order}) cat) {
@@ -267,21 +258,20 @@ class _IndicatorPickerOverlayState<T> extends State<IndicatorPickerOverlay<T>> {
     if (pickerHasUniqueChild(items)) {
       return _itemRow(items.first);
     }
-    final key = pickerCategoryKey(lv, cat.label);
-    final expanded = _expandedCategories.contains(key);
     final cnt = _selectedCount(items);
+    // 母类不再继续折叠：标题行保留（名称+已选计数+箭头图标，恒为展开态），
+    // 展开 Kn 后直接列出该母类下全部指标项。
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _sectionHeader(
           title: cat.label,
           subtitle: cnt > 0 ? '已选 $cnt 项' : '${items.length} 项可选',
-          expanded: expanded,
+          expanded: true,
           onTap: () => _onCategoryTap(lv, cat.label),
           padding: const EdgeInsets.fromLTRB(22, 8, 8, 8),
         ),
-        if (expanded)
-          for (final item in items) _itemRow(item),
+        for (final item in items) _itemRow(item),
       ],
     );
   }
