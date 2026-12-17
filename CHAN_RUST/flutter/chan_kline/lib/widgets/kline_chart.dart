@@ -43,6 +43,8 @@ import '../compute/math_series_freeze_store.dart';
 import '../compute/step_rhythm_compute.dart';
 import '../data/crawler_levels.dart';
 import '../data/crawler_margin.dart';
+import '../data/crawler_billboard.dart';
+import '../data/crawler_baidu.dart';
 import '../models/divergence_algo.dart';
 import '../models/math_indicator_config.dart';
 import '../compute/level_unit_bar_view_compute.dart';
@@ -190,6 +192,10 @@ class KlineChart extends StatefulWidget {
     this.onLocalBaiduChanged,
     this.localMarginOn,
     this.onLocalMarginChanged,
+    this.localBillboardOn,
+    this.onLocalBillboardChanged,
+    this.localBaiduSubOn,
+    this.onLocalBaiduSubChanged,
     this.indicatorsEnabled = true,
     this.autoFollowLatest = false,
     this.isPlaying = false,
@@ -210,6 +216,9 @@ class KlineChart extends StatefulWidget {
     this.chipOnlyMode = false,
     this.baiduLevels = const [],
     this.marginRows = const [],
+    this.billboardRows = const [],
+    this.baiduSeries = const [],
+    this.baiduEvents = const [],
     this.lookupEngine,
     this.sessionAsOfBundle,
     this.strategySignals = const [],
@@ -332,6 +341,16 @@ class KlineChart extends StatefulWidget {
   final Set<SubChartIndicator>? localMarginOn;
   /// 本窗两融三项本地开关变更回调（仅分窗由父层传入）。
   final ValueChanged<Set<SubChartIndicator>>? onLocalMarginChanged;
+  /// 分窗本窗本地开启的龙虎榜五项（受控值；不传则用窗内自管状态）。
+  /// 父层据此汇总各窗并集，供全局顶栏图例展示「龙虎榜」图形+名称（不带数值）。
+  final Set<MainChartIndicator>? localBillboardOn;
+  /// 本窗龙虎榜五项本地开关变更回调（仅分窗由父层传入）。
+  final ValueChanged<Set<MainChartIndicator>>? onLocalBillboardChanged;
+  /// 分窗本窗本地开启的百度副图四十项（受控值；不传则用窗内自管状态）。
+  /// 父层据此汇总各窗并集，供全局顶栏图例展示图形+名称（不带数值）。
+  final Set<SubChartIndicator>? localBaiduSubOn;
+  /// 本窗百度副图本地开关变更回调（仅分窗由父层传入）。
+  final ValueChanged<Set<SubChartIndicator>>? onLocalBaiduSubChanged;
   /// 无数据时禁止点主/副图指标入口
   final bool indicatorsEnabled;
   final bool autoFollowLatest;
@@ -360,6 +379,12 @@ class KlineChart extends StatefulWidget {
   final List<BaiduLevelRow> baiduLevels;
   /// 两融爬虫数据（按当前股票代码读 margin.csv；空=不画）。
   final List<MarginRow> marginRows;
+  /// 龙虎榜爬虫事件（按当前股票代码读 billboard.csv；空=不画）。
+  final List<BillboardRow> billboardRows;
+  /// 百度全部指标系列长表（baidu_series.csv；空=不画）。
+  final List<BaiduSeriesRow> baiduSeries;
+  /// 百度技术事件（baidu_events.csv；空=不画）。
+  final List<BaiduEventRow> baiduEvents;
   /// 会话增量 Lookup；Painter / 十字 / chip 复用同一份，禁止各画一次 Full build。
   final IncrementalBarFeatureLookup? lookupEngine;
   /// 步进当步仓：十字 asOf 优先取这份（与当时管道仓同构），未命中才回落 Full FFI。
@@ -586,6 +611,18 @@ class _KlineChartState extends State<KlineChart> {
   Set<SubChartIndicator> _localMarginOnState = {};
   Set<SubChartIndicator> get _localMarginOn =>
       widget.localMarginOn ?? _localMarginOnState;
+
+  /// 分窗各窗独立的龙虎榜五项本地开启集（默认全关；只影响本窗，
+  /// 不写全局勾选集，与百度六项同一模型）。
+  Set<MainChartIndicator> _localBillboardOnState = {};
+  Set<MainChartIndicator> get _localBillboardOn =>
+      widget.localBillboardOn ?? _localBillboardOnState;
+
+  /// 分窗各窗独立的百度副图四十项本地开启集（默认全关；只影响本窗，
+  /// 不写全局勾选集，与百度价位同一模型）。
+  Set<SubChartIndicator> _localBaiduSubOnState = {};
+  Set<SubChartIndicator> get _localBaiduSubOn =>
+      widget.localBaiduSubOn ?? _localBaiduSubOnState;
 
   /// 滚轮缩放轴（2026-12-03 用户要求）：默认横向。滚轮时顶边栏出现方向标志，
   /// 点一下切换横/竖。分窗/画板方向按 owner 记在 [ChartSyncController]；
@@ -869,13 +906,15 @@ class _KlineChartState extends State<KlineChart> {
     );
   }
 
-  /// 本窗生效的主图勾选集：单图直接用全局集；分窗里非百度项取全局集本层子集，
-  /// 百度六项改取本窗本地开启集（默认全关，各层级窗互不影响）。
+  /// 本窗生效的主图勾选集：单图直接用全局集；分窗里非百度/龙虎榜项取
+  /// 全局集本层子集，百度六项/龙虎榜五项改取本窗本地开启集
+  /// （默认全关，各层级窗互不影响，全局集里的该两类不串窗）。
   Set<MainChartIndicator> get _effectiveSelectedMains {
     if (widget.displayLevel == null) return _activeMains;
     return <MainChartIndicator>{
-      ..._activeMains.where((e) => !e.kind.isBaiduLevel),
+      ..._activeMains.where((e) => !e.kind.isBaiduLocal && !e.kind.isBillboard),
       ..._localBaiduOn,
+      ..._localBillboardOn,
     };
   }
 
@@ -890,6 +929,7 @@ class _KlineChartState extends State<KlineChart> {
       selected: _activeSubs,
       muted: _mutedSubs,
       localMarginOn: _localMarginOn,
+      localBaiduOn: _localBaiduSubOn,
     );
   }
 
@@ -898,8 +938,9 @@ class _KlineChartState extends State<KlineChart> {
   Set<SubChartIndicator> get _effectiveSelectedSubs {
     if (widget.displayLevel == null) return _activeSubs;
     return <SubChartIndicator>{
-      ..._activeSubs.where((e) => !e.kind.isMargin),
+      ..._activeSubs.where((e) => !e.kind.isMargin && !e.kind.isBaiduSub),
       ..._localMarginOn,
+      ..._localBaiduSubOn,
     };
   }
 
@@ -915,9 +956,10 @@ class _KlineChartState extends State<KlineChart> {
     if (lv == null) return _activeSubs;
     // 两融三项跨层：本窗本地开启的并入本层（chip/读数与绘制同口径）。
     return <SubChartIndicator>{
-      ..._activeSubs
-          .where((e) => e.displayLevel == lv && !e.kind.isMargin),
+      ..._activeSubs.where((e) =>
+          e.displayLevel == lv && !e.kind.isMargin && !e.kind.isBaiduSub),
       ..._localMarginOn,
+      ..._localBaiduSubOn,
     };
   }
 
@@ -940,11 +982,12 @@ class _KlineChartState extends State<KlineChart> {
   List<MainChartIndicator> get _pickerMainCatalog {
     final lv = widget.displayLevel;
     if (lv == null) return _mainCatalog;
-    // 百度母类六项是跨层价格标记（只挂 K0 显示层）：每个层级窗的选择面板
-    // 都要能开关它们，否则 K1/K2 窗无入口、开关不同步。
+    // 百度母类六项/龙虎榜母类五项是跨层标记（只挂 K0 显示层）：每个层级窗
+    // 的选择面板都要能开关它们，否则 K1/K2 窗无入口。
     // 面板展示时由 sharedLevelItem 并入本窗层级区块（不再额外冒出 K0 区块）。
     return _mainCatalog
-        .where((e) => e.displayLevel == lv || e.kind.isBaiduLevel)
+        .where((e) =>
+            e.displayLevel == lv || e.kind.isBaiduLocal || e.kind.isBillboard)
         .toList();
   }
 
@@ -955,7 +998,7 @@ class _KlineChartState extends State<KlineChart> {
     // 两融母类三项是跨层副图（只挂 K0）：每个层级窗的选择面板都要能开关它们，
     // 面板展示时由 sharedLevelItem 并入本窗层级区块（不再额外冒出 K0 区块）。
     return _subCatalog
-        .where((e) => e.displayLevel == lv || e.kind.isMargin)
+        .where((e) => e.displayLevel == lv || e.kind.isMargin || e.kind.isBaiduSub)
         .toList();
   }
 
@@ -2039,13 +2082,22 @@ class _KlineChartState extends State<KlineChart> {
     if (lv == null) return rows;
     final filtered = crosshairRowsForLevel(rows, lv);
     final baidu = _baiduCrosshairRowsAt(barIdx);
+    final baiduAll = _baiduAllCrosshairRowsAt(barIdx);
     final margin = _marginCrosshairRowsAt(barIdx);
-    if (baidu.isEmpty && margin.isEmpty) return filtered;
+    final billboard = _billboardCrosshairRowsAt(barIdx);
+    if (baidu.isEmpty &&
+        baiduAll.isEmpty &&
+        margin.isEmpty &&
+        billboard.isEmpty) {
+      return filtered;
+    }
     return [
       ...filtered,
       const CrosshairTooltipRow.starSeparator(),
       ...baidu,
+      ...baiduAll,
       ...margin,
+      ...billboard,
     ];
   }
 
@@ -2113,6 +2165,80 @@ class _KlineChartState extends State<KlineChart> {
       widget.marginRows,
       _baiduBarDates(),
       i,
+    );
+  }
+
+  /// 十字信息里的龙虎榜读数（当前十字所在根及之前最近一条已生效事件）。
+  List<CrosshairTooltipRow> _billboardCrosshairRowsAt(int barIdx) {
+    if (widget.billboardRows.isEmpty || widget.bars.isEmpty) return const [];
+    final i = barIdx.clamp(0, widget.bars.length - 1);
+    return billboardCrosshairTooltipRows(
+      rows: widget.billboardRows,
+      barDates: _baiduBarDates(),
+      barIdx: i,
+    );
+  }
+
+  /// 指标栏（窗内读数条）龙虎榜五项数值：十字线当步 / 冻结根 / 否则末根；
+  /// 与十字信息同源（每类取该类最近已生效事件净额，防未来管读数）。
+  Map<BillboardCategory, String> _billboardReadoutTexts() {
+    if (widget.billboardRows.isEmpty || widget.bars.isEmpty) return const {};
+    final frozenBar = _crosshairFrozen ? _frozenBarIdx : null;
+    final barIdx = frozenBar ??
+        ((_crosshairEnabled && _crosshairBarIdx != null)
+            ? _crosshairBarIdx!
+            : widget.bars.length - 1);
+    final i = barIdx.clamp(0, widget.bars.length - 1);
+    return billboardValueTextsAtBar(
+      widget.billboardRows,
+      _baiduBarDates(),
+      i,
+    );
+  }
+
+
+  /// 十字信息里的百度全部指标读数（目标价/评分/分析/资金/情绪/股东/
+  /// 技术事件分组汇总，与开关解耦、防未来管读数）。
+  List<CrosshairTooltipRow> _baiduAllCrosshairRowsAt(int barIdx) {
+    if ((widget.baiduSeries.isEmpty && widget.baiduEvents.isEmpty) ||
+        widget.bars.isEmpty) {
+      return const [];
+    }
+    final i = barIdx.clamp(0, widget.bars.length - 1);
+    return baiduAllCrosshairTooltipRows(
+      series: widget.baiduSeries,
+      events: widget.baiduEvents,
+      barDates: _baiduBarDates(),
+      barIdx: i,
+    );
+  }
+
+  int _readoutBarIdx() {
+    final frozenBar = _crosshairFrozen ? _frozenBarIdx : null;
+    final barIdx = frozenBar ??
+        ((_crosshairEnabled && _crosshairBarIdx != null)
+            ? _crosshairBarIdx!
+            : widget.bars.length - 1);
+    return barIdx.clamp(0, widget.bars.length - 1);
+  }
+
+  /// 指标栏百度全部字段数值（目标价+副图四十项）：最近已生效快照。
+  Map<BaiduField, String> _baiduAllReadoutTexts() {
+    if (widget.baiduSeries.isEmpty || widget.bars.isEmpty) return const {};
+    return baiduValueTextsAtBar(
+      widget.baiduSeries,
+      _baiduBarDates(),
+      _readoutBarIdx(),
+    );
+  }
+
+  /// 指标栏百度技术事件四类数值：每类最近已生效事件方向+名称。
+  Map<BaiduEventCategory, String> _baiduEventReadoutTexts() {
+    if (widget.baiduEvents.isEmpty || widget.bars.isEmpty) return const {};
+    return baiduEventValueTextsAtBar(
+      widget.baiduEvents,
+      _baiduBarDates(),
+      _readoutBarIdx(),
     );
   }
 
@@ -2244,6 +2370,12 @@ class _KlineChartState extends State<KlineChart> {
           : const [],
       marginRows: widget.displayLevel == null
           ? _marginCrosshairRowsAt(barIdx)
+          : const [],
+      billboardRows: widget.displayLevel == null
+          ? _billboardCrosshairRowsAt(barIdx)
+          : const [],
+      baiduAllRows: widget.displayLevel == null
+          ? _baiduAllCrosshairRowsAt(barIdx)
           : const [],
     );
     return out;
@@ -3056,6 +3188,9 @@ class _KlineChartState extends State<KlineChart> {
     final isMain = _pickerPane == _IndicatorPickerPane.main;
     if (isMain) {
       final mainBaiduValues = _baiduReadoutTexts();
+      final mainBillboardValues = _billboardReadoutTexts();
+      final mainBaiduAllValues = _baiduAllReadoutTexts();
+      final mainBaiduEventValues = _baiduEventReadoutTexts();
       return IndicatorPickerOverlay<MainChartIndicator>(
         key: const ValueKey('main-indicator-picker'),
         title: widget.displayLevel == null ? '主图指标' : '主图指标（K${widget.displayLevel}）',
@@ -3068,21 +3203,28 @@ class _KlineChartState extends State<KlineChart> {
         categoryLabelOf: (e) => e.kind.categoryLabel,
         categoryOrderOf: (e) => e.kind.categoryOrder,
         itemOrderOf: (e) => e.kindOrderInLevel,
-        // 百度数值在指标面板项右侧与窗内指标栏同步显示（不再放顶栏图例）。
+        // 百度/龙虎榜数值在指标面板项右侧与窗内指标栏同步显示（不放顶栏图例）。
         valueTextOf: (e) {
           final f = e.kind.baiduField;
-          return f == null ? null : mainBaiduValues[f];
+          if (f != null) return mainBaiduValues[f];
+          final t = e.kind.baiduTargetField;
+          if (t != null) return mainBaiduAllValues[t];
+          final ev = e.kind.baiduEventCategory;
+          if (ev != null) return mainBaiduEventValues[ev];
+          final c = e.kind.billboardCategory;
+          return c == null ? null : mainBillboardValues[c];
         },
-        // 分窗各层窗口：百度母类六项并入本层区块（面板结构各层统一）;
-        // 单图集成：百度自然挂在 K0 层下，不跨层重复。
+        // 分窗各层窗口：百度六项/龙虎榜五项并入本层区块（面板结构各层统一）;
+        // 单图集成：两类自然挂在 K0 层下，不跨层重复。
         sharedLevelItem: widget.displayLevel == null
             ? null
-            : (e) => e.kind.isBaiduLevel,
+            : (e) => e.kind.isBaiduLocal || e.kind.isBillboard,
         onClose: _closeIndicatorPicker,
       );
     }
     final subValues = _subChipValueByInd();
     final marginValues = _marginReadoutTexts();
+    final baiduSubValues = _baiduAllReadoutTexts();
     return IndicatorPickerOverlay<SubChartIndicator>(
       key: const ValueKey('sub-indicator-picker'),
       title: widget.displayLevel == null ? '副图指标' : '副图指标（K${widget.displayLevel}）',
@@ -3098,13 +3240,15 @@ class _KlineChartState extends State<KlineChart> {
       // 两融数值在指标面板项右侧与窗内指标栏同步显示（不再放顶栏图例）。
       valueTextOf: (e) {
         final f = e.kind.marginField;
-        return f == null ? subValues[e] : marginValues[f];
+        if (f != null) return marginValues[f];
+        final b = e.kind.baiduSubField;
+        return b == null ? subValues[e] : baiduSubValues[b];
       },
       // 分窗各层窗口：两融母类三项并入本层区块（面板结构各层统一）；
       // 单图集成：两融自然挂在 K0 层下，不跨层重复。
       sharedLevelItem: widget.displayLevel == null
           ? null
-          : (e) => e.kind.isMargin,
+          : (e) => e.kind.isMargin || e.kind.isBaiduSub,
       onClose: _closeIndicatorPicker,
     );
   }
@@ -3262,11 +3406,39 @@ class _KlineChartState extends State<KlineChart> {
   /// 面板点选：分窗里百度六项改为切本窗本地开关（不影响其它层级窗口）；
   /// 其余指标与单图口径不变，走全局勾选集。
   void _toggleMainFromPicker(MainChartIndicator item) {
-    if (item.kind.isBaiduLevel && widget.displayLevel != null) {
+    if (item.kind.isBaiduLocal && widget.displayLevel != null) {
       _toggleLocalBaidu(item);
       return;
     }
+    if (item.kind.isBillboard && widget.displayLevel != null) {
+      _toggleLocalBillboard(item);
+      return;
+    }
     _toggleMainSelection(item);
+  }
+
+  /// 分窗本窗本地切换龙虎榜五项：默认全关，首次点击加入本地开启集；
+  /// 再次点击移除。只影响本窗，不回调全局勾选集；变更同时上报父层
+  ///（父层汇总各窗并集供顶栏图例，互不影响其它层）。
+  void _toggleLocalBillboard(MainChartIndicator item) {
+    final current = _localBillboardOn;
+    final next = Set<MainChartIndicator>.from(current);
+    final turningOn = !next.contains(item);
+    if (turningOn) {
+      next.add(item);
+    } else {
+      next.remove(item);
+    }
+    setState(() {
+      if (turningOn) {
+        _mutedMains = Set<MainChartIndicator>.from(_mutedMains)..remove(item);
+      }
+      if (widget.localBillboardOn == null) _localBillboardOnState = next;
+    });
+    if (widget.localBillboardOn != null ||
+        widget.onLocalBillboardChanged != null) {
+      widget.onLocalBillboardChanged?.call(next);
+    }
   }
 
   /// 分窗本窗本地切换百度六项：默认全关，首次点击加入本地开启集；
@@ -3308,9 +3480,20 @@ class _KlineChartState extends State<KlineChart> {
     // 单图：百度项 chip 点按走全局勾选集（面板同步取消勾选、图例同步去掉）。
     // 分窗：各层级窗口独立，chip 点按只切本窗本地开关，不影响其它层级窗
     //（2026-12-17 用户明确：多窗口模式下各层级指标显示状态互不影响）。
-    if (item.kind.isBaiduLevel) {
+    if (item.kind.isBaiduLocal) {
       if (widget.displayLevel != null) {
         _toggleLocalBaidu(item);
+        return;
+      }
+      if (widget.onMainIndicatorsChanged != null) {
+        _toggleMainSelection(item);
+        return;
+      }
+    }
+    // 龙虎榜五项同百度：单图走全局勾选集，分窗只切本窗本地开关。
+    if (item.kind.isBillboard) {
+      if (widget.displayLevel != null) {
+        _toggleLocalBillboard(item);
         return;
       }
       if (widget.onMainIndicatorsChanged != null) {
@@ -3328,7 +3511,34 @@ class _KlineChartState extends State<KlineChart> {
       _toggleLocalMargin(item);
       return;
     }
+    if (item.kind.isBaiduSub && widget.displayLevel != null) {
+      _toggleLocalBaiduSub(item);
+      return;
+    }
     _toggleSubSelection(item);
+  }
+
+  /// 分窗本窗本地切换百度副图四十项：默认全关，只影响本窗，
+  /// 变更上报父层汇总顶栏图例并集（与两融同一模型）。
+  void _toggleLocalBaiduSub(SubChartIndicator item) {
+    final current = _localBaiduSubOn;
+    final next = Set<SubChartIndicator>.from(current);
+    final turningOn = !next.contains(item);
+    if (turningOn) {
+      next.add(item);
+    } else {
+      next.remove(item);
+    }
+    setState(() {
+      if (turningOn) {
+        _mutedSubs = Set<SubChartIndicator>.from(_mutedSubs)..remove(item);
+      }
+      if (widget.localBaiduSubOn == null) _localBaiduSubOnState = next;
+    });
+    if (widget.localBaiduSubOn != null ||
+        widget.onLocalBaiduSubChanged != null) {
+      widget.onLocalBaiduSubChanged?.call(next);
+    }
   }
 
   /// 分窗本窗本地切换两融三项：默认全关，首次点击加入本地开启集；
@@ -3369,6 +3579,17 @@ class _KlineChartState extends State<KlineChart> {
         return;
       }
     }
+    // 百度副图四十项同两融：单图走全局勾选集，分窗只切本窗本地开关。
+    if (item.kind.isBaiduSub) {
+      if (widget.displayLevel != null) {
+        _toggleLocalBaiduSub(item);
+        return;
+      }
+      if (widget.onSubIndicatorsChanged != null) {
+        _toggleSubSelection(item);
+        return;
+      }
+    }
     setState(() {
       if (_mutedSubs.contains(item)) {
         _mutedSubs = Set<SubChartIndicator>.from(_mutedSubs)..remove(item);
@@ -3382,7 +3603,7 @@ class _KlineChartState extends State<KlineChart> {
     // 百度母类六项跨层：各窗顶部 chip 都显示本窗已开启的百度项，与绘制集同口径。
     final selected = _effectiveSelectedMains;
     final list = _mainCatalog
-        .where((e) => e.kind.isBaiduLevel
+        .where((e) => (e.kind.isBaiduLocal || e.kind.isBillboard)
             ? selected.contains(e)
             : _levelMains.contains(e))
         .toList()
@@ -3396,15 +3617,24 @@ class _KlineChartState extends State<KlineChart> {
     // 百度六项数值挂在指标栏对应 chip 的 valueText 上（2026-12-17 用户明确：
     // 数值不再进顶栏图例，改在指标栏对应指标名后显示）。
     final baiduValues = _baiduReadoutTexts();
+    final billboardValues = _billboardReadoutTexts();
+    final baiduAllValues = _baiduAllReadoutTexts();
+    final baiduEventValues = _baiduEventReadoutTexts();
     return [
       for (final e in list)
         IndicatorChipEntry(
           label: e.label,
           displayLevel: e.displayLevel,
           muted: _mutedMains.contains(e),
-          valueText: e.kind.baiduField == null
-              ? null
-              : baiduValues[e.kind.baiduField],
+          valueText: e.kind.baiduField != null
+              ? baiduValues[e.kind.baiduField]
+              : e.kind.baiduTargetField != null
+                  ? baiduAllValues[e.kind.baiduTargetField]
+                  : e.kind.baiduEventCategory != null
+                      ? baiduEventValues[e.kind.baiduEventCategory]
+                      : (e.kind.billboardCategory == null
+                          ? null
+                          : billboardValues[e.kind.billboardCategory]),
           onTapToggle: () => _toggleMuteMain(e),
         ),
     ];
@@ -3415,14 +3645,15 @@ class _KlineChartState extends State<KlineChart> {
     // 两融三项跨层：各窗副图 chip 都显示本窗已开启的两融项，与绘制集同口径；
     // 数值挂在对应 chip 的 valueText 上（顶栏图例只留图形+名称）。
     final marginValues = _marginReadoutTexts();
+    final baiduSubValues = _baiduAllReadoutTexts();
     final list = _subCatalog.where(_levelSubs.contains).toList()
       ..sort((a, b) {
         // 顺序与选择面板从上到下一致（母类 → 层内序）；分窗里两融并入本层
         // 母类末尾，不按 K0 层前置到本层指标之前。
-        final la = widget.displayLevel != null && a.kind.isMargin
+        final la = widget.displayLevel != null && (a.kind.isMargin || a.kind.isBaiduSub)
             ? widget.displayLevel!
             : a.displayLevel;
-        final lb = widget.displayLevel != null && b.kind.isMargin
+        final lb = widget.displayLevel != null && (b.kind.isMargin || b.kind.isBaiduSub)
             ? widget.displayLevel!
             : b.displayLevel;
         final lv = la.compareTo(lb);
@@ -3441,9 +3672,11 @@ class _KlineChartState extends State<KlineChart> {
           label: e.label,
           displayLevel: e.displayLevel,
           muted: _mutedSubs.contains(e),
-          valueText: e.kind.marginField == null
-              ? values[e]
-              : marginValues[e.kind.marginField],
+          valueText: e.kind.marginField != null
+              ? marginValues[e.kind.marginField]
+              : e.kind.baiduSubField != null
+                  ? baiduSubValues[e.kind.baiduSubField]
+                  : values[e],
           onTapToggle: () => _toggleMuteSub(e),
         ),
     ];
@@ -3562,7 +3795,7 @@ class _KlineChartState extends State<KlineChart> {
         subIndicators: _levelSubs,
       );
       final out = <SubChartIndicator, String>{};
-      for (final e in _levelSubs.where((e) => !e.kind.isMargin)) {
+      for (final e in _levelSubs.where((e) => !e.kind.isMargin && !e.kind.isBaiduSub)) {
         final rows = lookup.crosshairSubRows(bar.idx, {e});
         out[e] = rows.isNotEmpty ? rows.first.value : '0';
       }
@@ -3788,6 +4021,9 @@ class _KlineChartState extends State<KlineChart> {
               chipOnlyMode: widget.chipOnlyMode,
               baiduLevels: widget.baiduLevels,
               marginRows: widget.marginRows,
+              billboardRows: widget.billboardRows,
+              baiduSeries: widget.baiduSeries,
+              baiduEvents: widget.baiduEvents,
               layer: layer,
               featureLookup: layer == _ChartPaintLayer.chip
                   ? BarFeatureLookup.empty()
@@ -4321,6 +4557,9 @@ class _KlineCompositePainter extends CustomPainter {
     this.chipOnlyMode = false,
     this.baiduLevels = const [],
     this.marginRows = const [],
+    this.billboardRows = const [],
+    this.baiduSeries = const [],
+    this.baiduEvents = const [],
     this.layer = _ChartPaintLayer.base,
     required this.featureLookup,
     this.strategySignals = const [],
@@ -4445,6 +4684,9 @@ class _KlineCompositePainter extends CustomPainter {
   final bool chipOnlyMode;
   final List<BaiduLevelRow> baiduLevels;
   final List<MarginRow> marginRows;
+  final List<BillboardRow> billboardRows;
+  final List<BaiduSeriesRow> baiduSeries;
+  final List<BaiduEventRow> baiduEvents;
 
   /// 策略买/卖：跟蜡烛同一套柱心，平移时一起走
   final List<SignalEvent> strategySignals;
@@ -4846,6 +5088,37 @@ class _KlineCompositePainter extends CustomPainter {
       };
       if (baiduFields.isNotEmpty) {
         _drawBaiduLevels(canvas, size.width, plotTop, plotH, slotW, baiduFields);
+      }
+      // 龙虎榜母类：五项各自独立勾选，按已开启类别集合一次画完
+      // （同根多事件横向错开+纵向叠层，不能逐项各画一次）。
+      final billboardCategories = <BillboardCategory>{
+        for (final ind in mainIndicators)
+          if (ind.kind.billboardCategory != null) ind.kind.billboardCategory!,
+      };
+      if (billboardCategories.isNotEmpty) {
+        _drawBillboardMarkers(
+            canvas, size.width, plotTop, plotH, slotW, billboardCategories);
+      }
+      // 百度目标价三项：空心五角星价格标记（快照孤立点，不连假线；
+      // 同价多标记槽内分列错位，一次画完）。
+      final baiduTargetFields = <BaiduField>{
+        for (final ind in mainIndicators)
+          if (ind.kind.baiduTargetField != null) ind.kind.baiduTargetField!,
+      };
+      if (baiduTargetFields.isNotEmpty) {
+        _drawBaiduTargetMarkers(
+            canvas, size.width, plotTop, plotH, slotW, baiduTargetFields);
+      }
+      // 百度技术事件四类：形状分类型、颜色分方向（看涨红贴最低价下方/
+      // 看跌绿贴最高价上方/其他灰），同根多事件横向错开+纵向叠层。
+      final baiduEventCategories = <BaiduEventCategory>{
+        for (final ind in mainIndicators)
+          if (ind.kind.baiduEventCategory != null)
+            ind.kind.baiduEventCategory!,
+      };
+      if (baiduEventCategories.isNotEmpty) {
+        _drawBaiduEventMarkers(
+            canvas, size.width, plotTop, plotH, slotW, baiduEventCategories);
       }
     }
     if (chanDraw && strategySignals.isNotEmpty) {
@@ -6626,6 +6899,188 @@ class _KlineCompositePainter extends CustomPainter {
         ..strokeJoin = StrokeJoin.round;
       // 与图例小样共用同一套图形与顶点对齐路径（crawler_levels.dart）。
       canvas.drawPath(baiduMarkerPath(seg.field, cx, y, r), paint);
+    }
+  }
+
+  /// 龙虎榜母类事件标记（爬虫）：防未来对齐见 crawler_billboard.dart。
+  /// 绘图区不画文字；数值在窗内指标栏对应指标名后显示（顶栏图例只留
+  /// 图形+名称，十字信息含龙虎榜读数）。有事件才画、无数据不连线：
+  /// 每条事件只落在 effective_date 对齐的第一根 K，净买入画在该 K
+  /// 最低价下方（红）、净卖出画在最高价上方（绿）、净额为零灰色在下方；
+  /// 形状分类型（涨幅三角/跌幅倒三角/振幅菱形/换手圆点/其他方块），
+  /// 顶点/边贴价位；同根多事件横向错开+纵向叠层（billboardMarkerLayout）。
+  /// [categories] 为当前已勾选的龙虎榜类别（五选若干）。
+  void _drawBillboardMarkers(
+    Canvas canvas,
+    double w,
+    double plotTop,
+    double plotH,
+    double slotW,
+    Set<BillboardCategory> categories,
+  ) {
+    if (bars.isEmpty || billboardRows.isEmpty || categories.isEmpty) return;
+    final barDates = [
+      for (final b in bars)
+        DateTime.fromMillisecondsSinceEpoch(b.timeMs).copyWith(
+          hour: 0, minute: 0, second: 0, millisecond: 0, microsecond: 0),
+    ];
+    var stepPos = bars.length - 1;
+    if (stepIdx >= 0) {
+      final i = bars.indexWhere((b) => b.idx == stepIdx);
+      if (i >= 0) stepPos = i;
+    }
+    if (segAsOf != null) {
+      final i = bars.lastIndexWhere((b) => b.idx <= segAsOf!);
+      if (i >= 0 && i < stepPos) stepPos = i;
+    }
+    final events = billboardEventsByBar(
+      rows: billboardRows,
+      barDates: barDates,
+      stepBarIdx: stepPos,
+      categories: categories,
+    );
+    for (final m in billboardMarkerLayout(events, slotW)) {
+      final bar = bars[m.barIdx];
+      final anchorPrice = m.below ? bar.low : bar.high;
+      final anchorY = priceRange.yOf(anchorPrice, plotTop, plotH) +
+          (m.below ? m.layerOffset : -m.layerOffset);
+      if (anchorY < plotTop - 14 || anchorY > plotTop + plotH + 14) continue;
+      final x1 = _barCenterX(bar.idx, w, slotW) - slotW / 2;
+      final cx = x1 + slotW * m.centerFraction;
+      final path = billboardMarkerPath(
+        m.row.category,
+        cx,
+        anchorY,
+        m.radius,
+        below: m.below,
+      );
+      final color = BillboardStyle.colorOfNet(m.row.netAmt);
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = color
+          ..style = PaintingStyle.fill,
+      );
+      // 同色描边加深轮廓，叠层/分列相邻时形状各自可辨。
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.0
+          ..strokeJoin = StrokeJoin.round,
+      );
+    }
+  }
+
+
+  /// 步进/十字截止位置（爬虫标记共用）：stepIdx/segAsOf 取更早者。
+  int _crawlerStepPos() {
+    var stepPos = bars.length - 1;
+    if (stepIdx >= 0) {
+      final i = bars.indexWhere((b) => b.idx == stepIdx);
+      if (i >= 0) stepPos = i;
+    }
+    if (segAsOf != null) {
+      final i = bars.lastIndexWhere((b) => b.idx <= segAsOf!);
+      if (i >= 0 && i < stepPos) stepPos = i;
+    }
+    return stepPos;
+  }
+
+  List<DateTime> _crawlerBarDates() => [
+        for (final b in bars)
+          DateTime.fromMillisecondsSinceEpoch(b.timeMs).copyWith(
+              hour: 0, minute: 0, second: 0, millisecond: 0, microsecond: 0),
+      ];
+
+  /// 百度目标价标记（爬虫）：防未来对齐见 crawler_baidu.dart。
+  /// 每组快照只占对齐到的那一根 K 槽位，空心五角星圆心贴目标价，
+  /// 不连线、不阶梯延伸；同根同价多标记水平分列错位。
+  /// 绘图区不画文字；数值在指标栏/十字（图例只图形+名称）。
+  void _drawBaiduTargetMarkers(
+    Canvas canvas,
+    double w,
+    double plotTop,
+    double plotH,
+    double slotW,
+    Set<BaiduField> fields,
+  ) {
+    if (bars.isEmpty || baiduSeries.isEmpty || fields.isEmpty) return;
+    final marks = baiduTargetMarks(
+      rows: baiduSeries,
+      barDates: _crawlerBarDates(),
+      stepBarIdx: _crawlerStepPos(),
+      fields: fields,
+    );
+    for (final m in baiduTargetLayout(marks, slotW)) {
+      // 目标价常远离现价区间：价位在图外时星标钳到绘图区上下边缘
+      // （x 槽位不变），否则标记永远看不见；数值看 chip/十字。
+      final y = priceRange
+          .yOf(m.mark.price, plotTop, plotH)
+          .clamp(plotTop + 8, plotTop + plotH - 8);
+      final x1 = _barCenterX(bars[m.mark.barIdx].idx, w, slotW) - slotW / 2;
+      final cx = x1 + slotW * m.centerFraction;
+      canvas.drawPath(
+        baiduTargetMarkerPath(cx, y, m.radius),
+        Paint()
+          ..color = BaiduStyle.targetColorOf(m.mark.field)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.6
+          ..strokeJoin = StrokeJoin.round,
+      );
+    }
+  }
+
+  /// 百度技术事件标记（爬虫）：防未来对齐见 crawler_baidu.dart。
+  /// 有事件才画、无数据不连线；形状分类型（经典三角/蜡烛体/指标菱形/
+  /// 摆动圆点），颜色分方向（看涨红贴最低价下方、看跌绿贴最高价
+  /// 上方、其他灰在下方）；同根多事件横向错开+纵向叠层。
+  void _drawBaiduEventMarkers(
+    Canvas canvas,
+    double w,
+    double plotTop,
+    double plotH,
+    double slotW,
+    Set<BaiduEventCategory> categories,
+  ) {
+    if (bars.isEmpty || baiduEvents.isEmpty || categories.isEmpty) return;
+    final events = baiduEventsByBar(
+      rows: baiduEvents,
+      barDates: _crawlerBarDates(),
+      stepBarIdx: _crawlerStepPos(),
+      categories: categories,
+    );
+    for (final m in baiduEventLayout(events, slotW)) {
+      final bar = bars[m.barIdx];
+      final anchorPrice = m.below ? bar.low : bar.high;
+      final anchorY = priceRange.yOf(anchorPrice, plotTop, plotH) +
+          (m.below ? m.layerOffset : -m.layerOffset);
+      if (anchorY < plotTop - 14 || anchorY > plotTop + plotH + 14) continue;
+      final x1 = _barCenterX(bar.idx, w, slotW) - slotW / 2;
+      final cx = x1 + slotW * m.centerFraction;
+      final path = baiduEventMarkerPath(
+        m.row.category,
+        cx,
+        anchorY,
+        m.radius,
+        below: m.below,
+      );
+      final color = BaiduStyle.eventColorOf(m.row.direction);
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = color
+          ..style = PaintingStyle.fill,
+      );
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.0
+          ..strokeJoin = StrokeJoin.round,
+      );
     }
   }
 
@@ -9343,6 +9798,16 @@ class _KlineCompositePainter extends CustomPainter {
         canvas, w, innerTop, innerH, barW, slotW, marginFields,
       );
     }
+    // 百度副图四十项：已开启字段一次画完（柱同槽分列、线各自归一）。
+    final baiduSubFields = <BaiduField>{
+      for (final e in subIndicators)
+        if (e.kind.baiduSubField != null) e.kind.baiduSubField!,
+    };
+    if (baiduSubFields.isNotEmpty) {
+      _drawBaiduSubChart(
+        canvas, w, innerTop, innerH, barW, slotW, baiduSubFields,
+      );
+    }
     // Kn Demark 已迁主图
     // Kn背驰：ratio 折线 + diver 柱（1/-1/0）
     final diverItems = subIndicators
@@ -10007,6 +10472,124 @@ class _KlineCompositePainter extends CustomPainter {
     }
   }
 
+
+  /// 百度副图（爬虫快照）：防未来对齐见 crawler_baidu.dart。
+  /// 快照孤立点：有数据才画、无数据断线不连假曲线（线只连相邻两根
+  /// 都有值的点，孤立单点画小圆点；柱只画有值的槽）。
+  /// 多字段同窗各自量纲（与两融同一方案）：柱按自身极值含 0 对称
+  /// 定轴（多柱字段同槽横向分列、红正绿负），线按自身全程极值
+  /// 归一到内区（留 6% 边距）；数值看 chip/面板/十字，不硬共轴。
+  void _drawBaiduSubChart(
+    Canvas canvas,
+    double w,
+    double innerTop,
+    double innerH,
+    double barW,
+    double slotW,
+    Set<BaiduField> fields,
+  ) {
+    if (baiduSeries.isEmpty || bars.isEmpty || innerH <= 0) return;
+    final barDates = _crawlerBarDates();
+    final stepPos = _crawlerStepPos();
+    final bottom = innerTop + innerH;
+    double cxOf(int i) => _barCenterX(bars[i].idx, w, slotW);
+    final ordered = [
+      for (final f in BaiduField.values)
+        if (fields.contains(f)) f,
+    ];
+
+    // 柱字段：同槽分列，零线只画一次。
+    final barFields = [for (final f in ordered) if (f.isBar) f];
+    if (barFields.isNotEmpty) {
+      final zeroY = innerTop + innerH / 2;
+      final dash = Paint()
+        ..color = const Color(0xFF9E9E9E).withValues(alpha: 0.5)
+        ..strokeWidth = 1;
+      for (var x = 0.0; x < w; x += 8) {
+        canvas.drawLine(
+            Offset(x, zeroY), Offset(math.min(x + 4, w), zeroY), dash);
+      }
+      final upPaint = Paint()..color = BaiduStyle.barUp;
+      final downPaint = Paint()..color = BaiduStyle.barDown;
+      final colW = slotW / barFields.length;
+      final bw = math.max(1.0, math.min(barW * 0.7, colW * 0.8));
+      for (var fi = 0; fi < barFields.length; fi++) {
+        final vals = baiduSeriesAtBars(
+          rows: baiduSeries,
+          barDates: barDates,
+          stepBarIdx: stepPos,
+          field: barFields[fi],
+        );
+        var maxAbs = 0.0;
+        for (final v in vals) {
+          if (v != null && v.abs() > maxAbs) maxAbs = v.abs();
+        }
+        if (maxAbs <= 0) continue;
+        maxAbs *= 1.08;
+        final offset = (fi - (barFields.length - 1) / 2) * colW;
+        for (var i = 0; i <= stepPos; i++) {
+          final v = vals[i];
+          if (v == null || v == 0) continue;
+          final cx = cxOf(i) + offset;
+          if (cx < -slotW || cx > w + slotW) continue;
+          final y = zeroY - (v / maxAbs) * (innerH / 2);
+          canvas.drawRect(
+            Rect.fromLTRB(cx - bw / 2, math.min(y, zeroY), cx + bw / 2,
+                math.max(y, zeroY)),
+            v > 0 ? upPaint : downPaint,
+          );
+        }
+      }
+    }
+
+    // 线字段：各自极值归一，相邻都有值才连段，孤立点画圆点。
+    for (final f in ordered) {
+      if (f.isBar) continue;
+      final vals = baiduSeriesAtBars(
+        rows: baiduSeries,
+        barDates: barDates,
+        stepBarIdx: stepPos,
+        field: f,
+      );
+      double? lo, hi;
+      for (final v in vals) {
+        if (v == null) continue;
+        if (lo == null || v < lo) lo = v;
+        if (hi == null || v > hi) hi = v;
+      }
+      if (lo == null || hi == null) continue;
+      var span = hi - lo;
+      if (span <= 0) span = hi.abs() > 0 ? hi.abs() * 0.1 : 1.0;
+      final pad = span * 0.06;
+      final minV = lo - pad;
+      final maxV = hi + pad;
+      double yOf(double v) => bottom - ((v - minV) / (maxV - minV)) * innerH;
+      final color = BaiduStyle.colorOf(f);
+      final linePaint = Paint()
+        ..color = color
+        ..strokeWidth = 1.4
+        ..style = PaintingStyle.stroke;
+      final dotPaint = Paint()..color = color;
+      for (var i = 0; i <= stepPos; i++) {
+        final v = vals[i];
+        if (v == null) continue;
+        final cx = cxOf(i);
+        if (cx < -slotW || cx > w + slotW) continue;
+        final prev = i > 0 ? vals[i - 1] : null;
+        final next = i + 1 < vals.length ? vals[i + 1] : null;
+        if (prev != null) {
+          canvas.drawLine(
+            Offset(cxOf(i - 1), yOf(prev)),
+            Offset(cx, yOf(v)),
+            linePaint,
+          );
+        } else if (next == null) {
+          canvas.drawCircle(Offset(cx, yOf(v)), 1.8, dotPaint);
+        }
+      }
+    }
+  }
+
   /// 副图陈浩筹码。一项一块面板：纵向等分，项与项之间留 2px 并画一条分隔虚线。
   /// 比例类用 0～1，盈亏和带宽按自己的数撑开。不改 K 线画法。
   void _drawChenhaoSubs(
@@ -10215,6 +10798,46 @@ class _KlineCompositePainter extends CustomPainter {
         case SubIndicatorKind.marginNetBuy:
         case SubIndicatorKind.marginBalanceRatio:
         case SubIndicatorKind.marginShortBalance:
+      case SubIndicatorKind.baiduScoreSynthesis:
+      case SubIndicatorKind.baiduScoreTechnology:
+      case SubIndicatorKind.baiduScoreCapital:
+      case SubIndicatorKind.baiduScoreMarket:
+      case SubIndicatorKind.baiduScoreFinance:
+      case SubIndicatorKind.baiduAnalysisSynthesis:
+      case SubIndicatorKind.baiduAnalysisPrice:
+      case SubIndicatorKind.baiduAnalysisIncome:
+      case SubIndicatorKind.baiduAnalysisFinance:
+      case SubIndicatorKind.baiduAnalysisValuation:
+      case SubIndicatorKind.baiduAnalysisRisk:
+      case SubIndicatorKind.baiduAnalysisBeatPct:
+      case SubIndicatorKind.baiduBeta:
+      case SubIndicatorKind.baiduCorr:
+      case SubIndicatorKind.baiduVol90d:
+      case SubIndicatorKind.baiduVol5y:
+      case SubIndicatorKind.baiduFundSuperNet:
+      case SubIndicatorKind.baiduFundLargeNet:
+      case SubIndicatorKind.baiduFundMediumNet:
+      case SubIndicatorKind.baiduFundLittleNet:
+      case SubIndicatorKind.baiduFundMainNet:
+      case SubIndicatorKind.baiduFundMainRank:
+      case SubIndicatorKind.baiduFundFloatPct:
+      case SubIndicatorKind.baiduIndustryL1MainNet:
+      case SubIndicatorKind.baiduIndustryL2MainNet:
+      case SubIndicatorKind.baiduIndustryL2Net3d:
+      case SubIndicatorKind.baiduIndustryL2Net5d:
+      case SubIndicatorKind.baiduIndustryL2Net10d:
+      case SubIndicatorKind.baiduIndustryL2Net20d:
+      case SubIndicatorKind.baiduVoteUpRate:
+      case SubIndicatorKind.baiduVoteWeekRate:
+      case SubIndicatorKind.baiduSentimentGoodPct:
+      case SubIndicatorKind.baiduSentimentNeutralPct:
+      case SubIndicatorKind.baiduSentimentBadPct:
+      case SubIndicatorKind.baiduSentimentRank:
+      case SubIndicatorKind.baiduSentimentNewsCount:
+      case SubIndicatorKind.baiduHolderCount:
+      case SubIndicatorKind.baiduTop10HolderPct:
+      case SubIndicatorKind.baiduTop10FloatPct:
+      case SubIndicatorKind.baiduFloatShareRatio:
           break;
       }
   }
@@ -11691,6 +12314,9 @@ class _KlineCompositePainter extends CustomPainter {
         oldDelegate.stepIdx != stepIdx ||
         oldDelegate.baiduLevels != baiduLevels ||
         oldDelegate.marginRows != marginRows ||
+        oldDelegate.billboardRows != billboardRows ||
+        oldDelegate.baiduSeries != baiduSeries ||
+        oldDelegate.baiduEvents != baiduEvents ||
         oldDelegate.judgmentHistoryByKn != judgmentHistoryByKn ||
         oldDelegate.zsJudgmentHistoryByKn != zsJudgmentHistoryByKn ||
         oldDelegate.zsConfirmHistoryByKn != zsConfirmHistoryByKn ||

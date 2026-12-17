@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import '../compute/step_rhythm_compute.dart';
 import '../data/crawler_levels.dart';
 import '../data/crawler_margin.dart';
+import '../data/crawler_billboard.dart';
+import '../data/crawler_baidu.dart';
 import '../models/chart_indicator.dart';
 import '../models/math_indicator_config.dart';
 import 'chart_level_line_style.dart';
@@ -36,6 +38,17 @@ class LegendLine {
   /// 百度字段（图例小样直接复用主图同一套标记路径与顶点对齐口径）。
   final BaiduLevelField? baiduField;
 
+  /// 龙虎榜类别（图例小样按类别形状画，左右半红/绿表示净买/净卖双色）；
+  /// 非 null 时按事件标记画小样，与主图 `_drawBillboardMarkers` 同源。
+  final BillboardCategory? billboardCategory;
+
+  /// 百度目标价字段（图例小样按空心五角星画，与主图同源）。
+  final BaiduField? baiduTargetField;
+
+  /// 百度技术事件类别（图例小样按类别形状画，左右半红/绿表示
+  /// 看涨/看跌双色，与主图 `_drawBaiduEventMarkers` 同源）。
+  final BaiduEventCategory? baiduEventCategory;
+
   /// 柱状元素（MACD 柱、背驰 ±1 柱）。
   final bool bar;
 
@@ -49,12 +62,20 @@ class LegendLine {
     this.baiduPattern,
     this.baiduPointsUp = true,
     this.baiduField,
+    this.billboardCategory,
+    this.baiduTargetField,
+    this.baiduEventCategory,
     this.bar = false,
     this.color2,
   });
 
   /// 是否虚线/点线（供绘制与测试判定）。
-  bool get dashed => dashPattern != null || baiduPattern != null;
+  bool get dashed =>
+      dashPattern != null ||
+      baiduPattern != null ||
+      billboardCategory != null ||
+      baiduTargetField != null ||
+      baiduEventCategory != null;
 }
 
 /// 各类线条的**线型签名**，图上与图例共用的唯一落点。
@@ -196,20 +217,24 @@ class IndicatorLinePalette {
 
 /// 全局顶栏图例的主图勾选来源：
 /// - 单图：直接用单图勾选集；
-/// - 分窗：非百度项取分窗勾选集，百度六项按各层窗本地开启集的并集
-///  （2026-12-17：分窗百度改本地开关后，顶栏图例不能丢「百度」组，
-///   只去数值不去图例；任一层窗开了百度项，图例即显示该项图形+名称）。
+/// - 分窗：非百度/龙虎榜项取分窗勾选集，百度六项/龙虎榜五项按各层窗
+///   本地开启集的并集（2026-12-17：分窗百度改本地开关后，顶栏图例
+///   不能丢「百度」组，只去数值不去图例；任一层窗开了该项，图例即
+///   显示该项图形+名称。龙虎榜同口径）。
 Set<MainChartIndicator> captionLegendMains({
   required bool splitActive,
   required Set<MainChartIndicator> singleMains,
   required Set<MainChartIndicator> splitMains,
   Iterable<Set<MainChartIndicator>> splitWindowBaiduOn = const [],
+  Iterable<Set<MainChartIndicator>> splitWindowBillboardOn = const [],
 }) {
   if (!splitActive) return singleMains;
   return <MainChartIndicator>{
-    ...splitMains.where((e) => !e.kind.isBaiduLevel),
+    ...splitMains.where((e) => !e.kind.isBaiduLocal && !e.kind.isBillboard),
     for (final on in splitWindowBaiduOn)
-      ...on.where((e) => e.kind.isBaiduLevel),
+      ...on.where((e) => e.kind.isBaiduLocal),
+    for (final on in splitWindowBillboardOn)
+      ...on.where((e) => e.kind.isBillboard),
   };
 }
 
@@ -222,12 +247,15 @@ Set<SubChartIndicator> captionLegendSubs({
   required Set<SubChartIndicator> singleSubs,
   required Set<SubChartIndicator> splitSubs,
   Iterable<Set<SubChartIndicator>> splitWindowMarginOn = const [],
+  Iterable<Set<SubChartIndicator>> splitWindowBaiduSubOn = const [],
 }) {
   if (!splitActive) return singleSubs;
   return <SubChartIndicator>{
-    ...splitSubs.where((e) => !e.kind.isMargin),
+    ...splitSubs.where((e) => !e.kind.isMargin && !e.kind.isBaiduSub),
     for (final on in splitWindowMarginOn)
       ...on.where((e) => e.kind.isMargin),
+    for (final on in splitWindowBaiduSubOn)
+      ...on.where((e) => e.kind.isBaiduSub),
   };
 }
 
@@ -256,6 +284,22 @@ List<IndicatorLegendGroup> buildIndicatorLegends({
       if (sortedMains.any((m) => m.kind.baiduField == f)) f,
   ];
   var baiduLegendAdded = false;
+  // 百度目标价三项 + 技术事件四类并入同一组「百度」（只图形+名称）。
+  final baiduTargetFields = <BaiduField>[
+    for (final f in BaiduField.values)
+      if (f.isTarget && sortedMains.any((m) => m.kind.baiduTargetField == f)) f,
+  ];
+  final baiduEventCategories = <BaiduEventCategory>[
+    for (final c in BaiduEventCategory.values)
+      if (sortedMains.any((m) => m.kind.baiduEventCategory == c)) c,
+  ];
+  // 龙虎榜母类：五项拆成独立指标后，图例仍合成一组「龙虎榜」，
+  // 只列已勾选的那几项（类别序固定），只图形+名称不带数值。
+  final billboardCategories = <BillboardCategory>[
+    for (final c in BillboardCategory.values)
+      if (sortedMains.any((m) => m.kind.billboardCategory == c)) c,
+  ];
+  var billboardLegendAdded = false;
 
   for (final m in sortedMains) {
     switch (m.kind) {
@@ -282,7 +326,17 @@ List<IndicatorLegendGroup> buildIndicatorLegends({
       case MainIndicatorKind.baiduLongResistance:
       case MainIndicatorKind.baiduStopLossBull:
       case MainIndicatorKind.baiduStopLossBear:
-        if (!baiduLegendAdded && baiduFields.isNotEmpty) {
+      case MainIndicatorKind.baiduTargetAvg:
+      case MainIndicatorKind.baiduTargetMax:
+      case MainIndicatorKind.baiduTargetMin:
+      case MainIndicatorKind.baiduEventClassic:
+      case MainIndicatorKind.baiduEventCandlestick:
+      case MainIndicatorKind.baiduEventIndicator:
+      case MainIndicatorKind.baiduEventOscillator:
+        if (!baiduLegendAdded &&
+            (baiduFields.isNotEmpty ||
+                baiduTargetFields.isNotEmpty ||
+                baiduEventCategories.isNotEmpty)) {
           baiduLegendAdded = true;
           out.add(IndicatorLegendGroup('百度', [
             // 图例只保留图形 + 名称；数值改在窗内指标栏对应指标名后显示
@@ -294,6 +348,33 @@ List<IndicatorLegendGroup> buildIndicatorLegends({
                   baiduPattern: BaiduLevelStyle.patternOf(f),
                   baiduPointsUp: BaiduLevelStyle.pointsUp(f),
                   baiduField: f),
+            for (final f in baiduTargetFields)
+              LegendLine(f.label,
+                  color: BaiduStyle.targetColorOf(f), baiduTargetField: f),
+            for (final c in baiduEventCategories)
+              LegendLine(
+                c.label,
+                color: BaiduStyle.eventLongColor,
+                color2: BaiduStyle.eventShortColor,
+                baiduEventCategory: c,
+              ),
+          ]));
+        }
+      case MainIndicatorKind.billboardRise:
+      case MainIndicatorKind.billboardFall:
+      case MainIndicatorKind.billboardAmplitude:
+      case MainIndicatorKind.billboardTurnover:
+      case MainIndicatorKind.billboardOther:
+        if (!billboardLegendAdded && billboardCategories.isNotEmpty) {
+          billboardLegendAdded = true;
+          out.add(IndicatorLegendGroup('龙虎榜', [
+            for (final c in billboardCategories)
+              LegendLine(
+                c.label,
+                color: BillboardStyle.netBuyColor,
+                color2: BillboardStyle.netSellColor,
+                billboardCategory: c,
+              ),
           ]));
         }
       case MainIndicatorKind.chipHistogram:
@@ -443,6 +524,15 @@ List<IndicatorLegendGroup> buildIndicatorLegends({
       if (subs.any((e) => e.kind.marginField == f)) f,
   ];
   var marginLegendAdded = false;
+  // 百度副图五母类：每组只列已勾选字段（字段序固定），只图形+名称。
+  final baiduSubGroups = <String, List<BaiduField>>{
+    for (final g in BaiduField.subGroups)
+      g: [
+        for (final f in BaiduField.values)
+          if (f.group == g && subs.any((e) => e.kind.baiduSubField == f)) f,
+      ],
+  };
+  var baiduSubLegendAdded = false;
   final sortedSubs = subs.toList()
     ..sort((a, b) {
       final c = a.kn.compareTo(b.kn);
@@ -531,6 +621,62 @@ List<IndicatorLegendGroup> buildIndicatorLegends({
                 color2: MarginStyle.isBar(f) ? MarginStyle.netBuyDown : null,
               ),
           ]));
+        }
+      case SubIndicatorKind.baiduScoreSynthesis:
+      case SubIndicatorKind.baiduScoreTechnology:
+      case SubIndicatorKind.baiduScoreCapital:
+      case SubIndicatorKind.baiduScoreMarket:
+      case SubIndicatorKind.baiduScoreFinance:
+      case SubIndicatorKind.baiduAnalysisSynthesis:
+      case SubIndicatorKind.baiduAnalysisPrice:
+      case SubIndicatorKind.baiduAnalysisIncome:
+      case SubIndicatorKind.baiduAnalysisFinance:
+      case SubIndicatorKind.baiduAnalysisValuation:
+      case SubIndicatorKind.baiduAnalysisRisk:
+      case SubIndicatorKind.baiduAnalysisBeatPct:
+      case SubIndicatorKind.baiduBeta:
+      case SubIndicatorKind.baiduCorr:
+      case SubIndicatorKind.baiduVol90d:
+      case SubIndicatorKind.baiduVol5y:
+      case SubIndicatorKind.baiduFundSuperNet:
+      case SubIndicatorKind.baiduFundLargeNet:
+      case SubIndicatorKind.baiduFundMediumNet:
+      case SubIndicatorKind.baiduFundLittleNet:
+      case SubIndicatorKind.baiduFundMainNet:
+      case SubIndicatorKind.baiduFundMainRank:
+      case SubIndicatorKind.baiduFundFloatPct:
+      case SubIndicatorKind.baiduIndustryL1MainNet:
+      case SubIndicatorKind.baiduIndustryL2MainNet:
+      case SubIndicatorKind.baiduIndustryL2Net3d:
+      case SubIndicatorKind.baiduIndustryL2Net5d:
+      case SubIndicatorKind.baiduIndustryL2Net10d:
+      case SubIndicatorKind.baiduIndustryL2Net20d:
+      case SubIndicatorKind.baiduVoteUpRate:
+      case SubIndicatorKind.baiduVoteWeekRate:
+      case SubIndicatorKind.baiduSentimentGoodPct:
+      case SubIndicatorKind.baiduSentimentNeutralPct:
+      case SubIndicatorKind.baiduSentimentBadPct:
+      case SubIndicatorKind.baiduSentimentRank:
+      case SubIndicatorKind.baiduSentimentNewsCount:
+      case SubIndicatorKind.baiduHolderCount:
+      case SubIndicatorKind.baiduTop10HolderPct:
+      case SubIndicatorKind.baiduTop10FloatPct:
+      case SubIndicatorKind.baiduFloatShareRatio:
+        if (!baiduSubLegendAdded) {
+          baiduSubLegendAdded = true;
+          for (final g in BaiduField.subGroups) {
+            final fields = baiduSubGroups[g]!;
+            if (fields.isEmpty) continue;
+            out.add(IndicatorLegendGroup(g, [
+              for (final f in fields)
+                LegendLine(
+                  f.label,
+                  color: f.isBar ? BaiduStyle.barUp : BaiduStyle.colorOf(f),
+                  bar: f.isBar,
+                  color2: f.isBar ? BaiduStyle.barDown : null,
+                ),
+            ]));
+          }
         }
       case SubIndicatorKind.divergence:
         final c = ChartLevelLineStyle.colorForDisplayKn(s.kn);
@@ -658,6 +804,10 @@ class LegendLineSwatch extends StatelessWidget {
         baiduPattern: line.baiduPattern,
         baiduPointsUp: line.baiduPointsUp,
         baiduField: line.baiduField,
+        billboardCategory: line.billboardCategory,
+        baiduTargetField: line.baiduTargetField,
+        baiduEventCategory: line.baiduEventCategory,
+        color2: line.color2,
       ),
     );
   }
@@ -671,6 +821,10 @@ class LegendLineSwatchPainter extends CustomPainter {
     this.baiduPattern,
     this.baiduPointsUp = true,
     this.baiduField,
+    this.billboardCategory,
+    this.baiduTargetField,
+    this.baiduEventCategory,
+    this.color2,
   });
 
   final Color color;
@@ -678,6 +832,12 @@ class LegendLineSwatchPainter extends CustomPainter {
   final BaiduLinePattern? baiduPattern;
   final bool baiduPointsUp;
   final BaiduLevelField? baiduField;
+  final BillboardCategory? billboardCategory;
+  final BaiduField? baiduTargetField;
+  final BaiduEventCategory? baiduEventCategory;
+
+  /// 龙虎榜小样右半色（净卖绿）；左半用 [color]（净买红）。
+  final Color? color2;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -690,6 +850,52 @@ class LegendLineSwatchPainter extends CustomPainter {
     final y = size.height / 2;
     // 百度母类标记小样：与主图同一套图形与顶点口径
     // （支撑三角/菱形尖端朝上、压力朝下；2026-12-17 用户明确）。
+    // 龙虎榜事件标记小样：形状分类型（与主图同一路径），左右半红/绿
+    // 表示颜色分方向（净买红/净卖绿），图例不带数值。
+    final bbCat = billboardCategory;
+    if (bbCat != null) {
+      final cx = size.width / 2;
+      const r = 4.6;
+      // 小样整体居中：按下方标记口径取锚点（图形在锚点下方约 1.6r）。
+      final anchorY = y - r * 0.8;
+      final path = billboardMarkerPath(bbCat, cx, anchorY, r, below: true);
+      final fill = Paint()..style = PaintingStyle.fill;
+      canvas.save();
+      canvas.clipRect(Rect.fromLTWH(0, 0, cx, size.height));
+      fill.color = color;
+      canvas.drawPath(path, fill);
+      canvas.restore();
+      canvas.save();
+      canvas.clipRect(Rect.fromLTWH(cx, 0, size.width - cx, size.height));
+      fill.color = color2 ?? color;
+      canvas.drawPath(path, fill);
+      canvas.restore();
+      return;
+    }
+    if (baiduTargetField != null) {
+      canvas.drawPath(
+          baiduTargetMarkerPath(size.width / 2, y, 5.2), paint);
+      return;
+    }
+    final evCat = baiduEventCategory;
+    if (evCat != null) {
+      final cx = size.width / 2;
+      const r = 4.6;
+      final anchorY = y - r * 0.8;
+      final path = baiduEventMarkerPath(evCat, cx, anchorY, r, below: true);
+      final fill = Paint()..style = PaintingStyle.fill;
+      canvas.save();
+      canvas.clipRect(Rect.fromLTWH(0, 0, cx, size.height));
+      fill.color = color;
+      canvas.drawPath(path, fill);
+      canvas.restore();
+      canvas.save();
+      canvas.clipRect(Rect.fromLTWH(cx, 0, size.width - cx, size.height));
+      fill.color = color2 ?? color;
+      canvas.drawPath(path, fill);
+      canvas.restore();
+      return;
+    }
     if (baiduPattern != null) {
       final cx = size.width / 2;
       const r = 4.6;
@@ -727,6 +933,10 @@ class LegendLineSwatchPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant LegendLineSwatchPainter old) {
     if (old.color != color ||
+        old.color2 != color2 ||
+        old.billboardCategory != billboardCategory ||
+        old.baiduTargetField != baiduTargetField ||
+        old.baiduEventCategory != baiduEventCategory ||
         old.baiduPattern != baiduPattern ||
         old.baiduField != baiduField ||
         old.baiduPointsUp != baiduPointsUp) {

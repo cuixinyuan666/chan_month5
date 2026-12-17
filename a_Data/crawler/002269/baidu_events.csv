@@ -1,0 +1,6 @@
+effective_date,event_date,category,direction,name,close_price
+2026-03-20,2026-03-19,classic,S,顶部三角形,1.74
+2026-12-09,2026-12-08,oscillator,L,短期KST,1.13
+2026-12-09,2026-12-08,oscillator,U,顺势指标（CCI）,1.13
+2026-12-10,2026-12-09,oscillator,S,动量指标（Momentum）,1.1
+2026-12-11,2026-12-10,oscillator,L,异同移动平均线（MACD）,1.11

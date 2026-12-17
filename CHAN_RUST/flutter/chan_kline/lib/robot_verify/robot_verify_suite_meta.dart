@@ -90,6 +90,16 @@ const Map<String, RobotVerifySuiteMeta> kRobotVerifySuiteMetas = {
     id: 'margin_20261217',
     continuousStepFreeze: false,
   ),
+  // 2026-12-17 龙虎榜主图事件标记（第三个爬虫指标：母类五项/防未来/分窗本地开关/图例十字）
+  'billboard_20261217': RobotVerifySuiteMeta(
+    id: 'billboard_20261217',
+    continuousStepFreeze: false,
+  ),
+  // 2026-12-17 百度全部指标批量接入（主图目标价/技术事件 + 副图五母类四十项/防未来/分窗本地开关/图例十字）
+  'baidu_all_20261217': RobotVerifySuiteMeta(
+    id: 'baidu_all_20261217',
+    continuousStepFreeze: false,
+  ),
   // 2026-12-17 Ctrl+十字线向左移动动态读取各窗历史十字信息（不再冻结数据）
   'crosshair_history_20261217': RobotVerifySuiteMeta(
     id: 'crosshair_history_20261217',

@@ -2,6 +2,8 @@ import 'robot_verify_model.dart';
 import 'suites/crosshair_history_20261217.dart';
 import 'suites/baidu_panel_20261217.dart';
 import 'suites/margin_20261217.dart';
+import 'suites/billboard_20261217.dart';
+import 'suites/baidu_all_20261217.dart';
 import 'suites/chip_base_20261215.dart';
 import 'suites/chip_decay_20261216.dart';
 import 'suites/crawler_levels_20261216.dart';
@@ -108,6 +110,16 @@ Future<List<RobotVerifyPhase>> runRobotVerifySuitePhases({
       );
     case kMargin20261217SuiteId:
       return runMargin20261217Phases(
+        klineRoot: klineRoot,
+        skipFlutterTest: skipFlutterTest,
+      );
+    case kBillboard20261217SuiteId:
+      return runBillboard20261217Phases(
+        klineRoot: klineRoot,
+        skipFlutterTest: skipFlutterTest,
+      );
+    case kBaiduAll20261217SuiteId:
+      return runBaiduAll20261217Phases(
         klineRoot: klineRoot,
         skipFlutterTest: skipFlutterTest,
       );

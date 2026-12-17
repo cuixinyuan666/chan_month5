@@ -1,5 +1,7 @@
 import '../data/crawler_levels.dart';
 import '../data/crawler_margin.dart';
+import '../data/crawler_billboard.dart';
+import '../data/crawler_baidu.dart';
 import 'divergence_algo.dart';
 import 'k0_line.dart';
 import 'level_models.dart';
@@ -61,6 +63,53 @@ enum MainIndicatorKind {
   baiduStopLossBull,
   /// 百度·空头止损（爬虫数据，仅挂 K0；跨层价格标记）
   baiduStopLossBear,
+  /// 龙虎榜·涨幅偏离（爬虫 q_billboard 事件标记，仅挂 K0；跨层主图标记，防未来见 crawler_billboard.dart）
+  billboardRise,
+  /// 龙虎榜·跌幅偏离（爬虫事件标记，仅挂 K0；跨层主图标记）
+  billboardFall,
+  /// 龙虎榜·振幅（爬虫事件标记，仅挂 K0；跨层主图标记）
+  billboardAmplitude,
+  /// 龙虎榜·换手率（爬虫事件标记，仅挂 K0；跨层主图标记）
+  billboardTurnover,
+  /// 龙虎榜·其他（爬虫事件标记，仅挂 K0；跨层主图标记）
+  billboardOther,
+  /// 百度·目标价均值（爬虫目标价标记，仅挂 K0；跨层主图标记，防未来见 crawler_baidu.dart）
+  baiduTargetAvg,
+  /// 百度·目标价最高（爬虫目标价标记，仅挂 K0；跨层主图标记，防未来见 crawler_baidu.dart）
+  baiduTargetMax,
+  /// 百度·目标价最低（爬虫目标价标记，仅挂 K0；跨层主图标记，防未来见 crawler_baidu.dart）
+  baiduTargetMin,
+  /// 百度·经典形态（爬虫技术事件标记，仅挂 K0；跨层主图标记）
+  baiduEventClassic,
+  /// 百度·蜡烛形态（爬虫技术事件标记，仅挂 K0；跨层主图标记）
+  baiduEventCandlestick,
+  /// 百度·指标事件（爬虫技术事件标记，仅挂 K0；跨层主图标记）
+  baiduEventIndicator,
+  /// 百度·摆动事件（爬虫技术事件标记，仅挂 K0；跨层主图标记）
+  baiduEventOscillator,
+}
+
+/// 龙虎榜母类主图指标（第三个爬虫指标，照百度正确模型：母类「龙虎榜」
+/// 与百度同级，下含涨幅偏离/跌幅偏离/振幅/换手率/其他五项独立开关、
+/// 默认全关。五项均为跨层事件标记，只挂 K0 显示层；单图全局集，
+/// 分窗每窗本地开启集互不影响）。
+extension MainIndicatorKindBillboard on MainIndicatorKind {
+  bool get isBillboard =>
+      this == MainIndicatorKind.billboardRise ||
+      this == MainIndicatorKind.billboardFall ||
+      this == MainIndicatorKind.billboardAmplitude ||
+      this == MainIndicatorKind.billboardTurnover ||
+      this == MainIndicatorKind.billboardOther;
+
+  /// 龙虎榜主图指标 → 爬虫事件类别（非龙虎榜类返回 null）。
+  BillboardCategory? get billboardCategory => switch (this) {
+        MainIndicatorKind.billboardRise => BillboardCategory.rise,
+        MainIndicatorKind.billboardFall => BillboardCategory.fall,
+        MainIndicatorKind.billboardAmplitude => BillboardCategory.amplitude,
+        MainIndicatorKind.billboardTurnover => BillboardCategory.turnover,
+        MainIndicatorKind.billboardOther => BillboardCategory.other,
+        _ => null,
+      };
 }
 
 /// 百度母类主图指标（2026-12-17 用户明确：「百度」与延伸/均线/筹码峰同级，
@@ -85,6 +134,46 @@ extension MainIndicatorKindBaidu on MainIndicatorKind {
           BaiduLevelField.longResistance,
         MainIndicatorKind.baiduStopLossBull => BaiduLevelField.stopLossBull,
         MainIndicatorKind.baiduStopLossBear => BaiduLevelField.stopLossBear,
+        _ => null,
+      };
+}
+
+/// 百度目标价/技术事件主图指标（母类「百度」与百度价位六项同组，
+/// 下含目标价均/高/低 + 技术事件四类共七项独立开关、默认全关；
+/// 只挂 K0 显示层，单图全局集、分窗每窗本地开启集互不影响，
+/// 与百度价位共用本地开启集）。
+extension MainIndicatorKindBaiduAll on MainIndicatorKind {
+  bool get isBaiduTarget =>
+      this == MainIndicatorKind.baiduTargetAvg ||
+      this == MainIndicatorKind.baiduTargetMax ||
+      this == MainIndicatorKind.baiduTargetMin;
+
+  bool get isBaiduEvent =>
+      this == MainIndicatorKind.baiduEventClassic ||
+      this == MainIndicatorKind.baiduEventCandlestick ||
+      this == MainIndicatorKind.baiduEventIndicator ||
+      this == MainIndicatorKind.baiduEventOscillator;
+
+  /// 百度母类全部主图项（价位六项 + 目标价三项 + 技术事件四类）：
+  /// 分窗本地开启集/面板并层/图例并集统一按此判定。
+  bool get isBaiduLocal => isBaiduLevel || isBaiduTarget || isBaiduEvent;
+
+  /// 目标价主图指标 → 爬虫字段（非目标价类返回 null）。
+  BaiduField? get baiduTargetField => switch (this) {
+        MainIndicatorKind.baiduTargetAvg => BaiduField.targetAvg,
+        MainIndicatorKind.baiduTargetMax => BaiduField.targetMax,
+        MainIndicatorKind.baiduTargetMin => BaiduField.targetMin,
+        _ => null,
+      };
+
+  /// 技术事件主图指标 → 事件类别（非技术事件类返回 null）。
+  BaiduEventCategory? get baiduEventCategory => switch (this) {
+        MainIndicatorKind.baiduEventClassic => BaiduEventCategory.classic,
+        MainIndicatorKind.baiduEventCandlestick =>
+          BaiduEventCategory.candlestick,
+        MainIndicatorKind.baiduEventIndicator => BaiduEventCategory.indicator,
+        MainIndicatorKind.baiduEventOscillator =>
+          BaiduEventCategory.oscillator,
         _ => null,
       };
 }
@@ -140,7 +229,20 @@ extension MainIndicatorKindMeta on MainIndicatorKind {
       case MainIndicatorKind.baiduLongResistance:
       case MainIndicatorKind.baiduStopLossBull:
       case MainIndicatorKind.baiduStopLossBear:
+      case MainIndicatorKind.baiduTargetAvg:
+      case MainIndicatorKind.baiduTargetMax:
+      case MainIndicatorKind.baiduTargetMin:
+      case MainIndicatorKind.baiduEventClassic:
+      case MainIndicatorKind.baiduEventCandlestick:
+      case MainIndicatorKind.baiduEventIndicator:
+      case MainIndicatorKind.baiduEventOscillator:
         return '百度';
+      case MainIndicatorKind.billboardRise:
+      case MainIndicatorKind.billboardFall:
+      case MainIndicatorKind.billboardAmplitude:
+      case MainIndicatorKind.billboardTurnover:
+      case MainIndicatorKind.billboardOther:
+        return '龙虎榜';
     }
   }
 
@@ -186,7 +288,20 @@ extension MainIndicatorKindMeta on MainIndicatorKind {
       case MainIndicatorKind.baiduLongResistance:
       case MainIndicatorKind.baiduStopLossBull:
       case MainIndicatorKind.baiduStopLossBear:
+      case MainIndicatorKind.baiduTargetAvg:
+      case MainIndicatorKind.baiduTargetMax:
+      case MainIndicatorKind.baiduTargetMin:
+      case MainIndicatorKind.baiduEventClassic:
+      case MainIndicatorKind.baiduEventCandlestick:
+      case MainIndicatorKind.baiduEventIndicator:
+      case MainIndicatorKind.baiduEventOscillator:
         return 10;
+      case MainIndicatorKind.billboardRise:
+      case MainIndicatorKind.billboardFall:
+      case MainIndicatorKind.billboardAmplitude:
+      case MainIndicatorKind.billboardTurnover:
+      case MainIndicatorKind.billboardOther:
+        return 11;
     }
   }
 }
@@ -258,6 +373,42 @@ class MainChartIndicator {
   /// 仅挂 K0。百度·空头止损。
   const MainChartIndicator.baiduStopLossBear(this.kn)
       : kind = MainIndicatorKind.baiduStopLossBear;
+  /// 仅挂 K0。龙虎榜·涨幅偏离（数据按股票代码读 crawler CSV）。
+  const MainChartIndicator.billboardRise(this.kn)
+      : kind = MainIndicatorKind.billboardRise;
+  /// 仅挂 K0。龙虎榜·跌幅偏离。
+  const MainChartIndicator.billboardFall(this.kn)
+      : kind = MainIndicatorKind.billboardFall;
+  /// 仅挂 K0。龙虎榜·振幅。
+  const MainChartIndicator.billboardAmplitude(this.kn)
+      : kind = MainIndicatorKind.billboardAmplitude;
+  /// 仅挂 K0。龙虎榜·换手率。
+  const MainChartIndicator.billboardTurnover(this.kn)
+      : kind = MainIndicatorKind.billboardTurnover;
+  /// 仅挂 K0。龙虎榜·其他。
+  const MainChartIndicator.billboardOther(this.kn)
+      : kind = MainIndicatorKind.billboardOther;
+  /// 仅挂 K0。百度·目标价均值。
+  const MainChartIndicator.baiduTargetAvg(this.kn)
+      : kind = MainIndicatorKind.baiduTargetAvg;
+  /// 仅挂 K0。百度·目标价最高。
+  const MainChartIndicator.baiduTargetMax(this.kn)
+      : kind = MainIndicatorKind.baiduTargetMax;
+  /// 仅挂 K0。百度·目标价最低。
+  const MainChartIndicator.baiduTargetMin(this.kn)
+      : kind = MainIndicatorKind.baiduTargetMin;
+  /// 仅挂 K0。百度·经典形态。
+  const MainChartIndicator.baiduEventClassic(this.kn)
+      : kind = MainIndicatorKind.baiduEventClassic;
+  /// 仅挂 K0。百度·蜡烛形态。
+  const MainChartIndicator.baiduEventCandlestick(this.kn)
+      : kind = MainIndicatorKind.baiduEventCandlestick;
+  /// 仅挂 K0。百度·指标事件。
+  const MainChartIndicator.baiduEventIndicator(this.kn)
+      : kind = MainIndicatorKind.baiduEventIndicator;
+  /// 仅挂 K0。百度·摆动事件。
+  const MainChartIndicator.baiduEventOscillator(this.kn)
+      : kind = MainIndicatorKind.baiduEventOscillator;
 
   String get label {
     switch (kind) {
@@ -320,6 +471,30 @@ class MainChartIndicator {
         return '多头止损';
       case MainIndicatorKind.baiduStopLossBear:
         return '空头止损';
+      case MainIndicatorKind.billboardRise:
+        return '涨幅偏离';
+      case MainIndicatorKind.billboardFall:
+        return '跌幅偏离';
+      case MainIndicatorKind.billboardAmplitude:
+        return '振幅';
+      case MainIndicatorKind.billboardTurnover:
+        return '换手率';
+      case MainIndicatorKind.billboardOther:
+        return '其他';
+      case MainIndicatorKind.baiduTargetAvg:
+        return '目标价均值';
+      case MainIndicatorKind.baiduTargetMax:
+        return '目标价最高';
+      case MainIndicatorKind.baiduTargetMin:
+        return '目标价最低';
+      case MainIndicatorKind.baiduEventClassic:
+        return '经典形态';
+      case MainIndicatorKind.baiduEventCandlestick:
+        return '蜡烛形态';
+      case MainIndicatorKind.baiduEventIndicator:
+        return '指标事件';
+      case MainIndicatorKind.baiduEventOscillator:
+        return '摆动事件';
     }
   }
 
@@ -389,6 +564,30 @@ class MainChartIndicator {
         return 27;
       case MainIndicatorKind.baiduStopLossBear:
         return 28;
+      case MainIndicatorKind.billboardRise:
+        return 29;
+      case MainIndicatorKind.billboardFall:
+        return 30;
+      case MainIndicatorKind.billboardAmplitude:
+        return 31;
+      case MainIndicatorKind.billboardTurnover:
+        return 32;
+      case MainIndicatorKind.billboardOther:
+        return 33;
+      case MainIndicatorKind.baiduTargetAvg:
+        return 34;
+      case MainIndicatorKind.baiduTargetMax:
+        return 35;
+      case MainIndicatorKind.baiduTargetMin:
+        return 36;
+      case MainIndicatorKind.baiduEventClassic:
+        return 37;
+      case MainIndicatorKind.baiduEventCandlestick:
+        return 38;
+      case MainIndicatorKind.baiduEventIndicator:
+        return 39;
+      case MainIndicatorKind.baiduEventOscillator:
+        return 40;
     }
   }
 
@@ -470,6 +669,86 @@ enum SubIndicatorKind {
   marginBalanceRatio,
   /// 两融·融券余额（爬虫 q_margin rqye，线；仅挂 K0，跨层副图）
   marginShortBalance,
+  /// 百度评分·综合评分（爬虫百度快照，仅挂 K0；跨层副图，防未来见 crawler_baidu.dart）
+  baiduScoreSynthesis,
+  /// 百度评分·技术评分（爬虫百度快照，仅挂 K0；跨层副图，防未来见 crawler_baidu.dart）
+  baiduScoreTechnology,
+  /// 百度评分·资金评分（爬虫百度快照，仅挂 K0；跨层副图，防未来见 crawler_baidu.dart）
+  baiduScoreCapital,
+  /// 百度评分·市场评分（爬虫百度快照，仅挂 K0；跨层副图，防未来见 crawler_baidu.dart）
+  baiduScoreMarket,
+  /// 百度评分·财务评分（爬虫百度快照，仅挂 K0；跨层副图，防未来见 crawler_baidu.dart）
+  baiduScoreFinance,
+  /// 百度评分·分析综合评分（爬虫百度快照，仅挂 K0；跨层副图，防未来见 crawler_baidu.dart）
+  baiduAnalysisSynthesis,
+  /// 百度评分·行情评分（爬虫百度快照，仅挂 K0；跨层副图，防未来见 crawler_baidu.dart）
+  baiduAnalysisPrice,
+  /// 百度评分·收益评分（爬虫百度快照，仅挂 K0；跨层副图，防未来见 crawler_baidu.dart）
+  baiduAnalysisIncome,
+  /// 百度评分·财务分析评分（爬虫百度快照，仅挂 K0；跨层副图，防未来见 crawler_baidu.dart）
+  baiduAnalysisFinance,
+  /// 百度评分·估值评分（爬虫百度快照，仅挂 K0；跨层副图，防未来见 crawler_baidu.dart）
+  baiduAnalysisValuation,
+  /// 百度评分·风险评分（爬虫百度快照，仅挂 K0；跨层副图，防未来见 crawler_baidu.dart）
+  baiduAnalysisRisk,
+  /// 百度评分·打败占比（爬虫百度快照，仅挂 K0；跨层副图，防未来见 crawler_baidu.dart）
+  baiduAnalysisBeatPct,
+  /// 百度分析·Beta（爬虫百度快照，仅挂 K0；跨层副图，防未来见 crawler_baidu.dart）
+  baiduBeta,
+  /// 百度分析·相关性（爬虫百度快照，仅挂 K0；跨层副图，防未来见 crawler_baidu.dart）
+  baiduCorr,
+  /// 百度分析·90日波动率（爬虫百度快照，仅挂 K0；跨层副图，防未来见 crawler_baidu.dart）
+  baiduVol90d,
+  /// 百度分析·5年波动率（爬虫百度快照，仅挂 K0；跨层副图，防未来见 crawler_baidu.dart）
+  baiduVol5y,
+  /// 百度资金·超大单净额（爬虫百度快照，仅挂 K0；跨层副图，防未来见 crawler_baidu.dart）
+  baiduFundSuperNet,
+  /// 百度资金·大单净额（爬虫百度快照，仅挂 K0；跨层副图，防未来见 crawler_baidu.dart）
+  baiduFundLargeNet,
+  /// 百度资金·中单净额（爬虫百度快照，仅挂 K0；跨层副图，防未来见 crawler_baidu.dart）
+  baiduFundMediumNet,
+  /// 百度资金·小单净额（爬虫百度快照，仅挂 K0；跨层副图，防未来见 crawler_baidu.dart）
+  baiduFundLittleNet,
+  /// 百度资金·主力净额（爬虫百度快照，仅挂 K0；跨层副图，防未来见 crawler_baidu.dart）
+  baiduFundMainNet,
+  /// 百度资金·主力排名（爬虫百度快照，仅挂 K0；跨层副图，防未来见 crawler_baidu.dart）
+  baiduFundMainRank,
+  /// 百度资金·主力占流通市值（爬虫百度快照，仅挂 K0；跨层副图，防未来见 crawler_baidu.dart）
+  baiduFundFloatPct,
+  /// 百度资金·一级行业主力净额（爬虫百度快照，仅挂 K0；跨层副图，防未来见 crawler_baidu.dart）
+  baiduIndustryL1MainNet,
+  /// 百度资金·二级行业主力净额（爬虫百度快照，仅挂 K0；跨层副图，防未来见 crawler_baidu.dart）
+  baiduIndustryL2MainNet,
+  /// 百度资金·二级行业3日净额（爬虫百度快照，仅挂 K0；跨层副图，防未来见 crawler_baidu.dart）
+  baiduIndustryL2Net3d,
+  /// 百度资金·二级行业5日净额（爬虫百度快照，仅挂 K0；跨层副图，防未来见 crawler_baidu.dart）
+  baiduIndustryL2Net5d,
+  /// 百度资金·二级行业10日净额（爬虫百度快照，仅挂 K0；跨层副图，防未来见 crawler_baidu.dart）
+  baiduIndustryL2Net10d,
+  /// 百度资金·二级行业20日净额（爬虫百度快照，仅挂 K0；跨层副图，防未来见 crawler_baidu.dart）
+  baiduIndustryL2Net20d,
+  /// 百度情绪·看涨率（爬虫百度快照，仅挂 K0；跨层副图，防未来见 crawler_baidu.dart）
+  baiduVoteUpRate,
+  /// 百度情绪·周看涨率（爬虫百度快照，仅挂 K0；跨层副图，防未来见 crawler_baidu.dart）
+  baiduVoteWeekRate,
+  /// 百度情绪·舆情好占比（爬虫百度快照，仅挂 K0；跨层副图，防未来见 crawler_baidu.dart）
+  baiduSentimentGoodPct,
+  /// 百度情绪·舆情中占比（爬虫百度快照，仅挂 K0；跨层副图，防未来见 crawler_baidu.dart）
+  baiduSentimentNeutralPct,
+  /// 百度情绪·舆情差占比（爬虫百度快照，仅挂 K0；跨层副图，防未来见 crawler_baidu.dart）
+  baiduSentimentBadPct,
+  /// 百度情绪·舆情排名（爬虫百度快照，仅挂 K0；跨层副图，防未来见 crawler_baidu.dart）
+  baiduSentimentRank,
+  /// 百度情绪·新闻数（爬虫百度快照，仅挂 K0；跨层副图，防未来见 crawler_baidu.dart）
+  baiduSentimentNewsCount,
+  /// 百度股东·股东户数（爬虫百度快照，仅挂 K0；跨层副图，防未来见 crawler_baidu.dart）
+  baiduHolderCount,
+  /// 百度股东·前十大股东占比（爬虫百度快照，仅挂 K0；跨层副图，防未来见 crawler_baidu.dart）
+  baiduTop10HolderPct,
+  /// 百度股东·前十大流通占比（爬虫百度快照，仅挂 K0；跨层副图，防未来见 crawler_baidu.dart）
+  baiduTop10FloatPct,
+  /// 百度股东·流通股本占比（爬虫百度快照，仅挂 K0；跨层副图，防未来见 crawler_baidu.dart）
+  baiduFloatShareRatio,
 }
 
 /// 两融母类副图指标（2026-12-17：母类「两融」下融资净买入/融资余额占比/
@@ -486,6 +765,98 @@ extension SubIndicatorKindMargin on SubIndicatorKind {
         SubIndicatorKind.marginNetBuy => MarginField.netBuy,
         SubIndicatorKind.marginBalanceRatio => MarginField.balanceRatio,
         SubIndicatorKind.marginShortBalance => MarginField.shortBalance,
+        _ => null,
+      };
+}
+
+/// 百度副图指标（母类「百度评分/百度分析/百度资金/百度情绪/百度股东」
+/// 五组共四十项独立开关、默认全关；只挂 K0 显示层，各层级窗口都可开、
+/// 每窗本地开关互不影响，与百度价位同一模型）。
+extension SubIndicatorKindBaidu on SubIndicatorKind {
+  bool get isBaiduSub =>
+      this == SubIndicatorKind.baiduScoreSynthesis ||
+      this == SubIndicatorKind.baiduScoreTechnology ||
+      this == SubIndicatorKind.baiduScoreCapital ||
+      this == SubIndicatorKind.baiduScoreMarket ||
+      this == SubIndicatorKind.baiduScoreFinance ||
+      this == SubIndicatorKind.baiduAnalysisSynthesis ||
+      this == SubIndicatorKind.baiduAnalysisPrice ||
+      this == SubIndicatorKind.baiduAnalysisIncome ||
+      this == SubIndicatorKind.baiduAnalysisFinance ||
+      this == SubIndicatorKind.baiduAnalysisValuation ||
+      this == SubIndicatorKind.baiduAnalysisRisk ||
+      this == SubIndicatorKind.baiduAnalysisBeatPct ||
+      this == SubIndicatorKind.baiduBeta ||
+      this == SubIndicatorKind.baiduCorr ||
+      this == SubIndicatorKind.baiduVol90d ||
+      this == SubIndicatorKind.baiduVol5y ||
+      this == SubIndicatorKind.baiduFundSuperNet ||
+      this == SubIndicatorKind.baiduFundLargeNet ||
+      this == SubIndicatorKind.baiduFundMediumNet ||
+      this == SubIndicatorKind.baiduFundLittleNet ||
+      this == SubIndicatorKind.baiduFundMainNet ||
+      this == SubIndicatorKind.baiduFundMainRank ||
+      this == SubIndicatorKind.baiduFundFloatPct ||
+      this == SubIndicatorKind.baiduIndustryL1MainNet ||
+      this == SubIndicatorKind.baiduIndustryL2MainNet ||
+      this == SubIndicatorKind.baiduIndustryL2Net3d ||
+      this == SubIndicatorKind.baiduIndustryL2Net5d ||
+      this == SubIndicatorKind.baiduIndustryL2Net10d ||
+      this == SubIndicatorKind.baiduIndustryL2Net20d ||
+      this == SubIndicatorKind.baiduVoteUpRate ||
+      this == SubIndicatorKind.baiduVoteWeekRate ||
+      this == SubIndicatorKind.baiduSentimentGoodPct ||
+      this == SubIndicatorKind.baiduSentimentNeutralPct ||
+      this == SubIndicatorKind.baiduSentimentBadPct ||
+      this == SubIndicatorKind.baiduSentimentRank ||
+      this == SubIndicatorKind.baiduSentimentNewsCount ||
+      this == SubIndicatorKind.baiduHolderCount ||
+      this == SubIndicatorKind.baiduTop10HolderPct ||
+      this == SubIndicatorKind.baiduTop10FloatPct ||
+      this == SubIndicatorKind.baiduFloatShareRatio;
+
+  /// 百度副图指标 → 爬虫字段（非百度副图类返回 null）。
+  BaiduField? get baiduSubField => switch (this) {
+        SubIndicatorKind.baiduScoreSynthesis => BaiduField.scoreSynthesis,
+        SubIndicatorKind.baiduScoreTechnology => BaiduField.scoreTechnology,
+        SubIndicatorKind.baiduScoreCapital => BaiduField.scoreCapital,
+        SubIndicatorKind.baiduScoreMarket => BaiduField.scoreMarket,
+        SubIndicatorKind.baiduScoreFinance => BaiduField.scoreFinance,
+        SubIndicatorKind.baiduAnalysisSynthesis => BaiduField.analysisSynthesis,
+        SubIndicatorKind.baiduAnalysisPrice => BaiduField.analysisPrice,
+        SubIndicatorKind.baiduAnalysisIncome => BaiduField.analysisIncome,
+        SubIndicatorKind.baiduAnalysisFinance => BaiduField.analysisFinance,
+        SubIndicatorKind.baiduAnalysisValuation => BaiduField.analysisValuation,
+        SubIndicatorKind.baiduAnalysisRisk => BaiduField.analysisRisk,
+        SubIndicatorKind.baiduAnalysisBeatPct => BaiduField.analysisBeatPct,
+        SubIndicatorKind.baiduBeta => BaiduField.beta,
+        SubIndicatorKind.baiduCorr => BaiduField.corr,
+        SubIndicatorKind.baiduVol90d => BaiduField.vol90d,
+        SubIndicatorKind.baiduVol5y => BaiduField.vol5y,
+        SubIndicatorKind.baiduFundSuperNet => BaiduField.fundSuperNet,
+        SubIndicatorKind.baiduFundLargeNet => BaiduField.fundLargeNet,
+        SubIndicatorKind.baiduFundMediumNet => BaiduField.fundMediumNet,
+        SubIndicatorKind.baiduFundLittleNet => BaiduField.fundLittleNet,
+        SubIndicatorKind.baiduFundMainNet => BaiduField.fundMainNet,
+        SubIndicatorKind.baiduFundMainRank => BaiduField.fundMainRank,
+        SubIndicatorKind.baiduFundFloatPct => BaiduField.fundFloatPct,
+        SubIndicatorKind.baiduIndustryL1MainNet => BaiduField.industryL1MainNet,
+        SubIndicatorKind.baiduIndustryL2MainNet => BaiduField.industryL2MainNet,
+        SubIndicatorKind.baiduIndustryL2Net3d => BaiduField.industryL2Net3d,
+        SubIndicatorKind.baiduIndustryL2Net5d => BaiduField.industryL2Net5d,
+        SubIndicatorKind.baiduIndustryL2Net10d => BaiduField.industryL2Net10d,
+        SubIndicatorKind.baiduIndustryL2Net20d => BaiduField.industryL2Net20d,
+        SubIndicatorKind.baiduVoteUpRate => BaiduField.voteUpRate,
+        SubIndicatorKind.baiduVoteWeekRate => BaiduField.voteWeekRate,
+        SubIndicatorKind.baiduSentimentGoodPct => BaiduField.sentimentGoodPct,
+        SubIndicatorKind.baiduSentimentNeutralPct => BaiduField.sentimentNeutralPct,
+        SubIndicatorKind.baiduSentimentBadPct => BaiduField.sentimentBadPct,
+        SubIndicatorKind.baiduSentimentRank => BaiduField.sentimentRank,
+        SubIndicatorKind.baiduSentimentNewsCount => BaiduField.sentimentNewsCount,
+        SubIndicatorKind.baiduHolderCount => BaiduField.holderCount,
+        SubIndicatorKind.baiduTop10HolderPct => BaiduField.top10HolderPct,
+        SubIndicatorKind.baiduTop10FloatPct => BaiduField.top10FloatPct,
+        SubIndicatorKind.baiduFloatShareRatio => BaiduField.floatShareRatio,
         _ => null,
       };
 }
@@ -548,6 +919,51 @@ extension SubIndicatorKindMeta on SubIndicatorKind {
       case SubIndicatorKind.marginBalanceRatio:
       case SubIndicatorKind.marginShortBalance:
         return '两融';
+      case SubIndicatorKind.baiduScoreSynthesis:
+      case SubIndicatorKind.baiduScoreTechnology:
+      case SubIndicatorKind.baiduScoreCapital:
+      case SubIndicatorKind.baiduScoreMarket:
+      case SubIndicatorKind.baiduScoreFinance:
+      case SubIndicatorKind.baiduAnalysisSynthesis:
+      case SubIndicatorKind.baiduAnalysisPrice:
+      case SubIndicatorKind.baiduAnalysisIncome:
+      case SubIndicatorKind.baiduAnalysisFinance:
+      case SubIndicatorKind.baiduAnalysisValuation:
+      case SubIndicatorKind.baiduAnalysisRisk:
+      case SubIndicatorKind.baiduAnalysisBeatPct:
+        return '百度评分';
+      case SubIndicatorKind.baiduBeta:
+      case SubIndicatorKind.baiduCorr:
+      case SubIndicatorKind.baiduVol90d:
+      case SubIndicatorKind.baiduVol5y:
+        return '百度分析';
+      case SubIndicatorKind.baiduFundSuperNet:
+      case SubIndicatorKind.baiduFundLargeNet:
+      case SubIndicatorKind.baiduFundMediumNet:
+      case SubIndicatorKind.baiduFundLittleNet:
+      case SubIndicatorKind.baiduFundMainNet:
+      case SubIndicatorKind.baiduFundMainRank:
+      case SubIndicatorKind.baiduFundFloatPct:
+      case SubIndicatorKind.baiduIndustryL1MainNet:
+      case SubIndicatorKind.baiduIndustryL2MainNet:
+      case SubIndicatorKind.baiduIndustryL2Net3d:
+      case SubIndicatorKind.baiduIndustryL2Net5d:
+      case SubIndicatorKind.baiduIndustryL2Net10d:
+      case SubIndicatorKind.baiduIndustryL2Net20d:
+        return '百度资金';
+      case SubIndicatorKind.baiduVoteUpRate:
+      case SubIndicatorKind.baiduVoteWeekRate:
+      case SubIndicatorKind.baiduSentimentGoodPct:
+      case SubIndicatorKind.baiduSentimentNeutralPct:
+      case SubIndicatorKind.baiduSentimentBadPct:
+      case SubIndicatorKind.baiduSentimentRank:
+      case SubIndicatorKind.baiduSentimentNewsCount:
+        return '百度情绪';
+      case SubIndicatorKind.baiduHolderCount:
+      case SubIndicatorKind.baiduTop10HolderPct:
+      case SubIndicatorKind.baiduTop10FloatPct:
+      case SubIndicatorKind.baiduFloatShareRatio:
+        return '百度股东';
     }
   }
 
@@ -625,6 +1041,86 @@ extension SubIndicatorKindMeta on SubIndicatorKind {
         return 36;
       case SubIndicatorKind.marginShortBalance:
         return 37;
+      case SubIndicatorKind.baiduScoreSynthesis:
+        return 40;
+      case SubIndicatorKind.baiduScoreTechnology:
+        return 41;
+      case SubIndicatorKind.baiduScoreCapital:
+        return 42;
+      case SubIndicatorKind.baiduScoreMarket:
+        return 43;
+      case SubIndicatorKind.baiduScoreFinance:
+        return 44;
+      case SubIndicatorKind.baiduAnalysisSynthesis:
+        return 45;
+      case SubIndicatorKind.baiduAnalysisPrice:
+        return 46;
+      case SubIndicatorKind.baiduAnalysisIncome:
+        return 47;
+      case SubIndicatorKind.baiduAnalysisFinance:
+        return 48;
+      case SubIndicatorKind.baiduAnalysisValuation:
+        return 49;
+      case SubIndicatorKind.baiduAnalysisRisk:
+        return 50;
+      case SubIndicatorKind.baiduAnalysisBeatPct:
+        return 51;
+      case SubIndicatorKind.baiduBeta:
+        return 52;
+      case SubIndicatorKind.baiduCorr:
+        return 53;
+      case SubIndicatorKind.baiduVol90d:
+        return 54;
+      case SubIndicatorKind.baiduVol5y:
+        return 55;
+      case SubIndicatorKind.baiduFundSuperNet:
+        return 56;
+      case SubIndicatorKind.baiduFundLargeNet:
+        return 57;
+      case SubIndicatorKind.baiduFundMediumNet:
+        return 58;
+      case SubIndicatorKind.baiduFundLittleNet:
+        return 59;
+      case SubIndicatorKind.baiduFundMainNet:
+        return 60;
+      case SubIndicatorKind.baiduFundMainRank:
+        return 61;
+      case SubIndicatorKind.baiduFundFloatPct:
+        return 62;
+      case SubIndicatorKind.baiduIndustryL1MainNet:
+        return 63;
+      case SubIndicatorKind.baiduIndustryL2MainNet:
+        return 64;
+      case SubIndicatorKind.baiduIndustryL2Net3d:
+        return 65;
+      case SubIndicatorKind.baiduIndustryL2Net5d:
+        return 66;
+      case SubIndicatorKind.baiduIndustryL2Net10d:
+        return 67;
+      case SubIndicatorKind.baiduIndustryL2Net20d:
+        return 68;
+      case SubIndicatorKind.baiduVoteUpRate:
+        return 69;
+      case SubIndicatorKind.baiduVoteWeekRate:
+        return 70;
+      case SubIndicatorKind.baiduSentimentGoodPct:
+        return 71;
+      case SubIndicatorKind.baiduSentimentNeutralPct:
+        return 72;
+      case SubIndicatorKind.baiduSentimentBadPct:
+        return 73;
+      case SubIndicatorKind.baiduSentimentRank:
+        return 74;
+      case SubIndicatorKind.baiduSentimentNewsCount:
+        return 75;
+      case SubIndicatorKind.baiduHolderCount:
+        return 76;
+      case SubIndicatorKind.baiduTop10HolderPct:
+        return 77;
+      case SubIndicatorKind.baiduTop10FloatPct:
+        return 78;
+      case SubIndicatorKind.baiduFloatShareRatio:
+        return 79;
     }
   }
 }
@@ -826,6 +1322,206 @@ class SubChartIndicator {
       : kind = SubIndicatorKind.marginShortBalance,
         bsClass = null,
         diverAlgo = null;
+  /// 仅挂 K0。百度评分·综合评分。
+  const SubChartIndicator.baiduScoreSynthesis(this.kn)
+      : kind = SubIndicatorKind.baiduScoreSynthesis,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。百度评分·技术评分。
+  const SubChartIndicator.baiduScoreTechnology(this.kn)
+      : kind = SubIndicatorKind.baiduScoreTechnology,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。百度评分·资金评分。
+  const SubChartIndicator.baiduScoreCapital(this.kn)
+      : kind = SubIndicatorKind.baiduScoreCapital,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。百度评分·市场评分。
+  const SubChartIndicator.baiduScoreMarket(this.kn)
+      : kind = SubIndicatorKind.baiduScoreMarket,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。百度评分·财务评分。
+  const SubChartIndicator.baiduScoreFinance(this.kn)
+      : kind = SubIndicatorKind.baiduScoreFinance,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。百度评分·分析综合评分。
+  const SubChartIndicator.baiduAnalysisSynthesis(this.kn)
+      : kind = SubIndicatorKind.baiduAnalysisSynthesis,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。百度评分·行情评分。
+  const SubChartIndicator.baiduAnalysisPrice(this.kn)
+      : kind = SubIndicatorKind.baiduAnalysisPrice,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。百度评分·收益评分。
+  const SubChartIndicator.baiduAnalysisIncome(this.kn)
+      : kind = SubIndicatorKind.baiduAnalysisIncome,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。百度评分·财务分析评分。
+  const SubChartIndicator.baiduAnalysisFinance(this.kn)
+      : kind = SubIndicatorKind.baiduAnalysisFinance,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。百度评分·估值评分。
+  const SubChartIndicator.baiduAnalysisValuation(this.kn)
+      : kind = SubIndicatorKind.baiduAnalysisValuation,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。百度评分·风险评分。
+  const SubChartIndicator.baiduAnalysisRisk(this.kn)
+      : kind = SubIndicatorKind.baiduAnalysisRisk,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。百度评分·打败占比。
+  const SubChartIndicator.baiduAnalysisBeatPct(this.kn)
+      : kind = SubIndicatorKind.baiduAnalysisBeatPct,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。百度分析·Beta。
+  const SubChartIndicator.baiduBeta(this.kn)
+      : kind = SubIndicatorKind.baiduBeta,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。百度分析·相关性。
+  const SubChartIndicator.baiduCorr(this.kn)
+      : kind = SubIndicatorKind.baiduCorr,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。百度分析·90日波动率。
+  const SubChartIndicator.baiduVol90d(this.kn)
+      : kind = SubIndicatorKind.baiduVol90d,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。百度分析·5年波动率。
+  const SubChartIndicator.baiduVol5y(this.kn)
+      : kind = SubIndicatorKind.baiduVol5y,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。百度资金·超大单净额。
+  const SubChartIndicator.baiduFundSuperNet(this.kn)
+      : kind = SubIndicatorKind.baiduFundSuperNet,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。百度资金·大单净额。
+  const SubChartIndicator.baiduFundLargeNet(this.kn)
+      : kind = SubIndicatorKind.baiduFundLargeNet,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。百度资金·中单净额。
+  const SubChartIndicator.baiduFundMediumNet(this.kn)
+      : kind = SubIndicatorKind.baiduFundMediumNet,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。百度资金·小单净额。
+  const SubChartIndicator.baiduFundLittleNet(this.kn)
+      : kind = SubIndicatorKind.baiduFundLittleNet,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。百度资金·主力净额。
+  const SubChartIndicator.baiduFundMainNet(this.kn)
+      : kind = SubIndicatorKind.baiduFundMainNet,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。百度资金·主力排名。
+  const SubChartIndicator.baiduFundMainRank(this.kn)
+      : kind = SubIndicatorKind.baiduFundMainRank,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。百度资金·主力占流通市值。
+  const SubChartIndicator.baiduFundFloatPct(this.kn)
+      : kind = SubIndicatorKind.baiduFundFloatPct,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。百度资金·一级行业主力净额。
+  const SubChartIndicator.baiduIndustryL1MainNet(this.kn)
+      : kind = SubIndicatorKind.baiduIndustryL1MainNet,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。百度资金·二级行业主力净额。
+  const SubChartIndicator.baiduIndustryL2MainNet(this.kn)
+      : kind = SubIndicatorKind.baiduIndustryL2MainNet,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。百度资金·二级行业3日净额。
+  const SubChartIndicator.baiduIndustryL2Net3d(this.kn)
+      : kind = SubIndicatorKind.baiduIndustryL2Net3d,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。百度资金·二级行业5日净额。
+  const SubChartIndicator.baiduIndustryL2Net5d(this.kn)
+      : kind = SubIndicatorKind.baiduIndustryL2Net5d,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。百度资金·二级行业10日净额。
+  const SubChartIndicator.baiduIndustryL2Net10d(this.kn)
+      : kind = SubIndicatorKind.baiduIndustryL2Net10d,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。百度资金·二级行业20日净额。
+  const SubChartIndicator.baiduIndustryL2Net20d(this.kn)
+      : kind = SubIndicatorKind.baiduIndustryL2Net20d,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。百度情绪·看涨率。
+  const SubChartIndicator.baiduVoteUpRate(this.kn)
+      : kind = SubIndicatorKind.baiduVoteUpRate,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。百度情绪·周看涨率。
+  const SubChartIndicator.baiduVoteWeekRate(this.kn)
+      : kind = SubIndicatorKind.baiduVoteWeekRate,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。百度情绪·舆情好占比。
+  const SubChartIndicator.baiduSentimentGoodPct(this.kn)
+      : kind = SubIndicatorKind.baiduSentimentGoodPct,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。百度情绪·舆情中占比。
+  const SubChartIndicator.baiduSentimentNeutralPct(this.kn)
+      : kind = SubIndicatorKind.baiduSentimentNeutralPct,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。百度情绪·舆情差占比。
+  const SubChartIndicator.baiduSentimentBadPct(this.kn)
+      : kind = SubIndicatorKind.baiduSentimentBadPct,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。百度情绪·舆情排名。
+  const SubChartIndicator.baiduSentimentRank(this.kn)
+      : kind = SubIndicatorKind.baiduSentimentRank,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。百度情绪·新闻数。
+  const SubChartIndicator.baiduSentimentNewsCount(this.kn)
+      : kind = SubIndicatorKind.baiduSentimentNewsCount,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。百度股东·股东户数。
+  const SubChartIndicator.baiduHolderCount(this.kn)
+      : kind = SubIndicatorKind.baiduHolderCount,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。百度股东·前十大股东占比。
+  const SubChartIndicator.baiduTop10HolderPct(this.kn)
+      : kind = SubIndicatorKind.baiduTop10HolderPct,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。百度股东·前十大流通占比。
+  const SubChartIndicator.baiduTop10FloatPct(this.kn)
+      : kind = SubIndicatorKind.baiduTop10FloatPct,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。百度股东·流通股本占比。
+  const SubChartIndicator.baiduFloatShareRatio(this.kn)
+      : kind = SubIndicatorKind.baiduFloatShareRatio,
+        bsClass = null,
+        diverAlgo = null;
 
   String get label {
     switch (kind) {
@@ -904,6 +1600,86 @@ class SubChartIndicator {
         return '融资余额占比';
       case SubIndicatorKind.marginShortBalance:
         return '融券余额';
+      case SubIndicatorKind.baiduScoreSynthesis:
+        return '综合评分';
+      case SubIndicatorKind.baiduScoreTechnology:
+        return '技术评分';
+      case SubIndicatorKind.baiduScoreCapital:
+        return '资金评分';
+      case SubIndicatorKind.baiduScoreMarket:
+        return '市场评分';
+      case SubIndicatorKind.baiduScoreFinance:
+        return '财务评分';
+      case SubIndicatorKind.baiduAnalysisSynthesis:
+        return '分析综合评分';
+      case SubIndicatorKind.baiduAnalysisPrice:
+        return '行情评分';
+      case SubIndicatorKind.baiduAnalysisIncome:
+        return '收益评分';
+      case SubIndicatorKind.baiduAnalysisFinance:
+        return '财务分析评分';
+      case SubIndicatorKind.baiduAnalysisValuation:
+        return '估值评分';
+      case SubIndicatorKind.baiduAnalysisRisk:
+        return '风险评分';
+      case SubIndicatorKind.baiduAnalysisBeatPct:
+        return '打败占比';
+      case SubIndicatorKind.baiduBeta:
+        return 'Beta';
+      case SubIndicatorKind.baiduCorr:
+        return '相关性';
+      case SubIndicatorKind.baiduVol90d:
+        return '90日波动率';
+      case SubIndicatorKind.baiduVol5y:
+        return '5年波动率';
+      case SubIndicatorKind.baiduFundSuperNet:
+        return '超大单净额';
+      case SubIndicatorKind.baiduFundLargeNet:
+        return '大单净额';
+      case SubIndicatorKind.baiduFundMediumNet:
+        return '中单净额';
+      case SubIndicatorKind.baiduFundLittleNet:
+        return '小单净额';
+      case SubIndicatorKind.baiduFundMainNet:
+        return '主力净额';
+      case SubIndicatorKind.baiduFundMainRank:
+        return '主力排名';
+      case SubIndicatorKind.baiduFundFloatPct:
+        return '主力占流通市值';
+      case SubIndicatorKind.baiduIndustryL1MainNet:
+        return '一级行业主力净额';
+      case SubIndicatorKind.baiduIndustryL2MainNet:
+        return '二级行业主力净额';
+      case SubIndicatorKind.baiduIndustryL2Net3d:
+        return '二级行业3日净额';
+      case SubIndicatorKind.baiduIndustryL2Net5d:
+        return '二级行业5日净额';
+      case SubIndicatorKind.baiduIndustryL2Net10d:
+        return '二级行业10日净额';
+      case SubIndicatorKind.baiduIndustryL2Net20d:
+        return '二级行业20日净额';
+      case SubIndicatorKind.baiduVoteUpRate:
+        return '看涨率';
+      case SubIndicatorKind.baiduVoteWeekRate:
+        return '周看涨率';
+      case SubIndicatorKind.baiduSentimentGoodPct:
+        return '舆情好占比';
+      case SubIndicatorKind.baiduSentimentNeutralPct:
+        return '舆情中占比';
+      case SubIndicatorKind.baiduSentimentBadPct:
+        return '舆情差占比';
+      case SubIndicatorKind.baiduSentimentRank:
+        return '舆情排名';
+      case SubIndicatorKind.baiduSentimentNewsCount:
+        return '新闻数';
+      case SubIndicatorKind.baiduHolderCount:
+        return '股东户数';
+      case SubIndicatorKind.baiduTop10HolderPct:
+        return '前十大股东占比';
+      case SubIndicatorKind.baiduTop10FloatPct:
+        return '前十大流通占比';
+      case SubIndicatorKind.baiduFloatShareRatio:
+        return '流通股本占比';
     }
   }
 
@@ -1037,6 +1813,21 @@ List<MainChartIndicator> buildMainIndicatorCatalog(int maxKn) {
   out.add(const MainChartIndicator.baiduLongResistance(0));
   out.add(const MainChartIndicator.baiduStopLossBull(0));
   out.add(const MainChartIndicator.baiduStopLossBear(0));
+  // 龙虎榜母类（涨幅偏离/跌幅偏离/振幅/换手率/其他）：只挂 K0
+  //（爬虫数据按代码读；无 CSV 的股票不画），默认不勾。
+  out.add(const MainChartIndicator.billboardRise(0));
+  out.add(const MainChartIndicator.billboardFall(0));
+  out.add(const MainChartIndicator.billboardAmplitude(0));
+  out.add(const MainChartIndicator.billboardTurnover(0));
+  out.add(const MainChartIndicator.billboardOther(0));
+  // 百度目标价三项 + 技术事件四类（母类「百度」）：只挂 K0，默认不勾。
+  out.add(const MainChartIndicator.baiduTargetAvg(0));
+  out.add(const MainChartIndicator.baiduTargetMax(0));
+  out.add(const MainChartIndicator.baiduTargetMin(0));
+  out.add(const MainChartIndicator.baiduEventClassic(0));
+  out.add(const MainChartIndicator.baiduEventCandlestick(0));
+  out.add(const MainChartIndicator.baiduEventIndicator(0));
+  out.add(const MainChartIndicator.baiduEventOscillator(0));
   // 回归通道（父层连线绑定：只画最新一段并外推到 asOf；归「延伸」组，与中枢同号 d=0→K0）
   for (var d = 0; d <= maxKn; d++) {
     out.add(MainChartIndicator.regressionChannel(d));
@@ -1154,6 +1945,47 @@ List<SubChartIndicator> buildSubIndicatorCatalog(
   out.add(const SubChartIndicator.marginNetBuy(0));
   out.add(const SubChartIndicator.marginBalanceRatio(0));
   out.add(const SubChartIndicator.marginShortBalance(0));
+  // 百度副图五母类四十项（评分/分析/资金/情绪/股东）：只挂 K0，默认不勾。
+  out.add(const SubChartIndicator.baiduScoreSynthesis(0));
+  out.add(const SubChartIndicator.baiduScoreTechnology(0));
+  out.add(const SubChartIndicator.baiduScoreCapital(0));
+  out.add(const SubChartIndicator.baiduScoreMarket(0));
+  out.add(const SubChartIndicator.baiduScoreFinance(0));
+  out.add(const SubChartIndicator.baiduAnalysisSynthesis(0));
+  out.add(const SubChartIndicator.baiduAnalysisPrice(0));
+  out.add(const SubChartIndicator.baiduAnalysisIncome(0));
+  out.add(const SubChartIndicator.baiduAnalysisFinance(0));
+  out.add(const SubChartIndicator.baiduAnalysisValuation(0));
+  out.add(const SubChartIndicator.baiduAnalysisRisk(0));
+  out.add(const SubChartIndicator.baiduAnalysisBeatPct(0));
+  out.add(const SubChartIndicator.baiduBeta(0));
+  out.add(const SubChartIndicator.baiduCorr(0));
+  out.add(const SubChartIndicator.baiduVol90d(0));
+  out.add(const SubChartIndicator.baiduVol5y(0));
+  out.add(const SubChartIndicator.baiduFundSuperNet(0));
+  out.add(const SubChartIndicator.baiduFundLargeNet(0));
+  out.add(const SubChartIndicator.baiduFundMediumNet(0));
+  out.add(const SubChartIndicator.baiduFundLittleNet(0));
+  out.add(const SubChartIndicator.baiduFundMainNet(0));
+  out.add(const SubChartIndicator.baiduFundMainRank(0));
+  out.add(const SubChartIndicator.baiduFundFloatPct(0));
+  out.add(const SubChartIndicator.baiduIndustryL1MainNet(0));
+  out.add(const SubChartIndicator.baiduIndustryL2MainNet(0));
+  out.add(const SubChartIndicator.baiduIndustryL2Net3d(0));
+  out.add(const SubChartIndicator.baiduIndustryL2Net5d(0));
+  out.add(const SubChartIndicator.baiduIndustryL2Net10d(0));
+  out.add(const SubChartIndicator.baiduIndustryL2Net20d(0));
+  out.add(const SubChartIndicator.baiduVoteUpRate(0));
+  out.add(const SubChartIndicator.baiduVoteWeekRate(0));
+  out.add(const SubChartIndicator.baiduSentimentGoodPct(0));
+  out.add(const SubChartIndicator.baiduSentimentNeutralPct(0));
+  out.add(const SubChartIndicator.baiduSentimentBadPct(0));
+  out.add(const SubChartIndicator.baiduSentimentRank(0));
+  out.add(const SubChartIndicator.baiduSentimentNewsCount(0));
+  out.add(const SubChartIndicator.baiduHolderCount(0));
+  out.add(const SubChartIndicator.baiduTop10HolderPct(0));
+  out.add(const SubChartIndicator.baiduTop10FloatPct(0));
+  out.add(const SubChartIndicator.baiduFloatShareRatio(0));
   return out;
 }
 
@@ -1167,6 +1999,15 @@ const List<MainChartIndicator> baiduMainIndicators = <MainChartIndicator>[
   MainChartIndicator.baiduStopLossBear(0),
 ];
 
+/// 龙虎榜母类五项主图指标（只挂 K0 显示层；跨层事件标记）。
+const List<MainChartIndicator> billboardMainIndicators = <MainChartIndicator>[
+  MainChartIndicator.billboardRise(0),
+  MainChartIndicator.billboardFall(0),
+  MainChartIndicator.billboardAmplitude(0),
+  MainChartIndicator.billboardTurnover(0),
+  MainChartIndicator.billboardOther(0),
+];
+
 /// 两融母类三项副图指标（只挂 K0 显示层；跨层副图）。
 const List<SubChartIndicator> marginSubIndicators = <SubChartIndicator>[
   SubChartIndicator.marginNetBuy(0),
@@ -1174,10 +2015,74 @@ const List<SubChartIndicator> marginSubIndicators = <SubChartIndicator>[
   SubChartIndicator.marginShortBalance(0),
 ];
 
+
+/// 百度目标价三项主图指标（只挂 K0 显示层；跨层价格标记）。
+const List<MainChartIndicator> baiduTargetMainIndicators =
+    <MainChartIndicator>[
+  MainChartIndicator.baiduTargetAvg(0),
+  MainChartIndicator.baiduTargetMax(0),
+  MainChartIndicator.baiduTargetMin(0),
+];
+
+/// 百度技术事件四类主图指标（只挂 K0 显示层；跨层事件标记）。
+const List<MainChartIndicator> baiduEventMainIndicators =
+    <MainChartIndicator>[
+  MainChartIndicator.baiduEventClassic(0),
+  MainChartIndicator.baiduEventCandlestick(0),
+  MainChartIndicator.baiduEventIndicator(0),
+  MainChartIndicator.baiduEventOscillator(0),
+];
+
+/// 百度副图五母类四十项指标（只挂 K0 显示层；跨层副图）。
+const List<SubChartIndicator> baiduSubIndicators = <SubChartIndicator>[
+  SubChartIndicator.baiduScoreSynthesis(0),
+  SubChartIndicator.baiduScoreTechnology(0),
+  SubChartIndicator.baiduScoreCapital(0),
+  SubChartIndicator.baiduScoreMarket(0),
+  SubChartIndicator.baiduScoreFinance(0),
+  SubChartIndicator.baiduAnalysisSynthesis(0),
+  SubChartIndicator.baiduAnalysisPrice(0),
+  SubChartIndicator.baiduAnalysisIncome(0),
+  SubChartIndicator.baiduAnalysisFinance(0),
+  SubChartIndicator.baiduAnalysisValuation(0),
+  SubChartIndicator.baiduAnalysisRisk(0),
+  SubChartIndicator.baiduAnalysisBeatPct(0),
+  SubChartIndicator.baiduBeta(0),
+  SubChartIndicator.baiduCorr(0),
+  SubChartIndicator.baiduVol90d(0),
+  SubChartIndicator.baiduVol5y(0),
+  SubChartIndicator.baiduFundSuperNet(0),
+  SubChartIndicator.baiduFundLargeNet(0),
+  SubChartIndicator.baiduFundMediumNet(0),
+  SubChartIndicator.baiduFundLittleNet(0),
+  SubChartIndicator.baiduFundMainNet(0),
+  SubChartIndicator.baiduFundMainRank(0),
+  SubChartIndicator.baiduFundFloatPct(0),
+  SubChartIndicator.baiduIndustryL1MainNet(0),
+  SubChartIndicator.baiduIndustryL2MainNet(0),
+  SubChartIndicator.baiduIndustryL2Net3d(0),
+  SubChartIndicator.baiduIndustryL2Net5d(0),
+  SubChartIndicator.baiduIndustryL2Net10d(0),
+  SubChartIndicator.baiduIndustryL2Net20d(0),
+  SubChartIndicator.baiduVoteUpRate(0),
+  SubChartIndicator.baiduVoteWeekRate(0),
+  SubChartIndicator.baiduSentimentGoodPct(0),
+  SubChartIndicator.baiduSentimentNeutralPct(0),
+  SubChartIndicator.baiduSentimentBadPct(0),
+  SubChartIndicator.baiduSentimentRank(0),
+  SubChartIndicator.baiduSentimentNewsCount(0),
+  SubChartIndicator.baiduHolderCount(0),
+  SubChartIndicator.baiduTop10HolderPct(0),
+  SubChartIndicator.baiduTop10FloatPct(0),
+  SubChartIndicator.baiduFloatShareRatio(0),
+];
+
 /// 顶部指标名称条 / 图例排序用的「有效层级」：
-/// 分窗某层窗口里百度六项并入本层显示，不再按 K0 层排到本层指标之前。
+/// 分窗某层窗口里百度六项/龙虎榜五项并入本层显示，不再按 K0 层排到本层指标之前。
 int mainIndicatorPanelLevel(MainChartIndicator e, {int? windowLevel}) =>
-    windowLevel != null && e.kind.isBaiduLevel ? windowLevel : e.displayLevel;
+    windowLevel != null && (e.kind.isBaiduLocal || e.kind.isBillboard)
+        ? windowLevel
+        : e.displayLevel;
 
 /// 与选择面板从上到下完全一致的排序：层级 → 母类(categoryOrder) → 层内序。
 /// 顶部指标名称条（传 windowLevel=本窗层级）与顶栏图例分组共用这一份口径。
@@ -1228,6 +2133,9 @@ List<MainChartIndicator> mainIndicatorsForLevel(
       const MainChartIndicator.costMa(0),
       const MainChartIndicator.chipHistogram(0),
       ...baiduMainIndicators,
+      ...baiduTargetMainIndicators,
+      ...baiduEventMainIndicators,
+      ...billboardMainIndicators,
     ],
   ];
   return candidates.where(allow.contains).toList();
@@ -1287,6 +2195,7 @@ List<SubChartIndicator> subIndicatorsForLevel(
     candidates.add(const SubChartIndicator.sideways(0));
     candidates.add(const SubChartIndicator.ninetyThree(0));
     candidates.addAll(marginSubIndicators);
+    candidates.addAll(baiduSubIndicators);
   }
   return candidates.where(allow.contains).toList();
 }
@@ -1369,6 +2278,15 @@ Set<MainChartIndicator> drawnMainIndicatorsForLevel({
   for (final b in baiduMainIndicators) {
     if (selected.contains(b) && !muted.contains(b)) out.add(b);
   }
+  // 龙虎榜母类五项是事件标记、与层级无关：同百度（分窗 selected 已由
+  // 调用方换成本窗本地开启集，见 kline_chart _effectiveSelectedMains）。
+  for (final b in billboardMainIndicators) {
+    if (selected.contains(b) && !muted.contains(b)) out.add(b);
+  }
+  // 百度目标价三项 + 技术事件四类同百度价位：跨层标记，各窗按本地集画。
+  for (final b in [...baiduTargetMainIndicators, ...baiduEventMainIndicators]) {
+    if (selected.contains(b) && !muted.contains(b)) out.add(b);
+  }
   final own = MainChartIndicator.kn(level);
   // 兜底只防「没勾选导致整窗没有 K 线」；用户在本窗点掉（静音）本层 Kn 时必须尊重，
   // 与单图 `showK0`（未含 kn(0) 就不画）同口径（2026-12-07 用户明确 · 全层同构）。
@@ -1379,18 +2297,21 @@ Set<MainChartIndicator> drawnMainIndicatorsForLevel({
 /// 分窗单窗实际绘制的副图指标：只画本层已勾选项，没勾就留空。
 ///
 /// 分窗不再默认补一根该层量柱（副图带高度仍由 `forceSubPane` 保证一致）。
-/// 两融三项是跨层副图（只挂 K0）：分窗改取本窗本地开启集 [localMarginOn]
-/// （默认全关、各窗独立，与百度母类同一模型），不看全局勾选集里的两融项。
+/// 两融三项与百度副图四十项是跨层副图（只挂 K0）：分窗改取本窗本地
+/// 开启集 [localMarginOn]/[localBaiduOn]（默认全关、各窗独立，与百度
+/// 母类同一模型），不看全局勾选集里的该两类项。
 Set<SubChartIndicator> drawnSubIndicatorsForLevel({
   required int level,
   required Set<SubChartIndicator> selected,
   required Set<SubChartIndicator> muted,
   Set<SubChartIndicator> localMarginOn = const {},
+  Set<SubChartIndicator> localBaiduOn = const {},
 }) {
   return <SubChartIndicator>{
-    ...selected.where(
-        (e) => e.displayLevel == level && !e.kind.isMargin),
+    ...selected.where((e) =>
+        e.displayLevel == level && !e.kind.isMargin && !e.kind.isBaiduSub),
     ...localMarginOn.where((e) => e.kind.isMargin),
+    ...localBaiduOn.where((e) => e.kind.isBaiduSub),
   }.difference(muted);
 }
 
@@ -1410,6 +2331,22 @@ bool isDefaultDrawnMain(MainChartIndicator e) {
     case MainIndicatorKind.baiduStopLossBull:
     case MainIndicatorKind.baiduStopLossBear:
       // 百度母类六项默认关闭（2026-12-17 用户明确）：需在指标面板手动勾选。
+      return false;
+    case MainIndicatorKind.billboardRise:
+    case MainIndicatorKind.billboardFall:
+    case MainIndicatorKind.billboardAmplitude:
+    case MainIndicatorKind.billboardTurnover:
+    case MainIndicatorKind.billboardOther:
+      // 龙虎榜母类五项默认关闭（与百度母类同口径）：需在指标面板手动勾选。
+      return false;
+    case MainIndicatorKind.baiduTargetAvg:
+    case MainIndicatorKind.baiduTargetMax:
+    case MainIndicatorKind.baiduTargetMin:
+    case MainIndicatorKind.baiduEventClassic:
+    case MainIndicatorKind.baiduEventCandlestick:
+    case MainIndicatorKind.baiduEventIndicator:
+    case MainIndicatorKind.baiduEventOscillator:
+      // 百度目标价三项 + 技术事件四类默认关闭（与百度价位同口径）。
       return false;
     case MainIndicatorKind.fxTripleParallel:
     case MainIndicatorKind.fxQuadPair:
@@ -1475,7 +2412,47 @@ bool isDefaultDrawnSub(SubChartIndicator e) {
     case SubIndicatorKind.marginNetBuy:
     case SubIndicatorKind.marginBalanceRatio:
     case SubIndicatorKind.marginShortBalance:
-      // 两融三项默认关闭（与百度母类同口径）：需在指标面板手动勾选。
+    case SubIndicatorKind.baiduScoreSynthesis:
+    case SubIndicatorKind.baiduScoreTechnology:
+    case SubIndicatorKind.baiduScoreCapital:
+    case SubIndicatorKind.baiduScoreMarket:
+    case SubIndicatorKind.baiduScoreFinance:
+    case SubIndicatorKind.baiduAnalysisSynthesis:
+    case SubIndicatorKind.baiduAnalysisPrice:
+    case SubIndicatorKind.baiduAnalysisIncome:
+    case SubIndicatorKind.baiduAnalysisFinance:
+    case SubIndicatorKind.baiduAnalysisValuation:
+    case SubIndicatorKind.baiduAnalysisRisk:
+    case SubIndicatorKind.baiduAnalysisBeatPct:
+    case SubIndicatorKind.baiduBeta:
+    case SubIndicatorKind.baiduCorr:
+    case SubIndicatorKind.baiduVol90d:
+    case SubIndicatorKind.baiduVol5y:
+    case SubIndicatorKind.baiduFundSuperNet:
+    case SubIndicatorKind.baiduFundLargeNet:
+    case SubIndicatorKind.baiduFundMediumNet:
+    case SubIndicatorKind.baiduFundLittleNet:
+    case SubIndicatorKind.baiduFundMainNet:
+    case SubIndicatorKind.baiduFundMainRank:
+    case SubIndicatorKind.baiduFundFloatPct:
+    case SubIndicatorKind.baiduIndustryL1MainNet:
+    case SubIndicatorKind.baiduIndustryL2MainNet:
+    case SubIndicatorKind.baiduIndustryL2Net3d:
+    case SubIndicatorKind.baiduIndustryL2Net5d:
+    case SubIndicatorKind.baiduIndustryL2Net10d:
+    case SubIndicatorKind.baiduIndustryL2Net20d:
+    case SubIndicatorKind.baiduVoteUpRate:
+    case SubIndicatorKind.baiduVoteWeekRate:
+    case SubIndicatorKind.baiduSentimentGoodPct:
+    case SubIndicatorKind.baiduSentimentNeutralPct:
+    case SubIndicatorKind.baiduSentimentBadPct:
+    case SubIndicatorKind.baiduSentimentRank:
+    case SubIndicatorKind.baiduSentimentNewsCount:
+    case SubIndicatorKind.baiduHolderCount:
+    case SubIndicatorKind.baiduTop10HolderPct:
+    case SubIndicatorKind.baiduTop10FloatPct:
+    case SubIndicatorKind.baiduFloatShareRatio:
+      // 两融三项 + 百度副图四十项默认关闭（与百度母类同口径）。
       return false;
   }
 }

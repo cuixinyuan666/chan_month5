@@ -132,6 +132,8 @@ import 'settings/default_quote_store.dart';
 import 'data/kline_cache_store.dart';
 import 'data/crawler_levels.dart';
 import 'data/crawler_margin.dart';
+import 'data/crawler_billboard.dart';
+import 'data/crawler_baidu.dart';
 import 'package:chan_kline/theme/theme_rebuild_scope.dart';
 
 const _robotVerifyDefine = bool.fromEnvironment('ROBOT_VERIFY');
@@ -501,6 +503,14 @@ class _KlineHomePageState extends State<KlineHomePage>
   /// 分窗每层级窗本地开启的两融三项（默认全关、各窗独立，不写全局勾选集；
   /// 与百度六项同一模型）。顶栏图例取各窗并集（只图形+名称）。
   final Map<int, Set<SubChartIndicator>> _splitWindowMarginOn = {};
+
+  /// 分窗每层级窗本地开启的龙虎榜五项（默认全关、各窗独立，不写全局勾选集；
+  /// 与百度六项同一模型）。顶栏图例取各窗并集（只图形+名称）。
+  final Map<int, Set<MainChartIndicator>> _splitWindowBillboardOn = {};
+
+  /// 分窗每层级窗本地开启的百度副图四十项（默认全关、各窗独立，
+  /// 不写全局勾选集；与百度价位同一模型）。顶栏图例取各窗并集。
+  final Map<int, Set<SubChartIndicator>> _splitWindowBaiduSubOn = {};
 
   /// 子窗口全屏：非空时只显示这一层，占满图表区；再点一次回到分窗网格。
   int? _splitFullscreenLevel;
@@ -2205,17 +2215,43 @@ class _KlineHomePageState extends State<KlineHomePage>
     });
   }
 
+  /// 分窗某层窗本地龙虎榜开关变更：只更新该层记录，并触发顶栏图例并集刷新。
+  void _setSplitWindowBillboard(int level, Set<MainChartIndicator> on) {
+    if (!mounted) return;
+    setState(() {
+      if (on.isEmpty) {
+        _splitWindowBillboardOn.remove(level);
+      } else {
+        _splitWindowBillboardOn[level] = Set<MainChartIndicator>.from(on);
+      }
+    });
+  }
+
+  /// 分窗某层窗本地百度副图开关变更：只更新该层记录，并触发图例并集刷新。
+  void _setSplitWindowBaiduSub(int level, Set<SubChartIndicator> on) {
+    if (!mounted) return;
+    setState(() {
+      if (on.isEmpty) {
+        _splitWindowBaiduSubOn.remove(level);
+      } else {
+        _splitWindowBaiduSubOn[level] = Set<SubChartIndicator>.from(on);
+      }
+    });
+  }
+
   /// 分窗副图勾选落地：只改分窗集合，不动单图设置。
   void _applySplitSubIndicators(Set<SubChartIndicator> v) {
     setState(() => _splitSubIndicators = ensureMacdForDivergenceArea(v));
   }
 
   /// 按当前可见层级重置分窗指标：每窗勾本层 Kn + 合并 + 连线，副图一项不勾
-  /// （百度六项、两融三项本地开关一并清掉，回到默认全关）。
+  /// （百度六项、两融三项、龙虎榜五项本地开关一并清掉，回到默认全关）。
   void _resetSplitIndicators() {
     _splitIndicatorsReady = true;
     _splitWindowBaiduOn.clear();
     _splitWindowMarginOn.clear();
+    _splitWindowBillboardOn.clear();
+    _splitWindowBaiduSubOn.clear();
     _splitMainIndicators = defaultLevelWindowMainIndicators(
       LevelWindowSettingsStore.activeLevels,
     );
@@ -2251,6 +2287,42 @@ class _KlineHomePageState extends State<KlineHomePage>
       // 分窗开着时同步到分窗集合，Agent API 才能看到指标变化。
       if (LevelWindowSettingsStore.enabled) {
         _applySplitMainIndicators(resolved.main);
+        // 分窗时龙虎榜五项走各窗本地开关（不读全局集）：Agent API 显式
+        // 给出龙虎榜项时，把每层窗本地集设为这批项，截图/自动化才开得
+        // 起来（与两融同一通道；百度六项暂无此通道，见 lessons 37）。
+        // 分窗时百度母类十三项（价位/目标价/技术事件）走各窗本地开关：
+        // Agent API 显式给出百度项时，把每层窗本地集设为这批项。
+        if (mainLabels.any((l) => [
+              ...baiduMainIndicators,
+              ...baiduTargetMainIndicators,
+              ...baiduEventMainIndicators,
+            ].any((e) => e.label == l))) {
+          final baiduOn =
+              resolved.main.where((e) => e.kind.isBaiduLocal).toSet();
+          setState(() {
+            for (final lv in LevelWindowSettingsStore.activeLevels) {
+              if (baiduOn.isEmpty) {
+                _splitWindowBaiduOn.remove(lv);
+              } else {
+                _splitWindowBaiduOn[lv] = baiduOn;
+              }
+            }
+          });
+        }
+        if (mainLabels.any(
+            (l) => billboardMainIndicators.any((e) => e.label == l))) {
+          final billboardOn =
+              resolved.main.where((e) => e.kind.isBillboard).toSet();
+          setState(() {
+            for (final lv in LevelWindowSettingsStore.activeLevels) {
+              if (billboardOn.isEmpty) {
+                _splitWindowBillboardOn.remove(lv);
+              } else {
+                _splitWindowBillboardOn[lv] = billboardOn;
+              }
+            }
+          });
+        }
       }
       changed.add('主图 ${resolved.main.length} 项');
     }
@@ -2261,6 +2333,22 @@ class _KlineHomePageState extends State<KlineHomePage>
         // 分窗时两融三项走各窗本地开关（不读全局集）：Agent API 显式给出
         // 两融项时，把每层窗本地集设为这批项，截图/自动化才开得起来
         // （百度六项暂无此通道，见 lessons 37 已知缺口）。
+        // 分窗时百度副图四十项走各窗本地开关：Agent API 显式给出时
+        // 把每层窗本地集设为这批项（与两融同一通道）。
+        if (subLabels
+            .any((l) => baiduSubIndicators.any((e) => e.label == l))) {
+          final baiduSubOn =
+              resolved.sub.where((e) => e.kind.isBaiduSub).toSet();
+          setState(() {
+            for (final lv in LevelWindowSettingsStore.activeLevels) {
+              if (baiduSubOn.isEmpty) {
+                _splitWindowBaiduSubOn.remove(lv);
+              } else {
+                _splitWindowBaiduSubOn[lv] = baiduSubOn;
+              }
+            }
+          });
+        }
         if (subLabels.any(
             (l) => marginSubIndicators.any((e) => e.label == l))) {
           final marginOn =
@@ -5278,12 +5366,14 @@ class _KlineHomePageState extends State<KlineHomePage>
         singleMains: _mainIndicators,
         splitMains: _splitMainIndicators,
         splitWindowBaiduOn: _splitWindowBaiduOn.values,
+        splitWindowBillboardOn: _splitWindowBillboardOn.values,
       ),
       subs: captionLegendSubs(
         splitActive: _splitActive,
         singleSubs: _sessionSubIndicators,
         splitSubs: _sessionSplitSubIndicators,
         splitWindowMarginOn: _splitWindowMarginOn.values,
+        splitWindowBaiduSubOn: _splitWindowBaiduSubOn.values,
       ),
       mathConfig: _mathIndicatorConfig,
       stepRhythmByKn: _stepFreeze.stepRhythmHistoryByKn,
@@ -6877,6 +6967,11 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
       chipOnlyMode: _chipOnlyMode,
       baiduLevels: CrawlerLevelsStore.load(_dataRoot, _selectedCode ?? ''),
       marginRows: CrawlerMarginStore.load(_dataRoot, _selectedCode ?? ''),
+      billboardRows: CrawlerBillboardStore.load(_dataRoot, _selectedCode ?? ''),
+      baiduSeries:
+          CrawlerBaiduStore.load(_dataRoot, _selectedCode ?? '').series,
+      baiduEvents:
+          CrawlerBaiduStore.load(_dataRoot, _selectedCode ?? '').events,
       // 筹码 / 笔数分布只在主窗生效：其余窗各自可操作，但不需要重复一份浮层。
       chipConfig: primary ? _sessionChipConfig : const ChipConfig(),
       tickDistConfig: primary ? _sessionTickDistConfig : const TickDistConfig(),
@@ -6912,6 +7007,16 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
           split ? (_splitWindowMarginOn[level] ?? const <SubChartIndicator>{}) : null,
       onLocalMarginChanged:
           split ? (on) => _setSplitWindowMargin(level, on) : null,
+      localBillboardOn: split
+          ? (_splitWindowBillboardOn[level] ?? const <MainChartIndicator>{})
+          : null,
+      onLocalBillboardChanged:
+          split ? (on) => _setSplitWindowBillboard(level, on) : null,
+      localBaiduSubOn: split
+          ? (_splitWindowBaiduSubOn[level] ?? const <SubChartIndicator>{})
+          : null,
+      onLocalBaiduSubChanged:
+          split ? (on) => _setSplitWindowBaiduSub(level, on) : null,
       subIndicators: split ? _sessionSplitSubIndicators : _sessionSubIndicators,
       onSubIndicatorsChanged:
           split ? _applySplitSubIndicators : _applySubIndicators,
@@ -7846,6 +7951,8 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
     if (!v) {
       _splitWindowBaiduOn.clear();
       _splitWindowMarginOn.clear();
+      _splitWindowBillboardOn.clear();
+      _splitWindowBaiduSubOn.clear();
     }
     // 重新开分窗时副图胶囊条从头量起，避免沿用上一次运行的高占位。
     _chartSync.resetSubChipBand();

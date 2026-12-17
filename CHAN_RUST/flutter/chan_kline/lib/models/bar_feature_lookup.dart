@@ -41,6 +41,8 @@ import 'math_indicator_config.dart';
 import 'zs_frame.dart';
 import '../data/crawler_levels.dart';
 import '../data/crawler_margin.dart';
+import '../data/crawler_billboard.dart';
+import '../data/crawler_baidu.dart';
 
 /// 节奏名 "0-1" → 1、"1-0" → 10（ML 数值；tooltip 仍用原 label）
 int _stepRhythmLabelToInt(String? label) {
@@ -167,6 +169,133 @@ List<CrosshairTooltipRow> marginCrosshairTooltipRows({
           CrosshairTooltipRow.boxNum(texts[f]),
         ),
   ];
+}
+
+/// 十字信息里的龙虎榜读数行（与百度/两融同口径：纳入十字信息、与开关解耦）。
+/// 取当前十字所在根及之前最近一条已生效事件（日期/类型/净额）；
+/// 生效日前无事件返回空表（防未来管读数，不偷看 T 日盘后才公布的事件）。
+List<CrosshairTooltipRow> billboardCrosshairTooltipRows({
+  required List<BillboardRow> rows,
+  required List<DateTime> barDates,
+  required int barIdx,
+}) {
+  if (rows.isEmpty || barDates.isEmpty || barIdx < 0) return const [];
+  final e = billboardLatestEventAtBar(rows, barDates, barIdx);
+  if (e == null) return const [];
+  final d = e.tradeDate;
+  final date =
+      '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+  return [
+    CrosshairTooltipRow.kv(
+      '龙虎榜',
+      CrosshairTooltipRow.boxNum(
+        '$date ${e.category.label} ${billboardNetText(e.netAmt)}',
+      ),
+    ),
+  ];
+}
+
+/// 十字信息里的百度全部指标读数行（目标价/评分/分析/资金/情绪/股东/
+/// 技术事件，与百度价位同口径：纳入十字信息、与开关解耦）。
+/// 43 字段按组汇总成行（组内字段以空格分隔），无已生效快照的组不占行；
+/// 每字段取当前十字所在根及之前最近一行已生效快照（防未来管读数）。
+List<CrosshairTooltipRow> baiduAllCrosshairTooltipRows({
+  required List<BaiduSeriesRow> series,
+  required List<BaiduEventRow> events,
+  required List<DateTime> barDates,
+  required int barIdx,
+}) {
+  if (barDates.isEmpty || barIdx < 0) return const [];
+  if (series.isEmpty && events.isEmpty) return const [];
+  final texts = baiduValueTextsAtBar(series, barDates, barIdx);
+  String? group(List<BaiduField> fields) {
+    final parts = [
+      for (final f in fields)
+        if (texts[f] != null) '${f.label}${texts[f]}',
+    ];
+    return parts.isEmpty ? null : parts.join(' ');
+  }
+
+  final rows = <CrosshairTooltipRow>[];
+  void add(String label, String? value) {
+    if (value != null) {
+      rows.add(CrosshairTooltipRow.kv(
+        label,
+        CrosshairTooltipRow.boxNumInString(value),
+      ));
+    }
+  }
+
+  add('百度目标价', group(const [
+    BaiduField.targetAvg,
+    BaiduField.targetMax,
+    BaiduField.targetMin,
+  ]));
+  add('百度评分', group(const [
+    BaiduField.scoreSynthesis,
+    BaiduField.scoreTechnology,
+    BaiduField.scoreCapital,
+    BaiduField.scoreMarket,
+    BaiduField.scoreFinance,
+  ]));
+  add('百度分析评分', group(const [
+    BaiduField.analysisSynthesis,
+    BaiduField.analysisPrice,
+    BaiduField.analysisIncome,
+    BaiduField.analysisFinance,
+    BaiduField.analysisValuation,
+    BaiduField.analysisRisk,
+    BaiduField.analysisBeatPct,
+  ]));
+  add('百度分析', group(const [
+    BaiduField.beta,
+    BaiduField.corr,
+    BaiduField.vol90d,
+    BaiduField.vol5y,
+  ]));
+  add('百度资金净额', group(const [
+    BaiduField.fundSuperNet,
+    BaiduField.fundLargeNet,
+    BaiduField.fundMediumNet,
+    BaiduField.fundLittleNet,
+    BaiduField.fundMainNet,
+  ]));
+  add('百度主力', group(const [
+    BaiduField.fundMainRank,
+    BaiduField.fundFloatPct,
+  ]));
+  add('百度行业资金', group(const [
+    BaiduField.industryL1MainNet,
+    BaiduField.industryL2MainNet,
+    BaiduField.industryL2Net3d,
+    BaiduField.industryL2Net5d,
+    BaiduField.industryL2Net10d,
+    BaiduField.industryL2Net20d,
+  ]));
+  add('百度情绪', group(const [
+    BaiduField.voteUpRate,
+    BaiduField.voteWeekRate,
+    BaiduField.sentimentGoodPct,
+    BaiduField.sentimentNeutralPct,
+    BaiduField.sentimentBadPct,
+    BaiduField.sentimentRank,
+    BaiduField.sentimentNewsCount,
+  ]));
+  add('百度股东', group(const [
+    BaiduField.holderCount,
+    BaiduField.top10HolderPct,
+    BaiduField.top10FloatPct,
+    BaiduField.floatShareRatio,
+  ]));
+  final e = baiduLatestEventAtBar(events, barDates, barIdx);
+  if (e != null) {
+    final d = e.eventDate;
+    final date =
+        '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+    add('百度技术事件',
+        '$date ${e.category.label} ${baiduEventValueText(e)}');
+  }
+  return rows;
 }
 
 /// 逐 K 字典式特征索引（ML / 十字线 tooltip 同源，均用 barFeatures 逐步冻结快照）。
@@ -1453,6 +1582,8 @@ class BarFeatureLookup {
     List<ProfilePeakRow> tickPeaks = const [],
     List<CrosshairTooltipRow> baiduRows = const [],
     List<CrosshairTooltipRow> marginRows = const [],
+    List<CrosshairTooltipRow> billboardRows = const [],
+    List<CrosshairTooltipRow> baiduAllRows = const [],
   }) {
     final row = byIdx[idx];
     if (row == null) return const [];
@@ -1548,7 +1679,9 @@ class BarFeatureLookup {
         k0Merge,
         zsAfterK0,
         baiduRows,
+        baiduAllRows,
         marginRows,
+        billboardRows,
         k0Cats.fxExtra,
         k0Cats.bs,
         k0Cats.divergence,
@@ -2398,6 +2531,46 @@ String? _chenhaoReadoutKind(SubIndicatorKind kind) {
     case SubIndicatorKind.marginNetBuy:
     case SubIndicatorKind.marginBalanceRatio:
     case SubIndicatorKind.marginShortBalance:
+    case SubIndicatorKind.baiduScoreSynthesis:
+    case SubIndicatorKind.baiduScoreTechnology:
+    case SubIndicatorKind.baiduScoreCapital:
+    case SubIndicatorKind.baiduScoreMarket:
+    case SubIndicatorKind.baiduScoreFinance:
+    case SubIndicatorKind.baiduAnalysisSynthesis:
+    case SubIndicatorKind.baiduAnalysisPrice:
+    case SubIndicatorKind.baiduAnalysisIncome:
+    case SubIndicatorKind.baiduAnalysisFinance:
+    case SubIndicatorKind.baiduAnalysisValuation:
+    case SubIndicatorKind.baiduAnalysisRisk:
+    case SubIndicatorKind.baiduAnalysisBeatPct:
+    case SubIndicatorKind.baiduBeta:
+    case SubIndicatorKind.baiduCorr:
+    case SubIndicatorKind.baiduVol90d:
+    case SubIndicatorKind.baiduVol5y:
+    case SubIndicatorKind.baiduFundSuperNet:
+    case SubIndicatorKind.baiduFundLargeNet:
+    case SubIndicatorKind.baiduFundMediumNet:
+    case SubIndicatorKind.baiduFundLittleNet:
+    case SubIndicatorKind.baiduFundMainNet:
+    case SubIndicatorKind.baiduFundMainRank:
+    case SubIndicatorKind.baiduFundFloatPct:
+    case SubIndicatorKind.baiduIndustryL1MainNet:
+    case SubIndicatorKind.baiduIndustryL2MainNet:
+    case SubIndicatorKind.baiduIndustryL2Net3d:
+    case SubIndicatorKind.baiduIndustryL2Net5d:
+    case SubIndicatorKind.baiduIndustryL2Net10d:
+    case SubIndicatorKind.baiduIndustryL2Net20d:
+    case SubIndicatorKind.baiduVoteUpRate:
+    case SubIndicatorKind.baiduVoteWeekRate:
+    case SubIndicatorKind.baiduSentimentGoodPct:
+    case SubIndicatorKind.baiduSentimentNeutralPct:
+    case SubIndicatorKind.baiduSentimentBadPct:
+    case SubIndicatorKind.baiduSentimentRank:
+    case SubIndicatorKind.baiduSentimentNewsCount:
+    case SubIndicatorKind.baiduHolderCount:
+    case SubIndicatorKind.baiduTop10HolderPct:
+    case SubIndicatorKind.baiduTop10FloatPct:
+    case SubIndicatorKind.baiduFloatShareRatio:
       return null;
   }
 }
