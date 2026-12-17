@@ -2926,8 +2926,9 @@ class _KlineChartState extends State<KlineChart> {
         key: const ValueKey('main-indicator-picker'),
         title: widget.displayLevel == null ? '主图指标' : '主图指标（K${widget.displayLevel}）',
         catalog: _pickerMainCatalog,
-        selected: _activeMains,
-        onToggle: _toggleMainSelection,
+        // 面板勾选态按本窗实际显示态：分窗时被本窗本地关掉的百度项显示为未勾选。
+        selected: _pickerSelectedMains,
+        onToggle: _toggleMainFromPicker,
         labelOf: (e) => e.label,
         displayLevelOf: (e) => e.displayLevel,
         categoryLabelOf: (e) => e.kind.categoryLabel,
@@ -3104,16 +3105,26 @@ class _KlineChartState extends State<KlineChart> {
     }
   }
 
-  void _toggleMuteMain(MainChartIndicator item) {
-    if (!widget.indicatorsEnabled) return;
-    _clearTickIdleYinYang(rebuild: false);
-    // 百度母类六项跨层共用一个开关：chip 点按直接改全局勾选集，
-    // 各层级窗同步开/关；不能走每窗独立的静音集（只关本窗）。
-    if (item.kind.isBaiduLevel &&
-        widget.onMainIndicatorsChanged != null) {
-      _toggleMainSelection(item);
+  /// 分窗窗口面板的勾选显示集：全局选中集扣掉本窗本地静音的百度项
+  ///（2026-12-17 用户明确：多窗口各层级百度开关互相独立）。
+  Set<MainChartIndicator> get _pickerSelectedMains {
+    if (widget.displayLevel == null) return _activeMains;
+    return _activeMains
+        .where((e) => !(e.kind.isBaiduLevel && _mutedMains.contains(e)))
+        .toSet();
+  }
+
+  /// 面板点选：分窗里百度六项改为切本窗本地开关（不影响其它层级窗口）；
+  /// 其余指标与单图口径不变，走全局勾选集。
+  void _toggleMainFromPicker(MainChartIndicator item) {
+    if (item.kind.isBaiduLevel && widget.displayLevel != null) {
+      _toggleLocalMuteMain(item);
       return;
     }
+    _toggleMainSelection(item);
+  }
+
+  void _toggleLocalMuteMain(MainChartIndicator item) {
     setState(() {
       if (_mutedMains.contains(item)) {
         _mutedMains = Set<MainChartIndicator>.from(_mutedMains)..remove(item);
@@ -3121,6 +3132,21 @@ class _KlineChartState extends State<KlineChart> {
         _mutedMains = Set<MainChartIndicator>.from(_mutedMains)..add(item);
       }
     });
+  }
+
+  void _toggleMuteMain(MainChartIndicator item) {
+    if (!widget.indicatorsEnabled) return;
+    _clearTickIdleYinYang(rebuild: false);
+    // 单图：百度项 chip 点按走全局勾选集（面板同步取消勾选、图例同步去掉）。
+    // 分窗：各层级窗口独立，chip 点按只切本窗本地静音，不影响其它层级窗
+    //（2026-12-17 用户明确：多窗口模式下各层级指标显示状态互不影响）。
+    if (item.kind.isBaiduLevel &&
+        widget.displayLevel == null &&
+        widget.onMainIndicatorsChanged != null) {
+      _toggleMainSelection(item);
+      return;
+    }
+    _toggleLocalMuteMain(item);
   }
 
   void _toggleMuteSub(SubChartIndicator item) {
@@ -3142,13 +3168,13 @@ class _KlineChartState extends State<KlineChart> {
             _levelMains.contains(e) ||
             (e.kind.isBaiduLevel && _activeMains.contains(e)))
         .toList()
-      ..sort((a, b) {
-        final lv = a.displayLevel.compareTo(b.displayLevel);
-        if (lv != 0) return lv;
-        final c = a.kind.categoryOrder.compareTo(b.kind.categoryOrder);
-        if (c != 0) return c;
-        return a.kn.compareTo(b.kn);
-      });
+      // 顺序与选择面板从上到下一致（层级 → 母类 → 层内序），从左往右排；
+      // 分窗里百度并入本层母类末尾，不再前置到本层指标之前（2026-12-17 修正）。
+      ..sort((a, b) => compareMainIndicatorsByPanelOrder(
+            a,
+            b,
+            windowLevel: widget.displayLevel,
+          ));
     return [
       for (final e in list)
         IndicatorChipEntry(
@@ -6337,9 +6363,10 @@ class _KlineCompositePainter extends CustomPainter {
       barDates: barDates,
       stepBarIdx: stepPos,
     ).where((s) => fields.contains(s.field)).toList();
-    // 标记绘制：短期空心三角（支撑朝上/压力朝下）、长期空心五角星、
-    // 止损空心点。同价多标记槽内水平分列错位，互不遮挡
-    // （布局见 baiduMarkerLayout）；标记中心落在价位线上，不偏移价格。
+    // 标记绘制：短期空心三角（支撑尖端朝上、压力尖端朝下）、长期空心菱形
+    // （正方形旋转 45°）、止损空心点。同价多标记槽内水平分列错位，互不遮挡
+    // （布局见 baiduMarkerLayout）。顶点对齐价位（2026-12-17 用户明确）：
+    // 三角/菱形用朝向那一侧的顶点贴住价位线，止损空心点圆心贴价位线。
     for (final m in baiduMarkerLayout(segs, slotW)) {
       final seg = m.segment;
       final y = priceRange.yOf(seg.price, plotTop, plotH);
@@ -6352,42 +6379,8 @@ class _KlineCompositePainter extends CustomPainter {
         ..style = PaintingStyle.stroke
         ..strokeWidth = BaiduLevelStyle.markerStrokeWidth
         ..strokeJoin = StrokeJoin.round;
-      switch (BaiduLevelStyle.patternOf(seg.field)) {
-        case BaiduLinePattern.hollowTriangle:
-          final up = BaiduLevelStyle.pointsUp(seg.field);
-          final path = Path();
-          if (up) {
-            path
-              ..moveTo(cx, y - r)
-              ..lineTo(cx - r * 0.9, y + r * 0.75)
-              ..lineTo(cx + r * 0.9, y + r * 0.75)
-              ..close();
-          } else {
-            path
-              ..moveTo(cx, y + r)
-              ..lineTo(cx - r * 0.9, y - r * 0.75)
-              ..lineTo(cx + r * 0.9, y - r * 0.75)
-              ..close();
-          }
-          canvas.drawPath(path, paint);
-        case BaiduLinePattern.hollowStar:
-          final path = Path();
-          for (var i = 0; i < 10; i++) {
-            final rad = i.isEven ? r : r * 0.45;
-            final a = -math.pi / 2 + i * math.pi / 5;
-            final px = cx + rad * math.cos(a);
-            final py = y + rad * math.sin(a);
-            if (i == 0) {
-              path.moveTo(px, py);
-            } else {
-              path.lineTo(px, py);
-            }
-          }
-          path.close();
-          canvas.drawPath(path, paint);
-        case BaiduLinePattern.hollowDot:
-          canvas.drawCircle(Offset(cx, y), r, paint);
-      }
+      // 与图例小样共用同一套图形与顶点对齐路径（crawler_levels.dart）。
+      canvas.drawPath(baiduMarkerPath(seg.field, cx, y, r), paint);
     }
   }
 

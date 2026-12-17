@@ -6,6 +6,12 @@ import 'package:chan_kline/theme/app_palette.dart';
 /// 分类下只有一项时，点击分类直接勾选，不再展开子列表。
 bool pickerHasUniqueChild<T>(List<T> items) => items.length == 1;
 
+/// 母类展开态键：同一分类在不同层级下各自记忆展开/收起。
+String pickerCategoryKey(int level, String category) => '$level|$category';
+
+/// 面板默认展开：不预展开任何母类（2026-12-17 用户明确：仅展开到母类，
+/// 母类内部默认不展开；延伸、均线、筹码峰、百度等同口径）。
+
 /// 面板要列出的层级列表（升序）。
 /// [sharedLevelItem] 返回 true 的条目（如分窗里的百度母类六项）是跨层共用项，
 /// 不参与层级划分——只并入每个层级区块，不会单独撑出一个层级（如 K0 区块）。
@@ -22,13 +28,12 @@ List<int> pickerVisibleLevels<T>(
   return s.toList()..sort();
 }
 
-/// 主/副图指标选择面板：层级 → 类别 → 指标。
+/// 主/副图指标选择面板：层级 → 类别（母类）→ 指标。
 ///
-/// 展开口径（2026-12-17 用户明确 · 全模式统一）：
-/// - 点击左侧展开箭头只控制 Kn 层级展开/收起；
-/// - 延伸、均线、筹码峰、百度等母类不再继续折叠：母类标题行仍保留
-///   （名称 + 已选计数 + 箭头图标，箭头暂不删除、恒显示展开态），
-///   展开 Kn 后直接列出该层各母类下全部指标项，可直接勾选。
+/// 展开口径（2026-12-17 用户明确 · 单图/子窗口/多窗口统一）：
+/// - 点击左侧展开箭头只展开到 Kn 层级，列出该层的延伸、均线、筹码峰、百度等母类标题行；
+/// - 母类内部默认全部不展开，点母类左侧箭头才展开其下指标项；再点收起。
+/// 只有一项的类别仍直接勾选、不展开子列表。
 class IndicatorPickerOverlay<T> extends StatefulWidget {
   const IndicatorPickerOverlay({
     super.key,
@@ -59,7 +64,7 @@ class IndicatorPickerOverlay<T> extends StatefulWidget {
   final VoidCallback onClose;
 
   /// 跨层共用项判定（如分窗里的百度母类六项）：返回 true 的条目不参与层级划分，
-  /// 直接并入每个层级区块（各层窗口面板结构一致、开关跨层同步）。
+  /// 直接并入每个层级区块（各层窗口面板结构一致；六项开关各窗独立）。
   final bool Function(T item)? sharedLevelItem;
 
   @override
@@ -75,6 +80,7 @@ class _IndicatorPickerOverlayState<T> extends State<IndicatorPickerOverlay<T>> {
   static Color get _sectionColor => AppPalette.textPrimary;
 
   late Set<int> _expandedLevels;
+  late Set<String> _expandedCategories;
 
   @override
   void initState() {
@@ -86,16 +92,21 @@ class _IndicatorPickerOverlayState<T> extends State<IndicatorPickerOverlay<T>> {
   void didUpdateWidget(covariant IndicatorPickerOverlay<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.catalog != widget.catalog) {
-      // 取消「勾选指标即缩回父目录」：保留用户已展开的层级，
-      // 仅同步层级集合（丢弃已消失的层级）；新增层级保持折叠（K 层默认折叠）。
+      // 取消「勾选指标即缩回父目录」：保留用户已展开的层级/母类，
+      // 仅同步层级集合（丢弃已消失的层级及其母类展开态）；新增层级保持折叠。
       final newLevels = _levels.toSet();
       _expandedLevels.removeWhere((l) => !newLevels.contains(l));
+      _expandedCategories.removeWhere((key) {
+        final lv = int.tryParse(key.split('|').first) ?? -1;
+        return !newLevels.contains(lv);
+      });
     }
   }
 
   void _seedExpanded() {
-    // K 层默认折叠；点左侧展开箭头才展开本层。
+    // 层级默认折叠；母类内部也全部默认折叠（2026-12-17 用户明确）。
     _expandedLevels = {};
+    _expandedCategories = {};
   }
 
   bool _isSharedLevelItem(T e) => widget.sharedLevelItem?.call(e) ?? false;
@@ -112,20 +123,32 @@ class _IndicatorPickerOverlayState<T> extends State<IndicatorPickerOverlay<T>> {
       .toList();
 
   List<({String label, int order})> _categoriesAtLevel(int lv) {
-    final map = <String, int>{};
+    final orderMap = <String, int>{};
+    final firstIdx = <String, int>{};
+    var idx = 0;
     for (final e in _itemsAtLevel(lv)) {
       final label = widget.categoryLabelOf(e);
       final order = widget.categoryOrderOf(e);
-      final prev = map[label];
+      firstIdx.putIfAbsent(label, () => idx++);
+      final prev = orderMap[label];
       if (prev == null || order < prev) {
-        map[label] = order;
+        orderMap[label] = order;
       }
     }
-    final out = map.entries
-        .map((e) => (label: e.key, order: e.value))
+    final out = orderMap.entries
+        .map((e) => (
+              label: e.key,
+              order: e.value,
+              first: firstIdx[e.key] ?? 0,
+            ))
         .toList()
-      ..sort((a, b) => a.order.compareTo(b.order));
-    return out;
+      // 同 order 的母类（如均线 5 与筹码峰 5）按目录出现先后定序，
+      // 与顶部名称条/图例的「层级→母类→层内序」保持同一顺序。
+      ..sort((a, b) {
+        final c = a.order.compareTo(b.order);
+        return c != 0 ? c : a.first.compareTo(b.first);
+      });
+    return [for (final e in out) (label: e.label, order: e.order)];
   }
 
   List<T> _itemsInCategory(int lv, String category) {
@@ -153,12 +176,26 @@ class _IndicatorPickerOverlayState<T> extends State<IndicatorPickerOverlay<T>> {
     });
   }
 
-  /// 母类行不再折叠：点一下仍然保留（旧行为：可折叠；2026-12-17 起按用户口径恒展开），
-  /// 只有 Kn 层级行可展开/收起。
+  void _toggleCategory(int lv, String category) {
+    final key = pickerCategoryKey(lv, category);
+    setState(() {
+      if (_expandedCategories.contains(key)) {
+        _expandedCategories.remove(key);
+      } else {
+        _expandedCategories.add(key);
+      }
+    });
+  }
+
+  /// 母类行：只有一项的类别直接勾选；多项目录点击展开/收起其下指标项
+  /// （默认收起，2026-12-17 用户明确恢复折叠口径）。
   void _onCategoryTap(int lv, String category) {
-    if (pickerHasUniqueChild(_itemsInCategory(lv, category))) {
-      widget.onToggle(_itemsInCategory(lv, category).first);
+    final items = _itemsInCategory(lv, category);
+    if (pickerHasUniqueChild(items)) {
+      widget.onToggle(items.first);
+      return;
     }
+    _toggleCategory(lv, category);
   }
 
   TextStyle _rowStyle(bool selected) => TextStyle(
@@ -259,19 +296,22 @@ class _IndicatorPickerOverlayState<T> extends State<IndicatorPickerOverlay<T>> {
       return _itemRow(items.first);
     }
     final cnt = _selectedCount(items);
-    // 母类不再继续折叠：标题行保留（名称+已选计数+箭头图标，恒为展开态），
-    // 展开 Kn 后直接列出该母类下全部指标项。
+    final key = pickerCategoryKey(lv, cat.label);
+    final expanded = _expandedCategories.contains(key);
+    // 母类标题行（名称+已选计数+折叠箭头）：默认收起，
+    // 点箭头才展开其下指标项（2026-12-17 用户明确）。
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _sectionHeader(
           title: cat.label,
           subtitle: cnt > 0 ? '已选 $cnt 项' : '${items.length} 项可选',
-          expanded: true,
+          expanded: expanded,
           onTap: () => _onCategoryTap(lv, cat.label),
           padding: const EdgeInsets.fromLTRB(22, 8, 8, 8),
         ),
-        for (final item in items) _itemRow(item),
+        if (expanded)
+          for (final item in items) _itemRow(item),
       ],
     );
   }

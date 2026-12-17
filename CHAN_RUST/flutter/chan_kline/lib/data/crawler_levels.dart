@@ -1,5 +1,5 @@
 import 'dart:io';
-import 'dart:ui' show Color;
+import 'dart:ui' show Color, Offset, Path, Rect;
 
 /// 百度（爬虫指标）：母类下含短期支撑/短期压力/长期支撑/长期压力/多头止损/空头止损六项，
 /// 支撑/压力（短期100柱/长期500柱）+ 多空止损。
@@ -128,7 +128,7 @@ List<BaiduLevelSegment> baiduLevelSegments({
       out.add(BaiduLevelSegment(f, e.key, e.key, v));
     }
   }
-  // 绘制顺序：短期三角、长期五角星、止损空心点依次叠画；
+  // 绘制顺序：短期三角、长期菱形、止损空心点依次叠画；
   // 同值重合靠槽内水平分列错位（见 baiduMarkerLayout），互不遮挡。
   out.sort((a, b) {
     final c = a.startBarIdx.compareTo(b.startBarIdx);
@@ -137,15 +137,18 @@ List<BaiduLevelSegment> baiduLevelSegments({
   return out;
 }
 
-/// 当前步图例数值：当步 K 恰好对齐到某组快照时返回该组数值；
-/// 当步无数据返回空（图例只显名称，不拿旧组数值误导）。
+/// 当前步图例数值（2026-12-17 修正）：取当前步及之前最近一组已生效快照的数值，
+/// 不再只在「步进恰好停在快照对齐根」那一步才给值（那会让绝大多数步只剩名称、缺数值）。
+/// 防未来不变：只认对齐根 <= 当步的快照，未到生效日的组不取。
 Map<BaiduLevelField, double> baiduLevelValuesAtBar(
     List<BaiduLevelRow> rows, List<DateTime> barDates, int stepBarIdx) {
-  if (stepBarIdx < 0 || stepBarIdx >= barDates.length) return const {};
+  if (stepBarIdx < 0 || barDates.isEmpty) return const {};
+  final last = stepBarIdx > barDates.length - 1 ? barDates.length - 1 : stepBarIdx;
   BaiduLevelRow? cur;
   for (final r in rows) {
     final i = barDates.indexWhere((d) => !d.isBefore(r.effectiveDate));
-    if (i == stepBarIdx) cur = r;
+    if (i < 0) continue;
+    if (i <= last) cur = r; // rows 已按生效日升序：更晚生效的覆盖更早的
   }
   if (cur == null) return const {};
   return {
@@ -179,16 +182,19 @@ abstract final class CrawlerLevelsStore {
   }
 }
 
-/// 百度价位标记样式：空心三角=短期、空心五角星=长期、空心点=止损。
-enum BaiduLinePattern { hollowTriangle, hollowStar, hollowDot }
+/// 百度母类标记样式（2026-12-17 用户改版）：
+/// 空心三角 = 短期（支撑朝上、压力朝下）；
+/// 空心菱形（正方形旋转 45°）= 长期；
+/// 空心点 = 止损。
+enum BaiduLinePattern { hollowTriangle, hollowDiamond, hollowDot }
 
 /// 六项统一配色（2026-12-17 用户明确 · 覆盖原先六色互异）：
 /// 支撑侧（短期支撑 / 长期支撑 / 多头止损）= 红；
 /// 压力侧（短期压力 / 长期压力 / 空头止损）= 绿。
-/// 短期/长期/止损仍靠标记形状区分（空心三角 / 空心五角星 / 空心点）。
+/// 短期/长期/止损仍靠标记形状区分（空心三角 / 空心菱形 / 空心点）。
 /// 图例与主图绘制共用一份，避免两处不一致。
 abstract final class BaiduLevelStyle {
-  /// 标记外接半径（px）：三角/五角星同档，止损空心点小一档；
+  /// 标记外接半径（px）：三角/菱形同档，止损空心点小一档；
   /// 同价多标记分列时按槽宽再收缩（见 [baiduMarkerLayout]）。
   static const double markerRadius = 4.6;
   static const double hollowDotRadius = 2.6;
@@ -217,17 +223,69 @@ abstract final class BaiduLevelStyle {
           BaiduLinePattern.hollowTriangle,
         BaiduLevelField.longSupport ||
         BaiduLevelField.longResistance =>
-          BaiduLinePattern.hollowStar,
+          BaiduLinePattern.hollowDiamond,
         BaiduLevelField.stopLossBull ||
         BaiduLevelField.stopLossBear =>
           BaiduLinePattern.hollowDot,
       };
 
-  /// 支撑类标记朝上、压力类朝下（三角方向区分；五角星/点不分向）。
+  /// 方向：支撑类朝上（三角尖端朝上 / 菱形取上顶点）、压力类朝下
+  /// （三角尖端朝下 / 菱形取下顶点）。止损空心点不分向。
+  /// 顶点对齐价位：主图与图例都按这个顶点贴住价位线，不按图形中心对齐。
   static bool pointsUp(BaiduLevelField f) =>
       f == BaiduLevelField.shortSupport ||
       f == BaiduLevelField.longSupport ||
       f == BaiduLevelField.stopLossBull;
+}
+
+/// 标记图形（主图与图例共用同一套顶点口径，2026-12-17 用户明确）：
+/// - 三角：支撑尖端朝上、**上顶点**落在价位线 [priceY] 上（图形在价位线下方）；
+///   压力尖端朝下、**下顶点**落在价位线 [priceY] 上（图形在价位线上方）；
+/// - 菱形（正方形旋转 45°）：支撑取**上顶点**、压力取**下顶点**对齐价位线；
+/// - 止损空心点：圆心落在价位线上。
+Path baiduMarkerPath(BaiduLevelField field, double cx, double priceY, double r) {
+  switch (BaiduLevelStyle.patternOf(field)) {
+    case BaiduLinePattern.hollowTriangle:
+      final path = Path();
+      if (BaiduLevelStyle.pointsUp(field)) {
+        path
+          ..moveTo(cx, priceY)
+          ..lineTo(cx - r * 0.9, priceY + r * 1.75)
+          ..lineTo(cx + r * 0.9, priceY + r * 1.75)
+          ..close();
+      } else {
+        path
+          ..moveTo(cx, priceY)
+          ..lineTo(cx - r * 0.9, priceY - r * 1.75)
+          ..lineTo(cx + r * 0.9, priceY - r * 1.75)
+          ..close();
+      }
+      return path;
+    case BaiduLinePattern.hollowDiamond:
+      final cy = BaiduLevelStyle.pointsUp(field) ? priceY + r : priceY - r;
+      return Path()
+        ..moveTo(cx, cy - r)
+        ..lineTo(cx + r, cy)
+        ..lineTo(cx, cy + r)
+        ..lineTo(cx - r, cy)
+        ..close();
+    case BaiduLinePattern.hollowDot:
+      return Path()
+        ..addOval(Rect.fromCircle(center: Offset(cx, priceY), radius: r));
+  }
+}
+
+/// 标记图形从对齐顶点向一侧伸出的半高（图例小样居中摆放用）：
+/// 三角 = 0.875r，菱形 = r，空心点 = 0。
+double baiduMarkerGlyphHalfHeight(BaiduLevelField field, double r) {
+  switch (BaiduLevelStyle.patternOf(field)) {
+    case BaiduLinePattern.hollowTriangle:
+      return r * 0.875;
+    case BaiduLinePattern.hollowDiamond:
+      return r;
+    case BaiduLinePattern.hollowDot:
+      return 0;
+  }
 }
 
 /// 一个标记在槽位内的布局：[centerFraction] 为槽宽比例（0..1），

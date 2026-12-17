@@ -1106,6 +1106,26 @@ const List<MainChartIndicator> baiduMainIndicators = <MainChartIndicator>[
   MainChartIndicator.baiduStopLossBear(0),
 ];
 
+/// 顶部指标名称条 / 图例排序用的「有效层级」：
+/// 分窗某层窗口里百度六项并入本层显示，不再按 K0 层排到本层指标之前。
+int mainIndicatorPanelLevel(MainChartIndicator e, {int? windowLevel}) =>
+    windowLevel != null && e.kind.isBaiduLevel ? windowLevel : e.displayLevel;
+
+/// 与选择面板从上到下完全一致的排序：层级 → 母类(categoryOrder) → 层内序。
+/// 顶部指标名称条（传 windowLevel=本窗层级）与顶栏图例分组共用这一份口径。
+int compareMainIndicatorsByPanelOrder(
+  MainChartIndicator a,
+  MainChartIndicator b, {
+  int? windowLevel,
+}) {
+  final la = mainIndicatorPanelLevel(a, windowLevel: windowLevel);
+  final lb = mainIndicatorPanelLevel(b, windowLevel: windowLevel);
+  if (la != lb) return la.compareTo(lb);
+  final c = a.kind.categoryOrder.compareTo(b.kind.categoryOrder);
+  if (c != 0) return c;
+  return a.kindOrderInLevel.compareTo(b.kindOrderInLevel);
+}
+
 /// 主图「K{displayLevel}指标」层全选成员（仅返回 catalog 内存在的项）。
 /// 层内序：… → 趋势线 → 均线 → 通道。
 List<MainChartIndicator> mainIndicatorsForLevel(

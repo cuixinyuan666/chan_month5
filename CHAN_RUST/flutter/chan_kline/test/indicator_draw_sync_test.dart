@@ -26,7 +26,7 @@ void main() {
     expect(drawn.contains(const MainChartIndicator.boll(0)), isFalse);
   });
 
-  test('层级分窗默认每个窗勾本层 Kn、合并与连线 + 百度母类六项（跨层共用），其余主图指标全不启用', () {
+  test('层级分窗默认每个窗勾本层 Kn、合并与连线 + 百度母类六项（各窗独立开关），其余主图指标全不启用', () {
     final mains = defaultLevelWindowMainIndicators(const [0, 1, 3, 5]);
     expect(mains, <MainChartIndicator>{
       const MainChartIndicator.kn(0),

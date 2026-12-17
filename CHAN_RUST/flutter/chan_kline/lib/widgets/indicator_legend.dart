@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
@@ -26,9 +24,16 @@ class LegendLine {
   /// 图例小样按它画，图上就按它画 —— 不会「图上是长虚线、图例画三个点」。
   final List<double>? dashPattern;
 
-  /// 百度价位专用标记（空心三角/空心五角星/空心点）；非 null 时按标记画小样，
+  /// 百度母类专用标记（空心三角/空心菱形/空心点）；非 null 时按标记画小样，
   /// 与主图 `_drawBaiduLevels` 同源（[BaiduLevelStyle.patternOf]）。
   final BaiduLinePattern? baiduPattern;
+
+  /// 百度标记朝向：true=朝上（支撑侧），false=朝下（压力侧）。
+  /// 三角按它决定尖端朝上/朝下；菱形按它决定上/下顶点对齐价位线。
+  final bool baiduPointsUp;
+
+  /// 百度字段（图例小样直接复用主图同一套标记路径与顶点对齐口径）。
+  final BaiduLevelField? baiduField;
 
   /// 柱状元素（MACD 柱、背驰 ±1 柱）。
   final bool bar;
@@ -41,6 +46,8 @@ class LegendLine {
     required this.color,
     this.dashPattern,
     this.baiduPattern,
+    this.baiduPointsUp = true,
+    this.baiduField,
     this.bar = false,
     this.color2,
   });
@@ -199,11 +206,10 @@ List<IndicatorLegendGroup> buildIndicatorLegends({
 }) {
   final out = <IndicatorLegendGroup>[];
 
+  // 主图指标顺序与面板从上到下保持一致：层级 → 母类（categoryOrder）
+  // → 层内指标序（与顶部名称条同一份比较器）。
   final sortedMains = mains.toList()
-    ..sort((a, b) {
-      final c = a.kn.compareTo(b.kn);
-      return c != 0 ? c : a.kindOrderInLevel.compareTo(b.kindOrderInLevel);
-    });
+    ..sort(compareMainIndicatorsByPanelOrder);
   final meanPeriods = mathConfig.meanPeriods.toList()..sort();
   final channelPeriods = mathConfig.channelPeriods.toList()..sort();
   // 百度母类：六项拆成独立指标后，图例仍合成一组「百度」，
@@ -248,7 +254,9 @@ List<IndicatorLegendGroup> buildIndicatorLegends({
                       ? f.label
                       : '${f.label} ${baiduValues[f]!.toStringAsFixed(2)}',
                   color: BaiduLevelStyle.colorOf(f),
-                  baiduPattern: BaiduLevelStyle.patternOf(f)),
+                  baiduPattern: BaiduLevelStyle.patternOf(f),
+                  baiduPointsUp: BaiduLevelStyle.pointsUp(f),
+                  baiduField: f),
           ]));
         }
       case MainIndicatorKind.chipHistogram:
@@ -589,6 +597,8 @@ class LegendLineSwatch extends StatelessWidget {
         color: line.color,
         dashPattern: line.dashPattern,
         baiduPattern: line.baiduPattern,
+        baiduPointsUp: line.baiduPointsUp,
+        baiduField: line.baiduField,
       ),
     );
   }
@@ -600,11 +610,15 @@ class LegendLineSwatchPainter extends CustomPainter {
     required this.color,
     required this.dashPattern,
     this.baiduPattern,
+    this.baiduPointsUp = true,
+    this.baiduField,
   });
 
   final Color color;
   final List<double>? dashPattern;
   final BaiduLinePattern? baiduPattern;
+  final bool baiduPointsUp;
+  final BaiduLevelField? baiduField;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -615,40 +629,17 @@ class LegendLineSwatchPainter extends CustomPainter {
       ..strokeJoin = StrokeJoin.round
       ..style = PaintingStyle.stroke;
     final y = size.height / 2;
-    // 百度价位标记小样：空心三角/空心五角星/空心点，与主图同形。
+    // 百度母类标记小样：与主图同一套图形与顶点口径
+    // （支撑三角/菱形尖端朝上、压力朝下；2026-12-17 用户明确）。
     if (baiduPattern != null) {
       final cx = size.width / 2;
       const r = 4.6;
-      switch (baiduPattern!) {
-        case BaiduLinePattern.hollowTriangle:
-          canvas.drawPath(
-            Path()
-              ..moveTo(cx, y - r)
-              ..lineTo(cx - r * 0.9, y + r * 0.75)
-              ..lineTo(cx + r * 0.9, y + r * 0.75)
-              ..close(),
-            paint,
-          );
-        case BaiduLinePattern.hollowStar:
-          final path = Path();
-          for (var i = 0; i < 10; i++) {
-            final rad = i.isEven ? r : r * 0.45;
-            final a = -math.pi / 2 + i * math.pi / 5;
-            final px = cx + rad * math.cos(a);
-            final py = y + rad * math.sin(a);
-            if (i == 0) {
-              path.moveTo(px, py);
-            } else {
-              path.lineTo(px, py);
-            }
-          }
-          path.close();
-          canvas.drawPath(path, paint);
-        case BaiduLinePattern.hollowDot:
-          for (final dx in [-5.2, 0.0, 5.2]) {
-            canvas.drawCircle(Offset(cx + dx, y), 2.2, paint);
-          }
-      }
+      final field = baiduField;
+      if (field == null) return;
+      final half = baiduMarkerGlyphHalfHeight(field, r);
+      // 图例小样整体居中：支撑图形在价位锚点下方，压力在上方。
+      final anchorY = y + (BaiduLevelStyle.pointsUp(field) ? -half : half);
+      canvas.drawPath(baiduMarkerPath(field, cx, anchorY, r), paint);
       return;
     }
     final pattern = dashPattern;
@@ -676,7 +667,12 @@ class LegendLineSwatchPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant LegendLineSwatchPainter old) {
-    if (old.color != color || old.baiduPattern != baiduPattern) return true;
+    if (old.color != color ||
+        old.baiduPattern != baiduPattern ||
+        old.baiduField != baiduField ||
+        old.baiduPointsUp != baiduPointsUp) {
+      return true;
+    }
     final a = old.dashPattern;
     final b = dashPattern;
     if (a == null || b == null) return a != b;

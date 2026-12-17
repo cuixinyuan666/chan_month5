@@ -54,9 +54,11 @@ void main() {
       subs: const {},
       cfg: cfg2,
     );
-    expect(g[0].title, 'K0布林(34)');
-    expect(g[1].title, 'K0唐奇安(55)');
-    expect(g[2].title, 'K0回归通道(k=1.5)');
+    // 2026-12-17：顶栏图例分组顺序与选择面板从上到下一致
+    // （回归通道归「延伸」母类，排在「均线」母类的布林/唐奇安之前）。
+    expect(g[0].title, 'K0回归通道(k=1.5)');
+    expect(g[1].title, 'K0布林(34)');
+    expect(g[2].title, 'K0唐奇安(55)');
   });
 
   test('MACD / KDJ 图例带参数', () {
