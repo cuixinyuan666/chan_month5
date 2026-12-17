@@ -193,6 +193,25 @@ class IndicatorLinePalette {
   }
 }
 
+/// 全局顶栏图例的主图勾选来源：
+/// - 单图：直接用单图勾选集；
+/// - 分窗：非百度项取分窗勾选集，百度六项按各层窗本地开启集的并集
+///  （2026-12-17：分窗百度改本地开关后，顶栏图例不能丢「百度」组，
+///   只去数值不去图例；任一层窗开了百度项，图例即显示该项图形+名称）。
+Set<MainChartIndicator> captionLegendMains({
+  required bool splitActive,
+  required Set<MainChartIndicator> singleMains,
+  required Set<MainChartIndicator> splitMains,
+  Iterable<Set<MainChartIndicator>> splitWindowBaiduOn = const [],
+}) {
+  if (!splitActive) return singleMains;
+  return <MainChartIndicator>{
+    ...splitMains.where((e) => !e.kind.isBaiduLevel),
+    for (final on in splitWindowBaiduOn)
+      ...on.where((e) => e.kind.isBaiduLevel),
+  };
+}
+
 /// 按当前显示的主/副图指标生成图例分组；无多线指标时返回空表（钮自动隐藏）。
 ///
 /// [mains] / [subs] 传「实际绘制集」（已扣灰度），[mathConfig] 提供均线/通道周期，

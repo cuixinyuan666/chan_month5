@@ -185,6 +185,8 @@ class KlineChart extends StatefulWidget {
     this.lineSlopeHistoryByKn = const {},
     this.onMainIndicatorsChanged,
     this.onSubIndicatorsChanged,
+    this.localBaiduOn,
+    this.onLocalBaiduChanged,
     this.indicatorsEnabled = true,
     this.autoFollowLatest = false,
     this.isPlaying = false,
@@ -316,6 +318,11 @@ class KlineChart extends StatefulWidget {
   final Map<int, List<LineSlopePoint>> lineSlopeHistoryByKn;
   final ValueChanged<Set<MainChartIndicator>>? onMainIndicatorsChanged;
   final ValueChanged<Set<SubChartIndicator>>? onSubIndicatorsChanged;
+  /// 分窗本窗本地开启的百度六项（受控值；不传则用窗内自管状态）。
+  /// 父层据此汇总各窗并集，供全局顶栏图例展示「百度」图形+名称（不带数值）。
+  final Set<MainChartIndicator>? localBaiduOn;
+  /// 本窗百度六项本地开关变更回调（仅分窗由父层传入）。
+  final ValueChanged<Set<MainChartIndicator>>? onLocalBaiduChanged;
   /// 无数据时禁止点主/副图指标入口
   final bool indicatorsEnabled;
   final bool autoFollowLatest;
@@ -559,7 +566,9 @@ class _KlineChartState extends State<KlineChart> {
   /// 分窗各窗独立的百度六项本地开启集（默认全关；只影响本窗，不写全局勾选集）。
   /// 2026-12-17：百度六项默认关闭后，分窗不能再用「从全局勾选集扣静音」表达开启，
   /// 改为本窗显式本地开启集，各层级窗互不影响。
-  Set<MainChartIndicator> _localBaiduOn = {};
+  Set<MainChartIndicator> _localBaiduOnState = {};
+  Set<MainChartIndicator> get _localBaiduOn =>
+      widget.localBaiduOn ?? _localBaiduOnState;
 
   /// 滚轮缩放轴（2026-12-03 用户要求）：默认横向。滚轮时顶边栏出现方向标志，
   /// 点一下切换横/竖。分窗/画板方向按 owner 记在 [ChartSyncController]；
@@ -3190,18 +3199,26 @@ class _KlineChartState extends State<KlineChart> {
   }
 
   /// 分窗本窗本地切换百度六项：默认全关，首次点击加入本地开启集；
-  /// 再次点击移除。只 setState 本窗，不回调全局勾选集，互不影响其它层。
+  /// 再次点击移除。只影响本窗，不回调全局勾选集；变更同时上报父层
+  ///（父层汇总各窗并集供顶栏图例，互不影响其它层）。
   void _toggleLocalBaidu(MainChartIndicator item) {
+    final current = _localBaiduOn;
+    final next = Set<MainChartIndicator>.from(current);
+    final turningOn = !next.contains(item);
+    if (turningOn) {
+      next.add(item);
+    } else {
+      next.remove(item);
+    }
     setState(() {
-      final next = Set<MainChartIndicator>.from(_localBaiduOn);
-      if (next.remove(item)) {
-        _localBaiduOn = next;
-      } else {
-        next.add(item);
+      if (turningOn) {
         _mutedMains = Set<MainChartIndicator>.from(_mutedMains)..remove(item);
-        _localBaiduOn = next;
       }
+      if (widget.localBaiduOn == null) _localBaiduOnState = next;
     });
+    if (widget.localBaiduOn != null || widget.onLocalBaiduChanged != null) {
+      widget.onLocalBaiduChanged?.call(next);
+    }
   }
 
   void _toggleLocalMuteMain(MainChartIndicator item) {

@@ -23,6 +23,8 @@ Widget _chart({
   int? displayLevel,
   Set<MainChartIndicator>? mainIndicators,
   void Function(Set<MainChartIndicator>)? onMainIndicatorsChanged,
+  Set<MainChartIndicator>? localBaiduOn,
+  void Function(Set<MainChartIndicator>)? onLocalBaiduChanged,
 }) {
   final bars = [for (var i = 0; i < 8; i++) _bar(i, 10 + i * 0.1)];
   return KlineChart(
@@ -46,6 +48,8 @@ Widget _chart({
         },
     subIndicators: const <SubChartIndicator>{},
     onMainIndicatorsChanged: onMainIndicatorsChanged,
+    localBaiduOn: localBaiduOn,
+    onLocalBaiduChanged: onLocalBaiduChanged,
     indicatorsEnabled: true,
   );
 }
@@ -118,6 +122,8 @@ void main() {
     const k1Key = ValueKey('level-1');
     var k0Changed = 0;
     var k1Changed = 0;
+    Set<MainChartIndicator>? k0Baidu;
+    Set<MainChartIndicator>? k1Baidu;
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
         body: Row(
@@ -128,6 +134,7 @@ void main() {
                 displayLevel: 0,
                 mainIndicators: defaultLevelWindowMainIndicators(const [0, 1]),
                 onMainIndicatorsChanged: (_) => k0Changed++,
+                onLocalBaiduChanged: (v) => k0Baidu = v,
               ),
             ),
             Expanded(
@@ -136,6 +143,7 @@ void main() {
                 displayLevel: 1,
                 mainIndicators: defaultLevelWindowMainIndicators(const [0, 1]),
                 onMainIndicatorsChanged: (_) => k1Changed++,
+                onLocalBaiduChanged: (v) => k1Baidu = v,
               ),
             ),
           ],
@@ -155,11 +163,15 @@ void main() {
     expect(_itemDecoration(tester, k1Key, '短期支撑'), TextDecoration.none,
         reason: '点击后本窗该百度指标应变为已勾选（不再删除线）');
     expect(k1Changed, 0, reason: '分窗本地开关不应回调全局勾选集');
+    expect(k1Baidu, contains(const MainChartIndicator.baiduShortSupport(0)),
+        reason: '本窗开关需上报父层汇总顶栏图例');
+    expect(k0Baidu, isNull);
 
     // 再点一次可取消：回到未勾选
     await tester.tap(_overlayText(k1Key, '短期支撑'));
     await tester.pumpAndSettle();
     expect(_itemDecoration(tester, k1Key, '短期支撑'), TextDecoration.lineThrough);
+    expect(k1Baidu, isEmpty);
 
     // 再次开启后，K0 窗同一项仍是未勾选（各层级窗独立）
     await tester.tap(_overlayText(k1Key, '短期支撑'));

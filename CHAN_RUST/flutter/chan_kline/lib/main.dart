@@ -493,6 +493,9 @@ class _KlineHomePageState extends State<KlineHomePage>
   // 层级分窗专用勾选：与单图完全分开，互不影响。
   // 默认每窗勾本层 Kn + 本层合并 + 本层连线，其余主图指标与副图一项不启用。
   Set<MainChartIndicator> _splitMainIndicators = <MainChartIndicator>{};
+  /// 分窗每层窗本地开启的百度六项（按层级记）：各窗绘制互相独立，
+  /// 全局顶栏图例只取各窗并集显示「百度」图形+名称（不带数值）。
+  final Map<int, Set<MainChartIndicator>> _splitWindowBaiduOn = {};
 
   /// 子窗口全屏：非空时只显示这一层，占满图表区；再点一次回到分窗网格。
   int? _splitFullscreenLevel;
@@ -2173,6 +2176,18 @@ class _KlineHomePageState extends State<KlineHomePage>
     });
   }
 
+  /// 分窗某层窗本地百度开关变更：只更新该层记录，并触发顶栏图例并集刷新。
+  void _setSplitWindowBaidu(int level, Set<MainChartIndicator> on) {
+    if (!mounted) return;
+    setState(() {
+      if (on.isEmpty) {
+        _splitWindowBaiduOn.remove(level);
+      } else {
+        _splitWindowBaiduOn[level] = Set<MainChartIndicator>.from(on);
+      }
+    });
+  }
+
   /// 分窗副图勾选落地：只改分窗集合，不动单图设置。
   void _applySplitSubIndicators(Set<SubChartIndicator> v) {
     setState(() => _splitSubIndicators = ensureMacdForDivergenceArea(v));
@@ -2181,6 +2196,7 @@ class _KlineHomePageState extends State<KlineHomePage>
   /// 按当前可见层级重置分窗指标：每窗勾本层 Kn + 合并 + 连线 + 百度六项，副图一项不勾。
   void _resetSplitIndicators() {
     _splitIndicatorsReady = true;
+    _splitWindowBaiduOn.clear();
     _splitMainIndicators = defaultLevelWindowMainIndicators(
       LevelWindowSettingsStore.activeLevels,
     );
@@ -5221,7 +5237,12 @@ class _KlineHomePageState extends State<KlineHomePage>
   /// 数据与图上同源（[buildIndicatorLegends]）。无多线指标时整条隐藏。
   Widget _buildCaptionLegendStrip() {
     final groups = buildIndicatorLegends(
-      mains: _splitActive ? _splitMainIndicators : _mainIndicators,
+      mains: captionLegendMains(
+        splitActive: _splitActive,
+        singleMains: _mainIndicators,
+        splitMains: _splitMainIndicators,
+        splitWindowBaiduOn: _splitWindowBaiduOn.values,
+      ),
       subs: _splitActive ? _sessionSplitSubIndicators : _sessionSubIndicators,
       mathConfig: _mathIndicatorConfig,
       stepRhythmByKn: _stepFreeze.stepRhythmHistoryByKn,
@@ -6840,6 +6861,11 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
       mainIndicators: split ? _splitMainIndicators : _mainIndicators,
       onMainIndicatorsChanged:
           split ? _applySplitMainIndicators : _applyMainIndicators,
+      localBaiduOn: split
+          ? (_splitWindowBaiduOn[level] ?? const <MainChartIndicator>{})
+          : null,
+      onLocalBaiduChanged:
+          split ? (on) => _setSplitWindowBaidu(level, on) : null,
       subIndicators: split ? _sessionSplitSubIndicators : _sessionSubIndicators,
       onSubIndicatorsChanged:
           split ? _applySplitSubIndicators : _applySubIndicators,
@@ -7771,6 +7797,7 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
     if (!mounted) return;
     // 首次开分窗：每窗默认 Kn + 连线，其余指标由用户自行勾选。
     if (v) _ensureSplitIndicators();
+    if (!v) _splitWindowBaiduOn.clear();
     // 重新开分窗时副图胶囊条从头量起，避免沿用上一次运行的高占位。
     _chartSync.resetSubChipBand();
     _panelUi(() {}, sheetSetState: sheetSetState);

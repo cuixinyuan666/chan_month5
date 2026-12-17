@@ -209,6 +209,34 @@ effective_date,crawl_date,short_support,short_resistance,long_support,long_resis
           ['短期压力', '长期支撑']);
     });
 
+    test('分窗顶栏图例：任一层窗本地开启百度项，图例仍保留「百度」组（只图形+名称、无数字）', () {
+      final mains = captionLegendMains(
+        splitActive: true,
+        singleMains: const <MainChartIndicator>{},
+        splitMains: <MainChartIndicator>{
+          MainChartIndicator.kn(0),
+          MainChartIndicator.kn(1),
+        },
+        splitWindowBaiduOn: <Set<MainChartIndicator>>[
+          {const MainChartIndicator.baiduShortSupport(0)},
+          {const MainChartIndicator.baiduLongResistance(0)},
+        ],
+      );
+      final groups = buildIndicatorLegends(
+        mains: mains,
+        subs: const {},
+        mathConfig: const MathIndicatorConfig(),
+      );
+      expect(groups.length, 1);
+      expect(groups.single.title, '百度');
+      expect(groups.single.lines.map((l) => l.label).toList(),
+          ['短期支撑', '长期压力']);
+      expect(
+          groups.single.lines.any((l) => RegExp(r'\d').hasMatch(l.label)),
+          isFalse,
+          reason: '顶栏图例只保留图形+名称，数值不在图例');
+    });
+
     test('十字信息含百度六项读数，取值与指标栏同源（最近已生效快照，生效日前无行）', () {
       final rows = parseBaiduLevelsCsv(_csv);
       final bars = _bars(120);
