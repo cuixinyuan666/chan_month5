@@ -78,6 +78,12 @@ Future<void> _expandBaidu(WidgetTester tester, Key key) async {
   await tester.pumpAndSettle();
   await tester.tap(baidu);
   await tester.pumpAndSettle();
+  // 百度母类下嵌套二级子分组：价位（短期支撑/压力等六项）。
+  final levels = _overlayText(key, '价位');
+  await tester.ensureVisible(levels);
+  await tester.pumpAndSettle();
+  await tester.tap(levels);
+  await tester.pumpAndSettle();
 }
 
 TextDecoration? _itemDecoration(WidgetTester tester, Key key, String label) {

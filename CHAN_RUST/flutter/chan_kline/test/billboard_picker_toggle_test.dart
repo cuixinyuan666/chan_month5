@@ -75,6 +75,11 @@ Future<void> _openMainPicker(WidgetTester tester, Key key) async {
 }
 
 Future<void> _expandBillboard(WidgetTester tester, Key key) async {
+  final baidu = _overlayText(key, '百度');
+  await tester.ensureVisible(baidu);
+  await tester.pumpAndSettle();
+  await tester.tap(baidu);
+  await tester.pumpAndSettle();
   final bb = _overlayText(key, '龙虎榜');
   await tester.ensureVisible(bb);
   await tester.pumpAndSettle();

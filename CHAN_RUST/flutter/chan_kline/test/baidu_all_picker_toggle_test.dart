@@ -120,7 +120,8 @@ void main() {
     await tester.pump();
     await _openPicker(tester, key, true);
     await _expandGroup(tester, key, 'main-indicator-picker', '百度');
-    for (final label in ['目标价均值', '目标价最高', '目标价最低', '经典形态', '摆动事件']) {
+    await _expandGroup(tester, key, 'main-indicator-picker', '目标价');
+    for (final label in ['目标价均值', '目标价最高', '目标价最低']) {
       await tester.ensureVisible(
           _overlayText(key, 'main-indicator-picker', label));
       await tester.pumpAndSettle();
@@ -140,6 +141,17 @@ void main() {
       changed!.where((e) => e.kind.isBaiduTarget || e.kind.isBaiduEvent).length,
       1,
     );
+    await _expandGroup(tester, key, 'main-indicator-picker', '技术事件');
+    for (final label in ['经典形态', '摆动事件']) {
+      await tester.ensureVisible(
+          _overlayText(key, 'main-indicator-picker', label));
+      await tester.pumpAndSettle();
+      expect(
+        _itemDecoration(tester, key, 'main-indicator-picker', label),
+        TextDecoration.lineThrough,
+        reason: '$label 默认应关闭',
+      );
+    }
   });
 
   testWidgets('单图：百度评分默认全关，点选技术评分进全局集', (tester) async {
@@ -161,7 +173,8 @@ void main() {
     );
     await tester.pump();
     await _openPicker(tester, key, false);
-    await _expandGroup(tester, key, 'sub-indicator-picker', '百度评分');
+    await _expandGroup(tester, key, 'sub-indicator-picker', '百度');
+    await _expandGroup(tester, key, 'sub-indicator-picker', '评分');
     expect(
       _itemDecoration(tester, key, 'sub-indicator-picker', '技术评分'),
       TextDecoration.lineThrough,
@@ -208,7 +221,8 @@ void main() {
     );
     await tester.pump();
     await _openPicker(tester, k1Key, false);
-    await _expandGroup(tester, k1Key, 'sub-indicator-picker', '百度评分');
+    await _expandGroup(tester, k1Key, 'sub-indicator-picker', '百度');
+    await _expandGroup(tester, k1Key, 'sub-indicator-picker', '评分');
     expect(
       _itemDecoration(tester, k1Key, 'sub-indicator-picker', '技术评分'),
       TextDecoration.lineThrough,
@@ -229,12 +243,85 @@ void main() {
     );
     expect(k0BaiduSub, isNull);
     await _openPicker(tester, k0Key, false);
-    await _expandGroup(tester, k0Key, 'sub-indicator-picker', '百度评分');
+    await _expandGroup(tester, k0Key, 'sub-indicator-picker', '百度');
+    await _expandGroup(tester, k0Key, 'sub-indicator-picker', '评分');
     expect(
       _itemDecoration(tester, k0Key, 'sub-indicator-picker', '技术评分'),
       TextDecoration.lineThrough,
       reason: 'K1 窗开启不应影响 K0 窗',
     );
     expect(globalChanged, 0);
+  });
+
+  testWidgets('选择面板：百度母类嵌套子分组，指标项不显示变量读数', (tester) async {
+    const key = ValueKey('single-nest');
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 1280,
+            height: 800,
+            child: _chart(key: key),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await _openPicker(tester, key, true);
+    await _expandGroup(tester, key, 'main-indicator-picker', '百度');
+    for (final sub in ['价位', '目标价', '技术事件', '龙虎榜']) {
+      expect(
+        _overlayText(key, 'main-indicator-picker', sub),
+        findsWidgets,
+        reason: '主图百度母类下应有子分组 $sub',
+      );
+    }
+    await _expandGroup(tester, key, 'main-indicator-picker', '目标价');
+    expect(
+      _overlayText(key, 'main-indicator-picker', '目标价均值'),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('main-indicator-picker')),
+        matching: find.textContaining('11.46'),
+      ),
+      findsNothing,
+      reason: '选择面板项后不应显示变量值',
+    );
+    final item = tester.widget<Text>(
+        _overlayText(key, 'main-indicator-picker', '目标价均值'));
+    final root = item.textSpan! as TextSpan;
+    expect(root.children!.length, 1, reason: '指标项只渲染名称一个片段');
+    await tester.tap(find.byTooltip('关闭'));
+    await tester.pumpAndSettle();
+
+    await _openPicker(tester, key, false);
+    await _expandGroup(tester, key, 'sub-indicator-picker', '百度');
+    for (final sub in ['评分', '分析', '资金', '情绪', '股东']) {
+      expect(
+        _overlayText(key, 'sub-indicator-picker', sub),
+        findsWidgets,
+        reason: '副图百度母类下应有子分组 $sub',
+      );
+    }
+    expect(
+      _overlayText(key, 'sub-indicator-picker', '百度评分'),
+      findsNothing,
+      reason: '不再另起「百度评分」等并列母类',
+    );
+    await _expandGroup(tester, key, 'sub-indicator-picker', '评分');
+    expect(
+      _overlayText(key, 'sub-indicator-picker', '技术评分'),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('sub-indicator-picker')),
+        matching: find.textContaining('30'),
+      ),
+      findsNothing,
+      reason: '副图选择面板项后也不显示变量值',
+    );
   });
 }

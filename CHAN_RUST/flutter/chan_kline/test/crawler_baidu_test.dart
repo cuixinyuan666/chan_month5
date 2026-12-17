@@ -82,7 +82,7 @@ void main() {
       expect(texts[BaiduField.holderCount], '9.64万');
     });
 
-    test('目标价标记：同槽保留、区间外快照不堆首根、同价分列', () {
+    test('目标价标记：同槽保留、首根前快照对齐首根、同价分列', () {
       final rows = parseBaiduSeriesCsv(_seriesCsv);
       final bars = [DateTime(2026, 12, 15), DateTime(2026, 12, 16)];
       final marks = baiduTargetMarks(
@@ -93,16 +93,31 @@ void main() {
       );
       expect(marks.length, 2);
       expect(marks.every((m) => m.barIdx == 0), isTrue);
+      // 统一口径（与快照序列/读数一致）：区间前快照对齐首根，不再静默丢弃。
       final lateBars = [DateTime(2026, 12, 20)];
-      expect(
-        baiduTargetMarks(
-          rows: rows,
-          barDates: lateBars,
-          stepBarIdx: 0,
-          fields: {BaiduField.targetAvg},
-        ),
-        isEmpty,
+      final lateMarks = baiduTargetMarks(
+        rows: rows,
+        barDates: lateBars,
+        stepBarIdx: 0,
+        fields: {BaiduField.targetAvg},
       );
+      expect(lateMarks.length, 1);
+      expect(lateMarks.single.barIdx, 0);
+      expect(lateMarks.single.price, 11.46);
+      // 目标价超出绘图区：贴边 + 方向标记（above/below），不再无声钳边。
+      final above = baiduTargetMarkerPlacement(
+          rawY: -20, plotTop: 0, plotH: 100, radius: 6);
+      expect(above.edge, BaiduTargetEdge.above);
+      expect(above.offscreen, isTrue);
+      expect(above.y, greaterThanOrEqualTo(0));
+      final below = baiduTargetMarkerPlacement(
+          rawY: 140, plotTop: 0, plotH: 100, radius: 6);
+      expect(below.edge, BaiduTargetEdge.below);
+      expect(below.y, lessThanOrEqualTo(100));
+      final inside = baiduTargetMarkerPlacement(
+          rawY: 50, plotTop: 0, plotH: 100, radius: 6);
+      expect(inside.edge, BaiduTargetEdge.none);
+      expect(inside.y, 50);
       final samePrice = baiduTargetLayout(const [
         BaiduTargetMark(0, BaiduField.targetAvg, 10),
         BaiduTargetMark(0, BaiduField.targetMax, 10),
@@ -123,13 +138,15 @@ void main() {
       ];
       final byBar = baiduEventsByBar(rows: rows, barDates: bars, stepBarIdx: 3);
       // 12/8 事件 12/9 生效落第 1 根（不回画事件当日），同日两条不丢；
-      // 3 月事件生效日在区间外不堆首根。
-      expect(byBar.keys.toList(), [1, 2, 3]);
+      // 统一口径：3 月区间前事件对齐首根（与快照序列/读数的「首根前仍可见」一致）。
+      expect(byBar.keys.toList(), [0, 1, 2, 3]);
+      expect(byBar[0]!.length, 1);
+      expect(byBar[0]!.single.category, BaiduEventCategory.classic);
+      expect(byBar[0]!.single.direction, BaiduEventDirection.short);
       expect(byBar[1]!.length, 2);
-      expect(
-        baiduEventsByBar(rows: rows, barDates: bars, stepBarIdx: 0),
-        isEmpty,
-      );
+      final atStep0 = baiduEventsByBar(rows: rows, barDates: bars, stepBarIdx: 0);
+      expect(atStep0.keys.toList(), [0]);
+      expect(atStep0[0]!.single.category, BaiduEventCategory.classic);
       final texts = baiduEventValueTextsAtBar(rows, bars, 3);
       expect(texts[BaiduEventCategory.oscillator], '看涨 异同移动平均线（MACD）');
       expect(texts[BaiduEventCategory.classic], '看跌 顶部三角形');
@@ -176,29 +193,39 @@ void main() {
   });
 
   group('百度全部指标目录与默认全关', () {
-    test('主图七项归百度母类、副图四十项五母类，只挂 K0', () {
+    test('主图七项归百度母类、副图四十项归百度母类 + 五个子分组，只挂 K0', () {
       final mains = buildMainIndicatorCatalog(3)
           .where((e) => e.kind.isBaiduTarget || e.kind.isBaiduEvent)
           .toList();
       expect(mains.length, 7);
       expect(mains.every((e) => e.kind.categoryLabel == '百度'), isTrue);
       expect(mains.every((e) => e.kn == 0), isTrue);
+      // 百度母类下二级分组：目标价 3 项、技术事件 4 项。
+      expect(
+        mains.where((e) => e.kind.subCategoryLabel == '目标价').length,
+        3,
+      );
+      expect(
+        mains.where((e) => e.kind.subCategoryLabel == '技术事件').length,
+        4,
+      );
       final subs = buildSubIndicatorCatalog(3)
           .where((e) => e.kind.isBaiduSub)
           .toList();
       expect(subs.length, 40);
       expect(subs.every((e) => e.kn == 0), isTrue);
+      expect(subs.every((e) => e.kind.categoryLabel == '百度'), isTrue);
       final byGroup = <String, int>{};
       for (final e in subs) {
-        byGroup[e.kind.categoryLabel] =
-            (byGroup[e.kind.categoryLabel] ?? 0) + 1;
+        final sub = e.kind.subCategoryLabel ?? '';
+        byGroup[sub] = (byGroup[sub] ?? 0) + 1;
       }
       expect(byGroup, {
-        '百度评分': 12,
-        '百度分析': 4,
-        '百度资金': 13,
-        '百度情绪': 7,
-        '百度股东': 4,
+        '评分': 5,
+        '分析': 11,
+        '资金': 13,
+        '情绪': 7,
+        '股东': 4,
       });
       expect(
         subs.map((e) => e.kind.baiduSubField).toSet().length,

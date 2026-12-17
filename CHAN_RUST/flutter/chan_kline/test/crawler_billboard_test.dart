@@ -89,18 +89,22 @@ effective_date,trade_date,category,reason,buy_amt,sell_amt,net_amt,chg
       expect(stepped.keys.toList(), [1]);
     });
 
-    test('区间前事件不堆首根 K（读数仍取最近已生效）', () {
+    test('区间前事件统一对齐首根 K（读数仍取最近已生效）', () {
       final rows = parseBillboardCsv('''
 effective_date,trade_date,category,reason,buy_amt,sell_amt,net_amt,chg
 2025-08-02,2025-08-01,跌幅偏离,日跌幅偏离值达到7%的前5只证券,1.0,2.0,-52000000.0,-9.5
 2025-09-03,2025-09-02,涨幅偏离,日涨幅偏离值达到7%的前5只证券,2.0,1.0,54653726.0,10.0
 ''');
-      // 可见区间自 2025-09-03 起：08-01 事件生效日在区间外，不画；
-      // 09-02 事件 effective=09-03 恰为首根，画在首根。
+      // 可见区间自 2025-09-03 起：08-01 事件生效日在区间前，与快照序列
+      // 同一口径对齐首根（不再丢事件）；09-02 事件 effective=09-03 恰为首根。
       final byBar =
           billboardEventsByBar(rows: rows, barDates: _bars, stepBarIdx: 5);
       expect(byBar.keys.toList(), [0]);
-      expect(byBar[0]!.single.category, BillboardCategory.rise);
+      expect(byBar[0]!.length, 2);
+      expect(
+        byBar[0]!.map((e) => e.category).toSet(),
+        {BillboardCategory.rise, BillboardCategory.fall},
+      );
       // 读数不受影响：首根时跌幅偏离最近已生效仍是区间外那条。
       expect(
         billboardValueTextsAtBar(rows, _bars, 0)[BillboardCategory.fall],
@@ -208,12 +212,13 @@ effective_date,trade_date,category,reason,buy_amt,sell_amt,net_amt,chg
   });
 
   group('注册与开关模型', () {
-    test('母类龙虎榜五项独立、只挂 K0、默认全关', () {
+    test('龙虎榜五项嵌入百度母类（子分组龙虎榜）、只挂 K0、默认全关', () {
       final catalog = buildMainIndicatorCatalog(3);
       final bb = catalog.where((e) => e.kind.isBillboard).toList();
       expect(bb.length, 5);
       expect(bb.every((e) => e.kn == 0), isTrue);
-      expect(bb.every((e) => e.kind.categoryLabel == '龙虎榜'), isTrue);
+      expect(bb.every((e) => e.kind.categoryLabel == '百度'), isTrue);
+      expect(bb.every((e) => e.kind.subCategoryLabel == '龙虎榜'), isTrue);
       expect(bb.map((e) => e.label).join('|'), '涨幅偏离|跌幅偏离|振幅|换手率|其他');
       expect(
         bb.map((e) => e.kind.billboardCategory).toSet().length,
