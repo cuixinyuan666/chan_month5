@@ -1,4 +1,5 @@
 import '../data/crawler_levels.dart';
+import '../data/crawler_margin.dart';
 import 'divergence_algo.dart';
 import 'k0_line.dart';
 import 'level_models.dart';
@@ -463,6 +464,30 @@ enum SubIndicatorKind {
   ninetyThree,
   /// 浮筹率 CYF13。0 = 全被长线锁死，100 = 全是短线浮筹。近似，换手用替身。仅 K0。
   cyf,
+  /// 两融·融资净买入（爬虫 q_margin rzjme，柱；仅挂 K0，跨层副图，防未来见 crawler_margin.dart）
+  marginNetBuy,
+  /// 两融·融资余额占比（爬虫 q_margin rzyezb，线；仅挂 K0，跨层副图）
+  marginBalanceRatio,
+  /// 两融·融券余额（爬虫 q_margin rqye，线；仅挂 K0，跨层副图）
+  marginShortBalance,
+}
+
+/// 两融母类副图指标（2026-12-17：母类「两融」下融资净买入/融资余额占比/
+/// 融券余额三项独立开关、默认全关；只挂 K0 显示层，但各层级窗口都可开、
+/// 每窗本地开关互不影响，与百度母类同一模型）。
+extension SubIndicatorKindMargin on SubIndicatorKind {
+  bool get isMargin =>
+      this == SubIndicatorKind.marginNetBuy ||
+      this == SubIndicatorKind.marginBalanceRatio ||
+      this == SubIndicatorKind.marginShortBalance;
+
+  /// 两融副图指标 → 爬虫两融字段（非两融类返回 null）。
+  MarginField? get marginField => switch (this) {
+        SubIndicatorKind.marginNetBuy => MarginField.netBuy,
+        SubIndicatorKind.marginBalanceRatio => MarginField.balanceRatio,
+        SubIndicatorKind.marginShortBalance => MarginField.shortBalance,
+        _ => null,
+      };
 }
 
 /// 副图指标类别元数据。
@@ -519,6 +544,10 @@ extension SubIndicatorKindMeta on SubIndicatorKind {
       case SubIndicatorKind.ninetyThree:
       case SubIndicatorKind.cyf:
         return '筹码';
+      case SubIndicatorKind.marginNetBuy:
+      case SubIndicatorKind.marginBalanceRatio:
+      case SubIndicatorKind.marginShortBalance:
+        return '两融';
     }
   }
 
@@ -590,6 +619,12 @@ extension SubIndicatorKindMeta on SubIndicatorKind {
         return 32;
       case SubIndicatorKind.cyf:
         return 34;
+      case SubIndicatorKind.marginNetBuy:
+        return 35;
+      case SubIndicatorKind.marginBalanceRatio:
+        return 36;
+      case SubIndicatorKind.marginShortBalance:
+        return 37;
     }
   }
 }
@@ -776,6 +811,21 @@ class SubChartIndicator {
       : kind = SubIndicatorKind.lockFactor,
         bsClass = null,
         diverAlgo = null;
+  /// 仅挂 K0。两融·融资净买入（爬虫数据按代码读 margin.csv）。
+  const SubChartIndicator.marginNetBuy(this.kn)
+      : kind = SubIndicatorKind.marginNetBuy,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。两融·融资余额占比。
+  const SubChartIndicator.marginBalanceRatio(this.kn)
+      : kind = SubIndicatorKind.marginBalanceRatio,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。两融·融券余额。
+  const SubChartIndicator.marginShortBalance(this.kn)
+      : kind = SubIndicatorKind.marginShortBalance,
+        bsClass = null,
+        diverAlgo = null;
 
   String get label {
     switch (kind) {
@@ -848,6 +898,12 @@ class SubChartIndicator {
         return '横盘法';
       case SubIndicatorKind.ninetyThree:
         return '90比3';
+      case SubIndicatorKind.marginNetBuy:
+        return '融资净买入';
+      case SubIndicatorKind.marginBalanceRatio:
+        return '融资余额占比';
+      case SubIndicatorKind.marginShortBalance:
+        return '融券余额';
     }
   }
 
@@ -1093,6 +1149,11 @@ List<SubChartIndicator> buildSubIndicatorCatalog(
   out.add(const SubChartIndicator.shiftDown(0));
   out.add(const SubChartIndicator.sideways(0));
   out.add(const SubChartIndicator.ninetyThree(0));
+  // 两融母类（融资净买入/融资余额占比/融券余额）：只挂 K0（爬虫数据按代码读；
+  // 无 CSV 的股票不画），默认不勾。
+  out.add(const SubChartIndicator.marginNetBuy(0));
+  out.add(const SubChartIndicator.marginBalanceRatio(0));
+  out.add(const SubChartIndicator.marginShortBalance(0));
   return out;
 }
 
@@ -1104,6 +1165,13 @@ const List<MainChartIndicator> baiduMainIndicators = <MainChartIndicator>[
   MainChartIndicator.baiduLongResistance(0),
   MainChartIndicator.baiduStopLossBull(0),
   MainChartIndicator.baiduStopLossBear(0),
+];
+
+/// 两融母类三项副图指标（只挂 K0 显示层；跨层副图）。
+const List<SubChartIndicator> marginSubIndicators = <SubChartIndicator>[
+  SubChartIndicator.marginNetBuy(0),
+  SubChartIndicator.marginBalanceRatio(0),
+  SubChartIndicator.marginShortBalance(0),
 ];
 
 /// 顶部指标名称条 / 图例排序用的「有效层级」：
@@ -1218,6 +1286,7 @@ List<SubChartIndicator> subIndicatorsForLevel(
     candidates.add(const SubChartIndicator.shiftDown(0));
     candidates.add(const SubChartIndicator.sideways(0));
     candidates.add(const SubChartIndicator.ninetyThree(0));
+    candidates.addAll(marginSubIndicators);
   }
   return candidates.where(allow.contains).toList();
 }
@@ -1310,15 +1379,19 @@ Set<MainChartIndicator> drawnMainIndicatorsForLevel({
 /// 分窗单窗实际绘制的副图指标：只画本层已勾选项，没勾就留空。
 ///
 /// 分窗不再默认补一根该层量柱（副图带高度仍由 `forceSubPane` 保证一致）。
+/// 两融三项是跨层副图（只挂 K0）：分窗改取本窗本地开启集 [localMarginOn]
+/// （默认全关、各窗独立，与百度母类同一模型），不看全局勾选集里的两融项。
 Set<SubChartIndicator> drawnSubIndicatorsForLevel({
   required int level,
   required Set<SubChartIndicator> selected,
   required Set<SubChartIndicator> muted,
+  Set<SubChartIndicator> localMarginOn = const {},
 }) {
-  return selected
-      .where((e) => e.displayLevel == level)
-      .toSet()
-      .difference(muted);
+  return <SubChartIndicator>{
+    ...selected.where(
+        (e) => e.displayLevel == level && !e.kind.isMargin),
+    ...localMarginOn.where((e) => e.kind.isMargin),
+  }.difference(muted);
 }
 
 /// 层全选后默认「实际绘制」的主图（用于文档/测试口径）。
@@ -1399,6 +1472,10 @@ bool isDefaultDrawnSub(SubChartIndicator e) {
     case SubIndicatorKind.sideways:
     case SubIndicatorKind.ninetyThree:
     case SubIndicatorKind.cyf:
+    case SubIndicatorKind.marginNetBuy:
+    case SubIndicatorKind.marginBalanceRatio:
+    case SubIndicatorKind.marginShortBalance:
+      // 两融三项默认关闭（与百度母类同口径）：需在指标面板手动勾选。
       return false;
   }
 }

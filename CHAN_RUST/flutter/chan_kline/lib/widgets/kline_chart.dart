@@ -42,6 +42,7 @@ import '../compute/divergence_freeze_store.dart';
 import '../compute/math_series_freeze_store.dart';
 import '../compute/step_rhythm_compute.dart';
 import '../data/crawler_levels.dart';
+import '../data/crawler_margin.dart';
 import '../models/divergence_algo.dart';
 import '../models/math_indicator_config.dart';
 import '../compute/level_unit_bar_view_compute.dart';
@@ -187,6 +188,8 @@ class KlineChart extends StatefulWidget {
     this.onSubIndicatorsChanged,
     this.localBaiduOn,
     this.onLocalBaiduChanged,
+    this.localMarginOn,
+    this.onLocalMarginChanged,
     this.indicatorsEnabled = true,
     this.autoFollowLatest = false,
     this.isPlaying = false,
@@ -206,6 +209,7 @@ class KlineChart extends StatefulWidget {
     this.chipPeakStore,
     this.chipOnlyMode = false,
     this.baiduLevels = const [],
+    this.marginRows = const [],
     this.lookupEngine,
     this.sessionAsOfBundle,
     this.strategySignals = const [],
@@ -323,6 +327,11 @@ class KlineChart extends StatefulWidget {
   final Set<MainChartIndicator>? localBaiduOn;
   /// 本窗百度六项本地开关变更回调（仅分窗由父层传入）。
   final ValueChanged<Set<MainChartIndicator>>? onLocalBaiduChanged;
+  /// 分窗本窗本地开启的两融三项（受控值；不传则用窗内自管状态）。
+  /// 父层据此汇总各窗并集，供全局顶栏图例展示「两融」图形+名称（不带数值）。
+  final Set<SubChartIndicator>? localMarginOn;
+  /// 本窗两融三项本地开关变更回调（仅分窗由父层传入）。
+  final ValueChanged<Set<SubChartIndicator>>? onLocalMarginChanged;
   /// 无数据时禁止点主/副图指标入口
   final bool indicatorsEnabled;
   final bool autoFollowLatest;
@@ -349,6 +358,8 @@ class KlineChart extends StatefulWidget {
   final bool chipOnlyMode;
   /// 百度价位爬虫数据（按当前股票代码读 CSV；空=不画）。
   final List<BaiduLevelRow> baiduLevels;
+  /// 两融爬虫数据（按当前股票代码读 margin.csv；空=不画）。
+  final List<MarginRow> marginRows;
   /// 会话增量 Lookup；Painter / 十字 / chip 复用同一份，禁止各画一次 Full build。
   final IncrementalBarFeatureLookup? lookupEngine;
   /// 步进当步仓：十字 asOf 优先取这份（与当时管道仓同构），未命中才回落 Full FFI。
@@ -569,6 +580,12 @@ class _KlineChartState extends State<KlineChart> {
   Set<MainChartIndicator> _localBaiduOnState = {};
   Set<MainChartIndicator> get _localBaiduOn =>
       widget.localBaiduOn ?? _localBaiduOnState;
+
+  /// 分窗各窗独立的两融三项本地开启集（默认全关；只影响本窗，不写全局勾选集，
+  /// 与百度六项同一模型）。
+  Set<SubChartIndicator> _localMarginOnState = {};
+  Set<SubChartIndicator> get _localMarginOn =>
+      widget.localMarginOn ?? _localMarginOnState;
 
   /// 滚轮缩放轴（2026-12-03 用户要求）：默认横向。滚轮时顶边栏出现方向标志，
   /// 点一下切换横/竖。分窗/画板方向按 owner 记在 [ChartSyncController]；
@@ -872,7 +889,18 @@ class _KlineChartState extends State<KlineChart> {
       level: lv,
       selected: _activeSubs,
       muted: _mutedSubs,
+      localMarginOn: _localMarginOn,
     );
+  }
+
+  /// 本窗生效的副图勾选集：单图直接用全局集；分窗里非两融项取全局集本层子集，
+  /// 两融三项改取本窗本地开启集（默认全关，各层级窗互不影响）。
+  Set<SubChartIndicator> get _effectiveSelectedSubs {
+    if (widget.displayLevel == null) return _activeSubs;
+    return <SubChartIndicator>{
+      ..._activeSubs.where((e) => !e.kind.isMargin),
+      ..._localMarginOn,
+    };
   }
 
   /// 本窗显示层在全局勾选集里的子集（分窗时用于 chip 展示与读数）。
@@ -885,7 +913,12 @@ class _KlineChartState extends State<KlineChart> {
   Set<SubChartIndicator> get _levelSubs {
     final lv = widget.displayLevel;
     if (lv == null) return _activeSubs;
-    return _activeSubs.where((e) => e.displayLevel == lv).toSet();
+    // 两融三项跨层：本窗本地开启的并入本层（chip/读数与绘制同口径）。
+    return <SubChartIndicator>{
+      ..._activeSubs
+          .where((e) => e.displayLevel == lv && !e.kind.isMargin),
+      ..._localMarginOn,
+    };
   }
 
   /// 当前数据最高 Kn → 动态生成可选指标
@@ -919,7 +952,11 @@ class _KlineChartState extends State<KlineChart> {
   List<SubChartIndicator> get _pickerSubCatalog {
     final lv = widget.displayLevel;
     if (lv == null) return _subCatalog;
-    return _subCatalog.where((e) => e.displayLevel == lv).toList();
+    // 两融母类三项是跨层副图（只挂 K0）：每个层级窗的选择面板都要能开关它们，
+    // 面板展示时由 sharedLevelItem 并入本窗层级区块（不再额外冒出 K0 区块）。
+    return _subCatalog
+        .where((e) => e.displayLevel == lv || e.kind.isMargin)
+        .toList();
   }
 
   /// 副图是否展开（无勾选副图指标则收起整块副图区）。
@@ -928,7 +965,8 @@ class _KlineChartState extends State<KlineChart> {
   bool get _showSubPane => !_subPaneHidden && _subPaneVisible;
 
   /// 本窗是否存在副图块（有勾选副图，或分窗强制占位）。
-  bool get _subPaneVisible => _activeSubs.isNotEmpty || widget.forceSubPane;
+  bool get _subPaneVisible =>
+      _levelSubs.isNotEmpty || widget.forceSubPane;
 
   double _resolveMainPlotTop(BuildContext context) {
     if (!widget.mobileLayout) return KlineViewport.padT;
@@ -2001,11 +2039,13 @@ class _KlineChartState extends State<KlineChart> {
     if (lv == null) return rows;
     final filtered = crosshairRowsForLevel(rows, lv);
     final baidu = _baiduCrosshairRowsAt(barIdx);
-    if (baidu.isEmpty) return filtered;
+    final margin = _marginCrosshairRowsAt(barIdx);
+    if (baidu.isEmpty && margin.isEmpty) return filtered;
     return [
       ...filtered,
       const CrosshairTooltipRow.starSeparator(),
       ...baidu,
+      ...margin,
     ];
   }
 
@@ -2043,6 +2083,34 @@ class _KlineChartState extends State<KlineChart> {
     final i = barIdx.clamp(0, widget.bars.length - 1);
     return baiduLevelValueTextsAtBar(
       widget.baiduLevels,
+      _baiduBarDates(),
+      i,
+    );
+  }
+
+  /// 十字信息里的两融三项读数（当前十字所在根及之前最近一行已生效数据）。
+  List<CrosshairTooltipRow> _marginCrosshairRowsAt(int barIdx) {
+    if (widget.marginRows.isEmpty || widget.bars.isEmpty) return const [];
+    final i = barIdx.clamp(0, widget.bars.length - 1);
+    return marginCrosshairTooltipRows(
+      rows: widget.marginRows,
+      barDates: _baiduBarDates(),
+      barIdx: i,
+    );
+  }
+
+  /// 指标栏（窗内读数条）两融三项数值：十字线当步 / 冻结根 / 否则末根；
+  /// 与十字信息同源（当前显示根及之前最近一行已生效数据）。
+  Map<MarginField, String> _marginReadoutTexts() {
+    if (widget.marginRows.isEmpty || widget.bars.isEmpty) return const {};
+    final frozenBar = _crosshairFrozen ? _frozenBarIdx : null;
+    final barIdx = frozenBar ??
+        ((_crosshairEnabled && _crosshairBarIdx != null)
+            ? _crosshairBarIdx!
+            : widget.bars.length - 1);
+    final i = barIdx.clamp(0, widget.bars.length - 1);
+    return marginValueTextsAtBar(
+      widget.marginRows,
       _baiduBarDates(),
       i,
     );
@@ -2173,6 +2241,9 @@ class _KlineChartState extends State<KlineChart> {
       tickPeaks: tickPeaks,
       baiduRows: widget.displayLevel == null
           ? _baiduCrosshairRowsAt(barIdx)
+          : const [],
+      marginRows: widget.displayLevel == null
+          ? _marginCrosshairRowsAt(barIdx)
           : const [],
     );
     return out;
@@ -3011,18 +3082,29 @@ class _KlineChartState extends State<KlineChart> {
       );
     }
     final subValues = _subChipValueByInd();
+    final marginValues = _marginReadoutTexts();
     return IndicatorPickerOverlay<SubChartIndicator>(
       key: const ValueKey('sub-indicator-picker'),
       title: widget.displayLevel == null ? '副图指标' : '副图指标（K${widget.displayLevel}）',
       catalog: _pickerSubCatalog,
-      selected: _activeSubs,
-      onToggle: _toggleSubSelection,
+      // 面板勾选态按本窗实际显示态：分窗时被本窗本地关掉的两融项显示为未勾选。
+      selected: _effectiveSelectedSubs,
+      onToggle: _toggleSubFromPicker,
       labelOf: (e) => e.label,
       displayLevelOf: (e) => e.displayLevel,
       categoryLabelOf: (e) => e.kind.categoryLabel,
       categoryOrderOf: (e) => e.kind.categoryOrder,
       itemOrderOf: subIndicatorPickerOrder,
-      valueTextOf: (e) => subValues[e],
+      // 两融数值在指标面板项右侧与窗内指标栏同步显示（不再放顶栏图例）。
+      valueTextOf: (e) {
+        final f = e.kind.marginField;
+        return f == null ? subValues[e] : marginValues[f];
+      },
+      // 分窗各层窗口：两融母类三项并入本层区块（面板结构各层统一）；
+      // 单图集成：两融自然挂在 K0 层下，不跨层重复。
+      sharedLevelItem: widget.displayLevel == null
+          ? null
+          : (e) => e.kind.isMargin,
       onClose: _closeIndicatorPicker,
     );
   }
@@ -3239,9 +3321,54 @@ class _KlineChartState extends State<KlineChart> {
     _toggleLocalMuteMain(item);
   }
 
+  /// 面板点选：分窗里两融三项改为切本窗本地开关（不影响其它层级窗口）；
+  /// 其余指标与单图口径不变，走全局勾选集。
+  void _toggleSubFromPicker(SubChartIndicator item) {
+    if (item.kind.isMargin && widget.displayLevel != null) {
+      _toggleLocalMargin(item);
+      return;
+    }
+    _toggleSubSelection(item);
+  }
+
+  /// 分窗本窗本地切换两融三项：默认全关，首次点击加入本地开启集；
+  /// 再次点击移除。只影响本窗，不回调全局勾选集；变更同时上报父层
+  ///（父层汇总各窗并集供顶栏图例，互不影响其它层）。
+  void _toggleLocalMargin(SubChartIndicator item) {
+    final current = _localMarginOn;
+    final next = Set<SubChartIndicator>.from(current);
+    final turningOn = !next.contains(item);
+    if (turningOn) {
+      next.add(item);
+    } else {
+      next.remove(item);
+    }
+    setState(() {
+      if (turningOn) {
+        _mutedSubs = Set<SubChartIndicator>.from(_mutedSubs)..remove(item);
+      }
+      if (widget.localMarginOn == null) _localMarginOnState = next;
+    });
+    if (widget.localMarginOn != null || widget.onLocalMarginChanged != null) {
+      widget.onLocalMarginChanged?.call(next);
+    }
+  }
+
   void _toggleMuteSub(SubChartIndicator item) {
     if (!widget.indicatorsEnabled) return;
     _clearTickIdleYinYang(rebuild: false);
+    // 单图：两融项 chip 点按走全局勾选集（面板同步取消勾选、图例同步去掉）。
+    // 分窗：各层级窗口独立，chip 点按只切本窗本地开关，不影响其它层级窗。
+    if (item.kind.isMargin) {
+      if (widget.displayLevel != null) {
+        _toggleLocalMargin(item);
+        return;
+      }
+      if (widget.onSubIndicatorsChanged != null) {
+        _toggleSubSelection(item);
+        return;
+      }
+    }
     setState(() {
       if (_mutedSubs.contains(item)) {
         _mutedSubs = Set<SubChartIndicator>.from(_mutedSubs)..remove(item);
@@ -3285,12 +3412,27 @@ class _KlineChartState extends State<KlineChart> {
 
   List<IndicatorChipEntry> _subChipEntries() {
     final values = _subChipValueByInd();
+    // 两融三项跨层：各窗副图 chip 都显示本窗已开启的两融项，与绘制集同口径；
+    // 数值挂在对应 chip 的 valueText 上（顶栏图例只留图形+名称）。
+    final marginValues = _marginReadoutTexts();
     final list = _subCatalog.where(_levelSubs.contains).toList()
       ..sort((a, b) {
-        final lv = a.displayLevel.compareTo(b.displayLevel);
+        // 顺序与选择面板从上到下一致（母类 → 层内序）；分窗里两融并入本层
+        // 母类末尾，不按 K0 层前置到本层指标之前。
+        final la = widget.displayLevel != null && a.kind.isMargin
+            ? widget.displayLevel!
+            : a.displayLevel;
+        final lb = widget.displayLevel != null && b.kind.isMargin
+            ? widget.displayLevel!
+            : b.displayLevel;
+        final lv = la.compareTo(lb);
         if (lv != 0) return lv;
         final c = a.kind.categoryOrder.compareTo(b.kind.categoryOrder);
         if (c != 0) return c;
+        final o = subIndicatorPickerOrder(a).compareTo(
+          subIndicatorPickerOrder(b),
+        );
+        if (o != 0) return o;
         return a.label.compareTo(b.label);
       });
     return [
@@ -3299,7 +3441,9 @@ class _KlineChartState extends State<KlineChart> {
           label: e.label,
           displayLevel: e.displayLevel,
           muted: _mutedSubs.contains(e),
-          valueText: values[e],
+          valueText: e.kind.marginField == null
+              ? values[e]
+              : marginValues[e.kind.marginField],
           onTapToggle: () => _toggleMuteSub(e),
         ),
     ];
@@ -3418,7 +3562,7 @@ class _KlineChartState extends State<KlineChart> {
         subIndicators: _levelSubs,
       );
       final out = <SubChartIndicator, String>{};
-      for (final e in _levelSubs) {
+      for (final e in _levelSubs.where((e) => !e.kind.isMargin)) {
         final rows = lookup.crosshairSubRows(bar.idx, {e});
         out[e] = rows.isNotEmpty ? rows.first.value : '0';
       }
@@ -3643,6 +3787,7 @@ class _KlineChartState extends State<KlineChart> {
               chipPeakStore: widget.chipPeakStore,
               chipOnlyMode: widget.chipOnlyMode,
               baiduLevels: widget.baiduLevels,
+              marginRows: widget.marginRows,
               layer: layer,
               featureLookup: layer == _ChartPaintLayer.chip
                   ? BarFeatureLookup.empty()
@@ -4175,6 +4320,7 @@ class _KlineCompositePainter extends CustomPainter {
     this.chipPeakStore,
     this.chipOnlyMode = false,
     this.baiduLevels = const [],
+    this.marginRows = const [],
     this.layer = _ChartPaintLayer.base,
     required this.featureLookup,
     this.strategySignals = const [],
@@ -4298,6 +4444,7 @@ class _KlineCompositePainter extends CustomPainter {
   /// chip 分支：仅显示筹码分布，关闭所有缠论渲染
   final bool chipOnlyMode;
   final List<BaiduLevelRow> baiduLevels;
+  final List<MarginRow> marginRows;
 
   /// 策略买/卖：跟蜡烛同一套柱心，平移时一起走
   final List<SignalEvent> strategySignals;
@@ -9185,6 +9332,17 @@ class _KlineCompositePainter extends CustomPainter {
     _drawChenhaoSubs(
       canvas, w, chenhaoTop, chenhaoH, slotW, chenhaoItems,
     );
+    // 两融母类（爬虫）：净买入柱 + 占比线 + 融券线，共用副图内区；
+    // 每项独立开关，勾哪项画哪项。
+    final marginFields = <MarginField>{
+      for (final e in subIndicators)
+        if (e.kind.marginField != null) e.kind.marginField!,
+    };
+    if (marginFields.isNotEmpty) {
+      _drawMarginSubChart(
+        canvas, w, innerTop, innerH, barW, slotW, marginFields,
+      );
+    }
     // Kn Demark 已迁主图
     // Kn背驰：ratio 折线 + diver 柱（1/-1/0）
     final diverItems = subIndicators
@@ -9723,6 +9881,132 @@ class _KlineCompositePainter extends CustomPainter {
   bool get _needsChipHistogramFollow =>
       mainIndicators.any((e) => e.kind == MainIndicatorKind.chipHistogram);
 
+  /// 两融副图（爬虫 q_margin）：融资净买入柱（红涨绿跌）+ 融资余额占比线
+  /// （蓝）+ 融券余额线（紫）。防未来与百度同口径：行先按 effective_date
+  /// 对齐到 >= effective_date 的首根（每行只占对齐的那一根），再以步进
+  /// 当步截断（步进回退看不到未来行）。
+  /// 无数据不画：空值/无行根不画柱、线在该处断开，绝不跨越空值连线，
+  /// 也不用最近已生效值补画（最近已生效只用于读数）。
+  /// 比例：三项量纲不同（元 vs %），各自按自身全程极值归一（双轴口径），
+  /// 柱以 0 为轴；数值看指标栏/十字信息。
+  void _drawMarginSubChart(
+    Canvas canvas,
+    double w,
+    double innerTop,
+    double innerH,
+    double barW,
+    double slotW,
+    Set<MarginField> fields,
+  ) {
+    if (marginRows.isEmpty || bars.isEmpty || innerH <= 0) return;
+    final barDates = [
+      for (final b in bars)
+        DateTime.fromMillisecondsSinceEpoch(b.timeMs).copyWith(
+          hour: 0, minute: 0, second: 0, millisecond: 0, microsecond: 0),
+    ];
+    var stepPos = bars.length - 1;
+    if (stepIdx >= 0) {
+      final i = bars.indexWhere((b) => b.idx == stepIdx);
+      if (i >= 0) stepPos = i;
+    }
+    if (segAsOf != null) {
+      final i = bars.lastIndexWhere((b) => b.idx <= segAsOf!);
+      if (i >= 0 && i < stepPos) stepPos = i;
+    }
+    final bottom = innerTop + innerH;
+    double cxOf(int i) => _barCenterX(bars[i].idx, w, slotW);
+
+    // 净买入柱：极值含 0 对称取整轴（步进截止内全程极值，不随平移跳变）。
+    if (fields.contains(MarginField.netBuy)) {
+      final vals = marginSeriesAtBars(
+        rows: marginRows,
+        barDates: barDates,
+        stepBarIdx: stepPos,
+        field: MarginField.netBuy,
+      );
+      var maxAbs = 0.0;
+      for (final v in vals) {
+        if (v != null && v.abs() > maxAbs) maxAbs = v.abs();
+      }
+      if (maxAbs > 0) {
+        maxAbs *= 1.08;
+        final zeroY = innerTop + innerH / 2;
+        final dash = Paint()
+          ..color = const Color(0xFF9E9E9E).withValues(alpha: 0.5)
+          ..strokeWidth = 1;
+        for (var x = 0.0; x < w; x += 8) {
+          canvas.drawLine(
+              Offset(x, zeroY), Offset(math.min(x + 4, w), zeroY), dash);
+        }
+        final upPaint = Paint()..color = MarginStyle.netBuyUp;
+        final downPaint = Paint()..color = MarginStyle.netBuyDown;
+        final bw = math.max(1.0, barW * 0.7);
+        for (var i = 0; i <= stepPos; i++) {
+          final v = vals[i];
+          if (v == null || v == 0) continue;
+          final cx = cxOf(i);
+          if (cx < -slotW || cx > w + slotW) continue;
+          final y = zeroY - (v / maxAbs) * (innerH / 2);
+          canvas.drawRect(
+            Rect.fromLTRB(cx - bw / 2, math.min(y, zeroY), cx + bw / 2,
+                math.max(y, zeroY)),
+            v > 0 ? upPaint : downPaint,
+          );
+        }
+      }
+    }
+
+    // 占比/融券线：各自全程极值归一到内区（留 6% 边距）；相邻两根都有值
+    // 才连段，空值/无行处断线；孤立单点画小圆点。
+    for (final f in const [
+      MarginField.balanceRatio,
+      MarginField.shortBalance,
+    ]) {
+      if (!fields.contains(f)) continue;
+      final vals = marginSeriesAtBars(
+        rows: marginRows,
+        barDates: barDates,
+        stepBarIdx: stepPos,
+        field: f,
+      );
+      double? lo, hi;
+      for (final v in vals) {
+        if (v == null) continue;
+        if (lo == null || v < lo) lo = v;
+        if (hi == null || v > hi) hi = v;
+      }
+      if (lo == null || hi == null) continue;
+      var span = hi - lo;
+      if (span <= 0) span = hi.abs() > 0 ? hi.abs() * 0.1 : 1.0;
+      final pad = span * 0.06;
+      final minV = lo - pad;
+      final maxV = hi + pad;
+      double yOf(double v) => bottom - ((v - minV) / (maxV - minV)) * innerH;
+      final linePaint = Paint()
+        ..color = MarginStyle.colorOf(f)
+        ..strokeWidth = 1.4
+        ..style = PaintingStyle.stroke;
+      final dotPaint = Paint()..color = MarginStyle.colorOf(f);
+      for (var i = 0; i <= stepPos; i++) {
+        final v = vals[i];
+        if (v == null) continue;
+        final cx = cxOf(i);
+        if (cx < -slotW || cx > w + slotW) continue;
+        final prev = i > 0 ? vals[i - 1] : null;
+        final next = i + 1 < vals.length ? vals[i + 1] : null;
+        if (prev != null) {
+          canvas.drawLine(
+            Offset(cxOf(i - 1), yOf(prev)),
+            Offset(cx, yOf(v)),
+            linePaint,
+          );
+        } else if (next == null) {
+          canvas.drawCircle(Offset(cx, yOf(v)), 1.8, dotPaint);
+        }
+      }
+    }
+  }
+
   /// 副图陈浩筹码。一项一块面板：纵向等分，项与项之间留 2px 并画一条分隔虚线。
   /// 比例类用 0～1，盈亏和带宽按自己的数撑开。不改 K 线画法。
   void _drawChenhaoSubs(
@@ -9928,6 +10212,9 @@ class _KlineCompositePainter extends CustomPainter {
         case SubIndicatorKind.rsi:
         case SubIndicatorKind.kdj:
         case SubIndicatorKind.divergence:
+        case SubIndicatorKind.marginNetBuy:
+        case SubIndicatorKind.marginBalanceRatio:
+        case SubIndicatorKind.marginShortBalance:
           break;
       }
   }
@@ -11403,6 +11690,7 @@ class _KlineCompositePainter extends CustomPainter {
         oldDelegate.defaultK0Policy != defaultK0Policy ||
         oldDelegate.stepIdx != stepIdx ||
         oldDelegate.baiduLevels != baiduLevels ||
+        oldDelegate.marginRows != marginRows ||
         oldDelegate.judgmentHistoryByKn != judgmentHistoryByKn ||
         oldDelegate.zsJudgmentHistoryByKn != zsJudgmentHistoryByKn ||
         oldDelegate.zsConfirmHistoryByKn != zsConfirmHistoryByKn ||

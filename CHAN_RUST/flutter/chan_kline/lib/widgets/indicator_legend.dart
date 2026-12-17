@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../compute/step_rhythm_compute.dart';
 import '../data/crawler_levels.dart';
+import '../data/crawler_margin.dart';
 import '../models/chart_indicator.dart';
 import '../models/math_indicator_config.dart';
 import 'chart_level_line_style.dart';
@@ -209,6 +210,24 @@ Set<MainChartIndicator> captionLegendMains({
     ...splitMains.where((e) => !e.kind.isBaiduLevel),
     for (final on in splitWindowBaiduOn)
       ...on.where((e) => e.kind.isBaiduLevel),
+  };
+}
+
+/// 全局顶栏图例的副图勾选来源（与 [captionLegendMains] 同口径）：
+/// - 单图：直接用单图勾选集；
+/// - 分窗：非两融项取分窗勾选集，两融三项按各层窗本地开启集的并集
+///   （任一层窗开了两融项，图例即显示该项图形+名称，不带数值）。
+Set<SubChartIndicator> captionLegendSubs({
+  required bool splitActive,
+  required Set<SubChartIndicator> singleSubs,
+  required Set<SubChartIndicator> splitSubs,
+  Iterable<Set<SubChartIndicator>> splitWindowMarginOn = const [],
+}) {
+  if (!splitActive) return singleSubs;
+  return <SubChartIndicator>{
+    ...splitSubs.where((e) => !e.kind.isMargin),
+    for (final on in splitWindowMarginOn)
+      ...on.where((e) => e.kind.isMargin),
   };
 }
 
@@ -419,6 +438,11 @@ List<IndicatorLegendGroup> buildIndicatorLegends({
     }
   }
 
+  final marginFields = <MarginField>[
+    for (final f in MarginField.values)
+      if (subs.any((e) => e.kind.marginField == f)) f,
+  ];
+  var marginLegendAdded = false;
   final sortedSubs = subs.toList()
     ..sort((a, b) {
       final c = a.kn.compareTo(b.kn);
@@ -491,6 +515,23 @@ List<IndicatorLegendGroup> buildIndicatorLegends({
           const LegendLine('锁定因子', color: Color(0xFFEAB308)),
           const LegendLine('33/50/67参考', color: Color(0x6694A3B8)),
         ]));
+      case SubIndicatorKind.marginNetBuy:
+      case SubIndicatorKind.marginBalanceRatio:
+      case SubIndicatorKind.marginShortBalance:
+        // 两融母类：三项拆成独立指标后，图例仍合成一组「两融」，
+        // 只列已勾选的那几项（字段序固定）；只图形+名称，数值在指标栏。
+        if (!marginLegendAdded && marginFields.isNotEmpty) {
+          marginLegendAdded = true;
+          out.add(IndicatorLegendGroup('两融', [
+            for (final f in marginFields)
+              LegendLine(
+                f.label,
+                color: MarginStyle.colorOf(f),
+                bar: MarginStyle.isBar(f),
+                color2: MarginStyle.isBar(f) ? MarginStyle.netBuyDown : null,
+              ),
+          ]));
+        }
       case SubIndicatorKind.divergence:
         final c = ChartLevelLineStyle.colorForDisplayKn(s.kn);
         out.add(IndicatorLegendGroup(s.label, [

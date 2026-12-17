@@ -40,6 +40,7 @@ import 'divergence_algo.dart';
 import 'math_indicator_config.dart';
 import 'zs_frame.dart';
 import '../data/crawler_levels.dart';
+import '../data/crawler_margin.dart';
 
 /// 节奏名 "0-1" → 1、"1-0" → 10（ML 数值；tooltip 仍用原 label）
 int _stepRhythmLabelToInt(String? label) {
@@ -143,6 +144,26 @@ List<CrosshairTooltipRow> baiduCrosshairTooltipRows({
       if (texts[f] != null)
         CrosshairTooltipRow.kv(
           '百度${f.label}',
+          CrosshairTooltipRow.boxNum(texts[f]),
+        ),
+  ];
+}
+
+/// 十字信息里的两融读数行（与百度同口径：纳入十字信息、与开关解耦）。
+/// 取当前十字所在根及之前最近一行已生效数据；生效日前无数据返回空表。
+List<CrosshairTooltipRow> marginCrosshairTooltipRows({
+  required List<MarginRow> rows,
+  required List<DateTime> barDates,
+  required int barIdx,
+}) {
+  if (rows.isEmpty || barDates.isEmpty || barIdx < 0) return const [];
+  final texts = marginValueTextsAtBar(rows, barDates, barIdx);
+  if (texts.isEmpty) return const [];
+  return [
+    for (final f in MarginField.values)
+      if (texts[f] != null)
+        CrosshairTooltipRow.kv(
+          '两融${f.label}',
           CrosshairTooltipRow.boxNum(texts[f]),
         ),
   ];
@@ -1431,6 +1452,7 @@ class BarFeatureLookup {
     List<ProfilePeakRow> chipPeaks = const [],
     List<ProfilePeakRow> tickPeaks = const [],
     List<CrosshairTooltipRow> baiduRows = const [],
+    List<CrosshairTooltipRow> marginRows = const [],
   }) {
     final row = byIdx[idx];
     if (row == null) return const [];
@@ -1526,6 +1548,7 @@ class BarFeatureLookup {
         k0Merge,
         zsAfterK0,
         baiduRows,
+        marginRows,
         k0Cats.fxExtra,
         k0Cats.bs,
         k0Cats.divergence,
@@ -2372,6 +2395,9 @@ String? _chenhaoReadoutKind(SubIndicatorKind kind) {
     case SubIndicatorKind.rsi:
     case SubIndicatorKind.kdj:
     case SubIndicatorKind.divergence:
+    case SubIndicatorKind.marginNetBuy:
+    case SubIndicatorKind.marginBalanceRatio:
+    case SubIndicatorKind.marginShortBalance:
       return null;
   }
 }

@@ -131,6 +131,7 @@ import 'package:chan_kline/theme/theme_settings_store.dart';
 import 'settings/default_quote_store.dart';
 import 'data/kline_cache_store.dart';
 import 'data/crawler_levels.dart';
+import 'data/crawler_margin.dart';
 import 'package:chan_kline/theme/theme_rebuild_scope.dart';
 
 const _robotVerifyDefine = bool.fromEnvironment('ROBOT_VERIFY');
@@ -496,6 +497,10 @@ class _KlineHomePageState extends State<KlineHomePage>
   /// 分窗每层窗本地开启的百度六项（按层级记）：各窗绘制互相独立，
   /// 全局顶栏图例只取各窗并集显示「百度」图形+名称（不带数值）。
   final Map<int, Set<MainChartIndicator>> _splitWindowBaiduOn = {};
+
+  /// 分窗每层级窗本地开启的两融三项（默认全关、各窗独立，不写全局勾选集；
+  /// 与百度六项同一模型）。顶栏图例取各窗并集（只图形+名称）。
+  final Map<int, Set<SubChartIndicator>> _splitWindowMarginOn = {};
 
   /// 子窗口全屏：非空时只显示这一层，占满图表区；再点一次回到分窗网格。
   int? _splitFullscreenLevel;
@@ -2188,15 +2193,29 @@ class _KlineHomePageState extends State<KlineHomePage>
     });
   }
 
+  /// 分窗某层窗本地两融开关变更：只更新该层记录，并触发顶栏图例并集刷新。
+  void _setSplitWindowMargin(int level, Set<SubChartIndicator> on) {
+    if (!mounted) return;
+    setState(() {
+      if (on.isEmpty) {
+        _splitWindowMarginOn.remove(level);
+      } else {
+        _splitWindowMarginOn[level] = Set<SubChartIndicator>.from(on);
+      }
+    });
+  }
+
   /// 分窗副图勾选落地：只改分窗集合，不动单图设置。
   void _applySplitSubIndicators(Set<SubChartIndicator> v) {
     setState(() => _splitSubIndicators = ensureMacdForDivergenceArea(v));
   }
 
-  /// 按当前可见层级重置分窗指标：每窗勾本层 Kn + 合并 + 连线 + 百度六项，副图一项不勾。
+  /// 按当前可见层级重置分窗指标：每窗勾本层 Kn + 合并 + 连线，副图一项不勾
+  /// （百度六项、两融三项本地开关一并清掉，回到默认全关）。
   void _resetSplitIndicators() {
     _splitIndicatorsReady = true;
     _splitWindowBaiduOn.clear();
+    _splitWindowMarginOn.clear();
     _splitMainIndicators = defaultLevelWindowMainIndicators(
       LevelWindowSettingsStore.activeLevels,
     );
@@ -2239,6 +2258,23 @@ class _KlineHomePageState extends State<KlineHomePage>
       _applySubIndicators(resolved.sub);
       if (LevelWindowSettingsStore.enabled) {
         _applySplitSubIndicators(resolved.sub);
+        // 分窗时两融三项走各窗本地开关（不读全局集）：Agent API 显式给出
+        // 两融项时，把每层窗本地集设为这批项，截图/自动化才开得起来
+        // （百度六项暂无此通道，见 lessons 37 已知缺口）。
+        if (subLabels.any(
+            (l) => marginSubIndicators.any((e) => e.label == l))) {
+          final marginOn =
+              resolved.sub.where((e) => e.kind.isMargin).toSet();
+          setState(() {
+            for (final lv in LevelWindowSettingsStore.activeLevels) {
+              if (marginOn.isEmpty) {
+                _splitWindowMarginOn.remove(lv);
+              } else {
+                _splitWindowMarginOn[lv] = marginOn;
+              }
+            }
+          });
+        }
       }
       changed.add('副图 ${resolved.sub.length} 项');
     }
@@ -5243,7 +5279,12 @@ class _KlineHomePageState extends State<KlineHomePage>
         splitMains: _splitMainIndicators,
         splitWindowBaiduOn: _splitWindowBaiduOn.values,
       ),
-      subs: _splitActive ? _sessionSplitSubIndicators : _sessionSubIndicators,
+      subs: captionLegendSubs(
+        splitActive: _splitActive,
+        singleSubs: _sessionSubIndicators,
+        splitSubs: _sessionSplitSubIndicators,
+        splitWindowMarginOn: _splitWindowMarginOn.values,
+      ),
       mathConfig: _mathIndicatorConfig,
       stepRhythmByKn: _stepFreeze.stepRhythmHistoryByKn,
     );
@@ -6835,6 +6876,7 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
       showBuildingDash: _showBuildingDash,
       chipOnlyMode: _chipOnlyMode,
       baiduLevels: CrawlerLevelsStore.load(_dataRoot, _selectedCode ?? ''),
+      marginRows: CrawlerMarginStore.load(_dataRoot, _selectedCode ?? ''),
       // 筹码 / 笔数分布只在主窗生效：其余窗各自可操作，但不需要重复一份浮层。
       chipConfig: primary ? _sessionChipConfig : const ChipConfig(),
       tickDistConfig: primary ? _sessionTickDistConfig : const TickDistConfig(),
@@ -6866,6 +6908,10 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
           : null,
       onLocalBaiduChanged:
           split ? (on) => _setSplitWindowBaidu(level, on) : null,
+      localMarginOn:
+          split ? (_splitWindowMarginOn[level] ?? const <SubChartIndicator>{}) : null,
+      onLocalMarginChanged:
+          split ? (on) => _setSplitWindowMargin(level, on) : null,
       subIndicators: split ? _sessionSplitSubIndicators : _sessionSubIndicators,
       onSubIndicatorsChanged:
           split ? _applySplitSubIndicators : _applySubIndicators,
@@ -7797,7 +7843,10 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
     if (!mounted) return;
     // 首次开分窗：每窗默认 Kn + 连线，其余指标由用户自行勾选。
     if (v) _ensureSplitIndicators();
-    if (!v) _splitWindowBaiduOn.clear();
+    if (!v) {
+      _splitWindowBaiduOn.clear();
+      _splitWindowMarginOn.clear();
+    }
     // 重新开分窗时副图胶囊条从头量起，避免沿用上一次运行的高占位。
     _chartSync.resetSubChipBand();
     _panelUi(() {}, sheetSetState: sheetSetState);
