@@ -43,6 +43,7 @@ import '../data/crawler_levels.dart';
 import '../data/crawler_margin.dart';
 import '../data/crawler_billboard.dart';
 import '../data/crawler_baidu.dart';
+import '../data/crawler_eastmoney.dart';
 
 /// 节奏名 "0-1" → 1、"1-0" → 10（ML 数值；tooltip 仍用原 label）
 int _stepRhythmLabelToInt(String? label) {
@@ -295,6 +296,91 @@ List<CrosshairTooltipRow> baiduAllCrosshairTooltipRows({
         '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
     add('百度技术事件',
         '$date ${e.category.label} ${baiduEventValueText(e)}');
+  }
+  return rows;
+}
+
+
+/// 十字信息里的东财全部指标读数行（价位/千股千评/估值/诊断/财务/质押/
+/// 一致预期/事件/概念/诊断文本，与百度同口径：纳入十字信息、与开关解耦）。
+/// 27 字段按组汇总成行：组内用 [EastmoneyField.shortLabel] 短名 + 值；
+/// 无已生效快照的组不占行；每字段取当前十字所在根及之前最近一行
+/// 已生效快照（防未来管读数）。事件取最近已生效一条（日期/类别/名称），
+/// 概念与诊断文本取最近已生效文本。
+List<CrosshairTooltipRow> eastmoneyCrosshairTooltipRows({
+  required List<EastmoneySeriesRow> series,
+  required List<EastmoneyEventRow> events,
+  required List<DateTime> barDates,
+  required int barIdx,
+}) {
+  if (barDates.isEmpty || barIdx < 0) return const [];
+  if (series.isEmpty && events.isEmpty) return const [];
+  final texts = eastmoneyValueTextsAtBar(series, barDates, barIdx);
+  String? group(List<EastmoneyField> fields) {
+    final parts = [
+      for (final f in fields)
+        if (texts[f] != null) '${f.shortLabel}${texts[f]}',
+    ];
+    return parts.isEmpty ? null : parts.join(' ');
+  }
+
+  final rows = <CrosshairTooltipRow>[];
+  void add(String label, String? value) {
+    if (value != null) {
+      rows.add(CrosshairTooltipRow.kv(
+        label,
+        CrosshairTooltipRow.boxNumInString(value),
+      ));
+    }
+  }
+
+  String dateOf(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  add('东财价位', group(const [EastmoneyField.primeCost]));
+  final priceTexts =
+      eastmoneyPriceValueTextsAtBar(series, events, barDates, barIdx);
+  final aim = priceTexts[EastmoneyPriceKind.researchAim];
+  final block = priceTexts[EastmoneyPriceKind.blockTrade];
+  if (aim != null || block != null) {
+    add('东财目标/大宗价',
+        [if (aim != null) '研报$aim', if (block != null) '大宗$block'].join(' '));
+  }
+  for (final g in EastmoneyField.subGroups) {
+    add(
+      '东财$g',
+      group([
+        for (final f in EastmoneyField.values)
+          if (f.group == g) f,
+      ]),
+    );
+  }
+  // 最近已生效事件（七类开关事件 + 大宗，不含概念/诊断文本）
+  EastmoneyEventRow? latest;
+  for (final c in EastmoneyEventCategory.values) {
+    if (c == EastmoneyEventCategory.concept ||
+        c == EastmoneyEventCategory.diagText) {
+      continue;
+    }
+    final e = eastmoneyLatestEventAtBar(events, barDates, barIdx, category: c);
+    if (e != null &&
+        (latest == null || e.effectiveDate.isAfter(latest.effectiveDate))) {
+      latest = e;
+    }
+  }
+  if (latest != null) {
+    add('东财事件',
+        '${dateOf(latest.eventDate)} ${latest.category.label} ${eastmoneyEventValueText(latest)}');
+  }
+  final concept = eastmoneyLatestEventAtBar(events, barDates, barIdx,
+      category: EastmoneyEventCategory.concept);
+  if (concept != null && concept.name.isNotEmpty) {
+    add('东财概念', concept.name);
+  }
+  final diag = eastmoneyLatestEventAtBar(events, barDates, barIdx,
+      category: EastmoneyEventCategory.diagText);
+  if (diag != null && diag.name.isNotEmpty) {
+    add('东财诊断', diag.name);
   }
   return rows;
 }
@@ -1585,6 +1671,7 @@ class BarFeatureLookup {
     List<CrosshairTooltipRow> marginRows = const [],
     List<CrosshairTooltipRow> billboardRows = const [],
     List<CrosshairTooltipRow> baiduAllRows = const [],
+    List<CrosshairTooltipRow> eastmoneyRows = const [],
   }) {
     final row = byIdx[idx];
     if (row == null) return const [];
@@ -1683,6 +1770,7 @@ class BarFeatureLookup {
         baiduAllRows,
         marginRows,
         billboardRows,
+        eastmoneyRows,
         k0Cats.fxExtra,
         k0Cats.bs,
         k0Cats.divergence,
@@ -2571,6 +2659,35 @@ String? _chenhaoReadoutKind(SubIndicatorKind kind) {
     case SubIndicatorKind.baiduHolderCount:
     case SubIndicatorKind.baiduTop10HolderPct:
     case SubIndicatorKind.baiduTop10FloatPct:
+    case SubIndicatorKind.eastmoneyEmcScore:
+    case SubIndicatorKind.eastmoneyEmcRank:
+    case SubIndicatorKind.eastmoneyEmcFocus:
+    case SubIndicatorKind.eastmoneyEmcOrg:
+    case SubIndicatorKind.eastmoneyEmcPrimeInflow:
+    case SubIndicatorKind.eastmoneyPeTtm:
+    case SubIndicatorKind.eastmoneyPb:
+    case SubIndicatorKind.eastmoneyPsTtm:
+    case SubIndicatorKind.eastmoneyPeg:
+    case SubIndicatorKind.eastmoneyTotalMktCap:
+    case SubIndicatorKind.eastmoneyRise1Prob:
+    case SubIndicatorKind.eastmoneyRise5Prob:
+    case SubIndicatorKind.eastmoneyParticipation:
+    case SubIndicatorKind.eastmoneyPopularityRank:
+    case SubIndicatorKind.eastmoneyFocusIndex:
+    case SubIndicatorKind.eastmoneyFinEps:
+    case SubIndicatorKind.eastmoneyFinRoe:
+    case SubIndicatorKind.eastmoneyFinRevYoy:
+    case SubIndicatorKind.eastmoneyFinNpYoy:
+    case SubIndicatorKind.eastmoneyFinGrossMargin:
+    case SubIndicatorKind.eastmoneyFinDebtRatio:
+    case SubIndicatorKind.eastmoneyFinBps:
+    case SubIndicatorKind.eastmoneyPledgeRatio:
+    case SubIndicatorKind.eastmoneyHolderNum:
+    case SubIndicatorKind.eastmoneyHolderRatio:
+    case SubIndicatorKind.eastmoneyAvgHold:
+    case SubIndicatorKind.eastmoneyConsensusEps:
+    case SubIndicatorKind.eastmoneyConsensusRating:
+    case SubIndicatorKind.eastmoneyConsensusOrgNum:
     case SubIndicatorKind.baiduFloatShareRatio:
       return null;
   }

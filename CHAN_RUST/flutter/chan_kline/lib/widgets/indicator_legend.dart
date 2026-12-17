@@ -6,6 +6,7 @@ import '../data/crawler_levels.dart';
 import '../data/crawler_margin.dart';
 import '../data/crawler_billboard.dart';
 import '../data/crawler_baidu.dart';
+import '../data/crawler_eastmoney.dart';
 import '../models/chart_indicator.dart';
 import '../models/math_indicator_config.dart';
 import 'chart_level_line_style.dart';
@@ -49,6 +50,12 @@ class LegendLine {
   /// 看涨/看跌双色，与主图 `_drawBaiduEventMarkers` 同源）。
   final BaiduEventCategory? baiduEventCategory;
 
+  /// 东财价格类别（图例小样按类别形状画，与主图同源）。
+  final EastmoneyPriceKind? eastmoneyPriceKind;
+
+  /// 东财事件类别（图例小样按类别形状画，左右半红/绿表示方向双色）。
+  final EastmoneyEventCategory? eastmoneyEventCategory;
+
   /// 柱状元素（MACD 柱、背驰 ±1 柱）。
   final bool bar;
 
@@ -65,6 +72,8 @@ class LegendLine {
     this.billboardCategory,
     this.baiduTargetField,
     this.baiduEventCategory,
+    this.eastmoneyPriceKind,
+    this.eastmoneyEventCategory,
     this.bar = false,
     this.color2,
   });
@@ -75,7 +84,9 @@ class LegendLine {
       baiduPattern != null ||
       billboardCategory != null ||
       baiduTargetField != null ||
-      baiduEventCategory != null;
+      baiduEventCategory != null ||
+      eastmoneyPriceKind != null ||
+      eastmoneyEventCategory != null;
 }
 
 /// 各类线条的**线型签名**，图上与图例共用的唯一落点。
@@ -227,14 +238,18 @@ Set<MainChartIndicator> captionLegendMains({
   required Set<MainChartIndicator> splitMains,
   Iterable<Set<MainChartIndicator>> splitWindowBaiduOn = const [],
   Iterable<Set<MainChartIndicator>> splitWindowBillboardOn = const [],
+  Iterable<Set<MainChartIndicator>> splitWindowEastmoneyOn = const [],
 }) {
   if (!splitActive) return singleMains;
   return <MainChartIndicator>{
-    ...splitMains.where((e) => !e.kind.isBaiduLocal && !e.kind.isBillboard),
+    ...splitMains.where((e) =>
+        !e.kind.isBaiduLocal && !e.kind.isBillboard && !e.kind.isEastmoneyLocal),
     for (final on in splitWindowBaiduOn)
       ...on.where((e) => e.kind.isBaiduLocal),
     for (final on in splitWindowBillboardOn)
       ...on.where((e) => e.kind.isBillboard),
+    for (final on in splitWindowEastmoneyOn)
+      ...on.where((e) => e.kind.isEastmoneyLocal),
   };
 }
 
@@ -248,14 +263,18 @@ Set<SubChartIndicator> captionLegendSubs({
   required Set<SubChartIndicator> splitSubs,
   Iterable<Set<SubChartIndicator>> splitWindowMarginOn = const [],
   Iterable<Set<SubChartIndicator>> splitWindowBaiduSubOn = const [],
+  Iterable<Set<SubChartIndicator>> splitWindowEastmoneySubOn = const [],
 }) {
   if (!splitActive) return singleSubs;
   return <SubChartIndicator>{
-    ...splitSubs.where((e) => !e.kind.isMargin && !e.kind.isBaiduSub),
+    ...splitSubs.where((e) =>
+        !e.kind.isMargin && !e.kind.isBaiduSub && !e.kind.isEastmoneySub),
     for (final on in splitWindowMarginOn)
       ...on.where((e) => e.kind.isMargin),
     for (final on in splitWindowBaiduSubOn)
       ...on.where((e) => e.kind.isBaiduSub),
+    for (final on in splitWindowEastmoneySubOn)
+      ...on.where((e) => e.kind.isEastmoneySub),
   };
 }
 
@@ -300,6 +319,18 @@ List<IndicatorLegendGroup> buildIndicatorLegends({
       if (sortedMains.any((m) => m.kind.billboardCategory == c)) c,
   ];
   var billboardLegendAdded = false;
+  // 东财母类：价位三项 + 事件七类合成一组「东财」（只图形+名称）。
+  final eastmoneyPriceKinds = <EastmoneyPriceKind>[
+    for (final k in EastmoneyPriceKind.values)
+      if (sortedMains.any((m) => m.kind.eastmoneyPriceKind == k)) k,
+  ];
+  final eastmoneyEventCategories = <EastmoneyEventCategory>[
+    for (final c in EastmoneyEventCategory.values)
+      if (c.isToggle &&
+          sortedMains.any((m) => m.kind.eastmoneyEventCategory == c))
+        c,
+  ];
+  var eastmoneyLegendAdded = false;
 
   for (final m in sortedMains) {
     switch (m.kind) {
@@ -374,6 +405,34 @@ List<IndicatorLegendGroup> buildIndicatorLegends({
                 color: BillboardStyle.netBuyColor,
                 color2: BillboardStyle.netSellColor,
                 billboardCategory: c,
+              ),
+          ]));
+        }
+      case MainIndicatorKind.eastmoneyPrimeCost:
+      case MainIndicatorKind.eastmoneyResearchAim:
+      case MainIndicatorKind.eastmoneyBlockPrice:
+      case MainIndicatorKind.eastmoneyEarnForecast:
+      case MainIndicatorKind.eastmoneyHolderChange:
+      case MainIndicatorKind.eastmoneyUnlock:
+      case MainIndicatorKind.eastmoneyDividend:
+      case MainIndicatorKind.eastmoneyAnnounce:
+      case MainIndicatorKind.eastmoneyResearch:
+      case MainIndicatorKind.eastmoneyLimitPool:
+        if (!eastmoneyLegendAdded &&
+            (eastmoneyPriceKinds.isNotEmpty ||
+                eastmoneyEventCategories.isNotEmpty)) {
+          eastmoneyLegendAdded = true;
+          out.add(IndicatorLegendGroup('东财', [
+            for (final k in eastmoneyPriceKinds)
+              LegendLine(k.label,
+                  color: EastmoneyStyle.priceColorOf(k),
+                  eastmoneyPriceKind: k),
+            for (final c in eastmoneyEventCategories)
+              LegendLine(
+                c.label,
+                color: EastmoneyStyle.eventLongColor,
+                color2: EastmoneyStyle.eventShortColor,
+                eastmoneyEventCategory: c,
               ),
           ]));
         }
@@ -533,6 +592,15 @@ List<IndicatorLegendGroup> buildIndicatorLegends({
       ],
   };
   var baiduSubLegendAdded = false;
+  // 东财副图六子分组：每组只列已勾选字段（字段序固定），只图形+名称。
+  final eastmoneySubGroups = <String, List<EastmoneyField>>{
+    for (final g in EastmoneyField.subGroups)
+      g: [
+        for (final f in EastmoneyField.values)
+          if (f.group == g && subs.any((e) => e.kind.eastmoneySubField == f)) f,
+      ],
+  };
+  var eastmoneySubLegendAdded = false;
   final sortedSubs = subs.toList()
     ..sort((a, b) {
       final c = a.kn.compareTo(b.kn);
@@ -682,6 +750,53 @@ List<IndicatorLegendGroup> buildIndicatorLegends({
             ]));
           }
         }
+      case SubIndicatorKind.eastmoneyEmcScore:
+      case SubIndicatorKind.eastmoneyEmcRank:
+      case SubIndicatorKind.eastmoneyEmcFocus:
+      case SubIndicatorKind.eastmoneyEmcOrg:
+      case SubIndicatorKind.eastmoneyEmcPrimeInflow:
+      case SubIndicatorKind.eastmoneyPeTtm:
+      case SubIndicatorKind.eastmoneyPb:
+      case SubIndicatorKind.eastmoneyPsTtm:
+      case SubIndicatorKind.eastmoneyPeg:
+      case SubIndicatorKind.eastmoneyTotalMktCap:
+      case SubIndicatorKind.eastmoneyRise1Prob:
+      case SubIndicatorKind.eastmoneyRise5Prob:
+      case SubIndicatorKind.eastmoneyParticipation:
+      case SubIndicatorKind.eastmoneyPopularityRank:
+      case SubIndicatorKind.eastmoneyFocusIndex:
+      case SubIndicatorKind.eastmoneyFinEps:
+      case SubIndicatorKind.eastmoneyFinRoe:
+      case SubIndicatorKind.eastmoneyFinRevYoy:
+      case SubIndicatorKind.eastmoneyFinNpYoy:
+      case SubIndicatorKind.eastmoneyFinGrossMargin:
+      case SubIndicatorKind.eastmoneyFinDebtRatio:
+      case SubIndicatorKind.eastmoneyFinBps:
+      case SubIndicatorKind.eastmoneyPledgeRatio:
+      case SubIndicatorKind.eastmoneyHolderNum:
+      case SubIndicatorKind.eastmoneyHolderRatio:
+      case SubIndicatorKind.eastmoneyAvgHold:
+      case SubIndicatorKind.eastmoneyConsensusEps:
+      case SubIndicatorKind.eastmoneyConsensusRating:
+      case SubIndicatorKind.eastmoneyConsensusOrgNum:
+        if (!eastmoneySubLegendAdded) {
+          eastmoneySubLegendAdded = true;
+          for (final g in EastmoneyField.subGroups) {
+            final fields = eastmoneySubGroups[g]!;
+            if (fields.isEmpty) continue;
+            out.add(IndicatorLegendGroup('东财·$g', [
+              for (final f in fields)
+                LegendLine(
+                  f.label,
+                  color: f.isBar
+                      ? EastmoneyStyle.barPositiveOf(f)
+                      : EastmoneyStyle.colorOf(f),
+                  bar: f.isBar,
+                  color2: f.isBar ? EastmoneyStyle.barNegativeOf(f) : null,
+                ),
+            ]));
+          }
+        }
       case SubIndicatorKind.divergence:
         final c = ChartLevelLineStyle.colorForDisplayKn(s.kn);
         out.add(IndicatorLegendGroup(s.label, [
@@ -811,6 +926,8 @@ class LegendLineSwatch extends StatelessWidget {
         billboardCategory: line.billboardCategory,
         baiduTargetField: line.baiduTargetField,
         baiduEventCategory: line.baiduEventCategory,
+        eastmoneyPriceKind: line.eastmoneyPriceKind,
+        eastmoneyEventCategory: line.eastmoneyEventCategory,
         color2: line.color2,
       ),
     );
@@ -828,6 +945,8 @@ class LegendLineSwatchPainter extends CustomPainter {
     this.billboardCategory,
     this.baiduTargetField,
     this.baiduEventCategory,
+    this.eastmoneyPriceKind,
+    this.eastmoneyEventCategory,
     this.color2,
   });
 
@@ -839,6 +958,8 @@ class LegendLineSwatchPainter extends CustomPainter {
   final BillboardCategory? billboardCategory;
   final BaiduField? baiduTargetField;
   final BaiduEventCategory? baiduEventCategory;
+  final EastmoneyPriceKind? eastmoneyPriceKind;
+  final EastmoneyEventCategory? eastmoneyEventCategory;
 
   /// 龙虎榜小样右半色（净卖绿）；左半用 [color]（净买红）。
   final Color? color2;
@@ -900,6 +1021,31 @@ class LegendLineSwatchPainter extends CustomPainter {
       canvas.restore();
       return;
     }
+    final emPrice = eastmoneyPriceKind;
+    if (emPrice != null) {
+      canvas.drawPath(
+          eastmoneyPriceMarkerPath(emPrice, size.width / 2, y, 5.2), paint);
+      return;
+    }
+    final emCat = eastmoneyEventCategory;
+    if (emCat != null) {
+      final cx = size.width / 2;
+      const r = 4.6;
+      final anchorY = y - r * 0.8;
+      final path = eastmoneyEventMarkerPath(emCat, cx, anchorY, r, below: true);
+      final fill = Paint()..style = PaintingStyle.fill;
+      canvas.save();
+      canvas.clipRect(Rect.fromLTWH(0, 0, cx, size.height));
+      fill.color = color;
+      canvas.drawPath(path, fill);
+      canvas.restore();
+      canvas.save();
+      canvas.clipRect(Rect.fromLTWH(cx, 0, size.width - cx, size.height));
+      fill.color = color2 ?? color;
+      canvas.drawPath(path, fill);
+      canvas.restore();
+      return;
+    }
     if (baiduPattern != null) {
       final cx = size.width / 2;
       const r = 4.6;
@@ -941,6 +1087,8 @@ class LegendLineSwatchPainter extends CustomPainter {
         old.billboardCategory != billboardCategory ||
         old.baiduTargetField != baiduTargetField ||
         old.baiduEventCategory != baiduEventCategory ||
+        old.eastmoneyPriceKind != eastmoneyPriceKind ||
+        old.eastmoneyEventCategory != eastmoneyEventCategory ||
         old.baiduPattern != baiduPattern ||
         old.baiduField != baiduField ||
         old.baiduPointsUp != baiduPointsUp) {

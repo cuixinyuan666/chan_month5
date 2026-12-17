@@ -1,6 +1,8 @@
 import 'robot_verify_model.dart';
 import 'suites/crosshair_history_20261217.dart';
 import 'suites/baidu_embed_20261218.dart';
+import 'suites/eastmoney_20261218.dart';
+import 'suites/holder_num_20261218.dart';
 import 'suites/baidu_panel_20261217.dart';
 import 'suites/margin_20261217.dart';
 import 'suites/billboard_20261217.dart';
@@ -131,6 +133,16 @@ Future<List<RobotVerifyPhase>> runRobotVerifySuitePhases({
       );
     case kBaiduEmbed20261218SuiteId:
       return runBaiduEmbed20261218Phases(
+        klineRoot: klineRoot,
+        skipFlutterTest: skipFlutterTest,
+      );
+    case kEastmoney20261218SuiteId:
+      return runEastmoney20261218Phases(
+        klineRoot: klineRoot,
+        skipFlutterTest: skipFlutterTest,
+      );
+    case kHolderNum20261218SuiteId:
+      return runHolderNum20261218Phases(
         klineRoot: klineRoot,
         skipFlutterTest: skipFlutterTest,
       );

@@ -110,6 +110,16 @@ const Map<String, RobotVerifySuiteMeta> kRobotVerifySuiteMetas = {
     id: 'baidu_embed_20261218',
     continuousStepFreeze: false,
   ),
+  // 2026-12-18 东财爬虫指标接入（母类东财嵌套子分组/唯一色跨源不撞/共享列/首根统一/面板无变量值/分窗隔离）
+  'eastmoney_20261218': RobotVerifySuiteMeta(
+    id: 'eastmoney_20261218',
+    continuousStepFreeze: false,
+  ),
+  // 2026-12-18 东财股东户数接入（字段映射修复回填/股东户数子分组三项/公告日+1防未来）
+  'holder_num_20261218': RobotVerifySuiteMeta(
+    id: 'holder_num_20261218',
+    continuousStepFreeze: false,
+  ),
 };
 
 RobotVerifySuiteMeta? metaForSuite(String suiteId) =>

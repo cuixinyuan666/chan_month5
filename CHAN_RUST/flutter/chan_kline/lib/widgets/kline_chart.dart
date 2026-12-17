@@ -45,6 +45,7 @@ import '../data/crawler_levels.dart';
 import '../data/crawler_margin.dart';
 import '../data/crawler_billboard.dart';
 import '../data/crawler_baidu.dart';
+import '../data/crawler_eastmoney.dart';
 import '../data/crawler_marker_columns.dart';
 import '../models/divergence_algo.dart';
 import '../models/math_indicator_config.dart';
@@ -197,6 +198,10 @@ class KlineChart extends StatefulWidget {
     this.onLocalBillboardChanged,
     this.localBaiduSubOn,
     this.onLocalBaiduSubChanged,
+    this.localEastmoneyOn,
+    this.onLocalEastmoneyChanged,
+    this.localEastmoneySubOn,
+    this.onLocalEastmoneySubChanged,
     this.indicatorsEnabled = true,
     this.autoFollowLatest = false,
     this.isPlaying = false,
@@ -220,6 +225,8 @@ class KlineChart extends StatefulWidget {
     this.billboardRows = const [],
     this.baiduSeries = const [],
     this.baiduEvents = const [],
+    this.eastmoneySeries = const [],
+    this.eastmoneyEvents = const [],
     this.lookupEngine,
     this.sessionAsOfBundle,
     this.strategySignals = const [],
@@ -352,6 +359,12 @@ class KlineChart extends StatefulWidget {
   final Set<SubChartIndicator>? localBaiduSubOn;
   /// 本窗百度副图本地开关变更回调（仅分窗由父层传入）。
   final ValueChanged<Set<SubChartIndicator>>? onLocalBaiduSubChanged;
+  /// 分窗本窗本地开启的东财主图十项（受控值；不传则用窗内自管状态）。
+  final Set<MainChartIndicator>? localEastmoneyOn;
+  final ValueChanged<Set<MainChartIndicator>>? onLocalEastmoneyChanged;
+  /// 分窗本窗本地开启的东财副图二十六项（受控值；不传则用窗内自管状态）。
+  final Set<SubChartIndicator>? localEastmoneySubOn;
+  final ValueChanged<Set<SubChartIndicator>>? onLocalEastmoneySubChanged;
   /// 无数据时禁止点主/副图指标入口
   final bool indicatorsEnabled;
   final bool autoFollowLatest;
@@ -386,6 +399,10 @@ class KlineChart extends StatefulWidget {
   final List<BaiduSeriesRow> baiduSeries;
   /// 百度技术事件（baidu_events.csv；空=不画）。
   final List<BaiduEventRow> baiduEvents;
+  /// 东财系列长表（eastmoney_series.csv；空=不画）。
+  final List<EastmoneySeriesRow> eastmoneySeries;
+  /// 东财事件（eastmoney_events.csv；空=不画）。
+  final List<EastmoneyEventRow> eastmoneyEvents;
   /// 会话增量 Lookup；Painter / 十字 / chip 复用同一份，禁止各画一次 Full build。
   final IncrementalBarFeatureLookup? lookupEngine;
   /// 步进当步仓：十字 asOf 优先取这份（与当时管道仓同构），未命中才回落 Full FFI。
@@ -624,6 +641,16 @@ class _KlineChartState extends State<KlineChart> {
   Set<SubChartIndicator> _localBaiduSubOnState = {};
   Set<SubChartIndicator> get _localBaiduSubOn =>
       widget.localBaiduSubOn ?? _localBaiduSubOnState;
+
+  /// 分窗各窗独立的东财主图十项本地开启集（默认全关；只影响本窗）。
+  Set<MainChartIndicator> _localEastmoneyOnState = {};
+  Set<MainChartIndicator> get _localEastmoneyOn =>
+      widget.localEastmoneyOn ?? _localEastmoneyOnState;
+
+  /// 分窗各窗独立的东财副图二十六项本地开启集（默认全关；只影响本窗）。
+  Set<SubChartIndicator> _localEastmoneySubOnState = {};
+  Set<SubChartIndicator> get _localEastmoneySubOn =>
+      widget.localEastmoneySubOn ?? _localEastmoneySubOnState;
 
   /// 滚轮缩放轴（2026-12-03 用户要求）：默认横向。滚轮时顶边栏出现方向标志，
   /// 点一下切换横/竖。分窗/画板方向按 owner 记在 [ChartSyncController]；
@@ -913,9 +940,11 @@ class _KlineChartState extends State<KlineChart> {
   Set<MainChartIndicator> get _effectiveSelectedMains {
     if (widget.displayLevel == null) return _activeMains;
     return <MainChartIndicator>{
-      ..._activeMains.where((e) => !e.kind.isBaiduLocal && !e.kind.isBillboard),
+      ..._activeMains.where((e) =>
+          !e.kind.isBaiduLocal && !e.kind.isBillboard && !e.kind.isEastmoneyLocal),
       ..._localBaiduOn,
       ..._localBillboardOn,
+      ..._localEastmoneyOn,
     };
   }
 
@@ -931,6 +960,7 @@ class _KlineChartState extends State<KlineChart> {
       muted: _mutedSubs,
       localMarginOn: _localMarginOn,
       localBaiduOn: _localBaiduSubOn,
+      localEastmoneyOn: _localEastmoneySubOn,
     );
   }
 
@@ -939,9 +969,11 @@ class _KlineChartState extends State<KlineChart> {
   Set<SubChartIndicator> get _effectiveSelectedSubs {
     if (widget.displayLevel == null) return _activeSubs;
     return <SubChartIndicator>{
-      ..._activeSubs.where((e) => !e.kind.isMargin && !e.kind.isBaiduSub),
+      ..._activeSubs.where((e) =>
+          !e.kind.isMargin && !e.kind.isBaiduSub && !e.kind.isEastmoneySub),
       ..._localMarginOn,
       ..._localBaiduSubOn,
+      ..._localEastmoneySubOn,
     };
   }
 
@@ -958,9 +990,13 @@ class _KlineChartState extends State<KlineChart> {
     // 两融三项跨层：本窗本地开启的并入本层（chip/读数与绘制同口径）。
     return <SubChartIndicator>{
       ..._activeSubs.where((e) =>
-          e.displayLevel == lv && !e.kind.isMargin && !e.kind.isBaiduSub),
+          e.displayLevel == lv &&
+          !e.kind.isMargin &&
+          !e.kind.isBaiduSub &&
+          !e.kind.isEastmoneySub),
       ..._localMarginOn,
       ..._localBaiduSubOn,
+      ..._localEastmoneySubOn,
     };
   }
 
@@ -988,7 +1024,10 @@ class _KlineChartState extends State<KlineChart> {
     // 面板展示时由 sharedLevelItem 并入本窗层级区块（不再额外冒出 K0 区块）。
     return _mainCatalog
         .where((e) =>
-            e.displayLevel == lv || e.kind.isBaiduLocal || e.kind.isBillboard)
+            e.displayLevel == lv ||
+            e.kind.isBaiduLocal ||
+            e.kind.isBillboard ||
+            e.kind.isEastmoneyLocal)
         .toList();
   }
 
@@ -999,7 +1038,11 @@ class _KlineChartState extends State<KlineChart> {
     // 两融母类三项是跨层副图（只挂 K0）：每个层级窗的选择面板都要能开关它们，
     // 面板展示时由 sharedLevelItem 并入本窗层级区块（不再额外冒出 K0 区块）。
     return _subCatalog
-        .where((e) => e.displayLevel == lv || e.kind.isMargin || e.kind.isBaiduSub)
+        .where((e) =>
+            e.displayLevel == lv ||
+            e.kind.isMargin ||
+            e.kind.isBaiduSub ||
+            e.kind.isEastmoneySub)
         .toList();
   }
 
@@ -2086,10 +2129,12 @@ class _KlineChartState extends State<KlineChart> {
     final baiduAll = _baiduAllCrosshairRowsAt(barIdx);
     final margin = _marginCrosshairRowsAt(barIdx);
     final billboard = _billboardCrosshairRowsAt(barIdx);
+    final eastmoney = _eastmoneyCrosshairRowsAt(barIdx);
     if (baidu.isEmpty &&
         baiduAll.isEmpty &&
         margin.isEmpty &&
-        billboard.isEmpty) {
+        billboard.isEmpty &&
+        eastmoney.isEmpty) {
       return filtered;
     }
     return [
@@ -2099,6 +2144,7 @@ class _KlineChartState extends State<KlineChart> {
       ...baiduAll,
       ...margin,
       ...billboard,
+      ...eastmoney,
     ];
   }
 
@@ -2273,6 +2319,70 @@ class _KlineChartState extends State<KlineChart> {
     );
   }
 
+  /// 十字信息里的东财全部指标读数（分组汇总+事件+概念+诊断文本，
+  /// 与开关解耦、防未来管读数）。
+  List<CrosshairTooltipRow> _eastmoneyCrosshairRowsAt(int barIdx) {
+    if ((widget.eastmoneySeries.isEmpty && widget.eastmoneyEvents.isEmpty) ||
+        widget.bars.isEmpty) {
+      return const [];
+    }
+    final i = barIdx.clamp(0, widget.bars.length - 1);
+    return eastmoneyCrosshairTooltipRows(
+      series: widget.eastmoneySeries,
+      events: widget.eastmoneyEvents,
+      barDates: _baiduBarDates(),
+      barIdx: i,
+    );
+  }
+
+  int? _eastmoneyReadoutIdx;
+  List<EastmoneySeriesRow>? _eastmoneyReadoutSeries;
+  List<DateTime>? _eastmoneyReadoutDates;
+  Map<EastmoneyField, String> _eastmoneyReadoutCache = const {};
+
+  /// 指标栏东财字段数值（主力成本+副图二十六项）：最近已生效快照，
+  /// 按当前根缓存（主图/副图 chip 同帧各调一次不重复扫描）。
+  Map<EastmoneyField, String> _eastmoneyReadoutTexts() {
+    if (widget.eastmoneySeries.isEmpty || widget.bars.isEmpty) return const {};
+    final idx = _readoutBarIdx();
+    final dates = _baiduBarDates();
+    if (_eastmoneyReadoutIdx == idx &&
+        identical(_eastmoneyReadoutSeries, widget.eastmoneySeries) &&
+        identical(_eastmoneyReadoutDates, dates)) {
+      return _eastmoneyReadoutCache;
+    }
+    final texts = eastmoneyValueTextsAtBar(widget.eastmoneySeries, dates, idx);
+    _eastmoneyReadoutIdx = idx;
+    _eastmoneyReadoutSeries = widget.eastmoneySeries;
+    _eastmoneyReadoutDates = dates;
+    _eastmoneyReadoutCache = texts;
+    return texts;
+  }
+
+  /// 指标栏东财价格三类数值：主力成本/研报目标价/大宗成交价最近已生效。
+  Map<EastmoneyPriceKind, String> _eastmoneyPriceReadoutTexts() {
+    if ((widget.eastmoneySeries.isEmpty && widget.eastmoneyEvents.isEmpty) ||
+        widget.bars.isEmpty) {
+      return const {};
+    }
+    return eastmoneyPriceValueTextsAtBar(
+      widget.eastmoneySeries,
+      widget.eastmoneyEvents,
+      _baiduBarDates(),
+      _readoutBarIdx(),
+    );
+  }
+
+  /// 指标栏东财事件七类数值：每类最近已生效事件名称。
+  Map<EastmoneyEventCategory, String> _eastmoneyEventReadoutTexts() {
+    if (widget.eastmoneyEvents.isEmpty || widget.bars.isEmpty) return const {};
+    return eastmoneyEventValueTextsAtBar(
+      widget.eastmoneyEvents,
+      _baiduBarDates(),
+      _readoutBarIdx(),
+    );
+  }
+
   List<CrosshairTooltipRow> _tooltipRowsAllLevels(int barIdx) {
     final bar = widget.bars[barIdx.clamp(0, widget.bars.length - 1)];
     final minuteLike = KlineAxisFormat.isMinuteLike(widget.bars);
@@ -2407,6 +2517,9 @@ class _KlineChartState extends State<KlineChart> {
           : const [],
       baiduAllRows: widget.displayLevel == null
           ? _baiduAllCrosshairRowsAt(barIdx)
+          : const [],
+      eastmoneyRows: widget.displayLevel == null
+          ? _eastmoneyCrosshairRowsAt(barIdx)
           : const [],
     );
     return out;
@@ -3237,7 +3350,8 @@ class _KlineChartState extends State<KlineChart> {
         // 单图集成：百度母类自然挂在 K0 层下，不跨层重复。
         sharedLevelItem: widget.displayLevel == null
             ? null
-            : (e) => e.kind.isBaiduLocal || e.kind.isBillboard,
+            : (e) =>
+                e.kind.isBaiduLocal || e.kind.isBillboard || e.kind.isEastmoneyLocal,
         onClose: _closeIndicatorPicker,
       );
     }
@@ -3260,7 +3374,7 @@ class _KlineChartState extends State<KlineChart> {
       // 单图集成：两融自然挂在 K0 层下，不跨层重复。
       sharedLevelItem: widget.displayLevel == null
           ? null
-          : (e) => e.kind.isMargin || e.kind.isBaiduSub,
+          : (e) => e.kind.isMargin || e.kind.isBaiduSub || e.kind.isEastmoneySub,
       onClose: _closeIndicatorPicker,
     );
   }
@@ -3426,6 +3540,10 @@ class _KlineChartState extends State<KlineChart> {
       _toggleLocalBillboard(item);
       return;
     }
+    if (item.kind.isEastmoneyLocal && widget.displayLevel != null) {
+      _toggleLocalEastmoney(item);
+      return;
+    }
     _toggleMainSelection(item);
   }
 
@@ -3476,6 +3594,29 @@ class _KlineChartState extends State<KlineChart> {
     }
   }
 
+  /// 分窗本窗本地切换东财主图十项：默认全关，只影响本窗，
+  /// 变更上报父层汇总顶栏图例并集（与百度同一模型）。
+  void _toggleLocalEastmoney(MainChartIndicator item) {
+    final current = _localEastmoneyOn;
+    final next = Set<MainChartIndicator>.from(current);
+    final turningOn = !next.contains(item);
+    if (turningOn) {
+      next.add(item);
+    } else {
+      next.remove(item);
+    }
+    setState(() {
+      if (turningOn) {
+        _mutedMains = Set<MainChartIndicator>.from(_mutedMains)..remove(item);
+      }
+      if (widget.localEastmoneyOn == null) _localEastmoneyOnState = next;
+    });
+    if (widget.localEastmoneyOn != null ||
+        widget.onLocalEastmoneyChanged != null) {
+      widget.onLocalEastmoneyChanged?.call(next);
+    }
+  }
+
   void _toggleLocalMuteMain(MainChartIndicator item) {
     setState(() {
       if (_mutedMains.contains(item)) {
@@ -3513,6 +3654,17 @@ class _KlineChartState extends State<KlineChart> {
         return;
       }
     }
+    // 东财十项同百度：单图走全局勾选集，分窗只切本窗本地开关。
+    if (item.kind.isEastmoneyLocal) {
+      if (widget.displayLevel != null) {
+        _toggleLocalEastmoney(item);
+        return;
+      }
+      if (widget.onMainIndicatorsChanged != null) {
+        _toggleMainSelection(item);
+        return;
+      }
+    }
     _toggleLocalMuteMain(item);
   }
 
@@ -3525,6 +3677,10 @@ class _KlineChartState extends State<KlineChart> {
     }
     if (item.kind.isBaiduSub && widget.displayLevel != null) {
       _toggleLocalBaiduSub(item);
+      return;
+    }
+    if (item.kind.isEastmoneySub && widget.displayLevel != null) {
+      _toggleLocalEastmoneySub(item);
       return;
     }
     _toggleSubSelection(item);
@@ -3550,6 +3706,31 @@ class _KlineChartState extends State<KlineChart> {
     if (widget.localBaiduSubOn != null ||
         widget.onLocalBaiduSubChanged != null) {
       widget.onLocalBaiduSubChanged?.call(next);
+    }
+  }
+
+  /// 分窗本窗本地切换东财副图二十六项：默认全关，只影响本窗，
+  /// 变更上报父层汇总顶栏图例并集（与百度副图同一模型）。
+  void _toggleLocalEastmoneySub(SubChartIndicator item) {
+    final current = _localEastmoneySubOn;
+    final next = Set<SubChartIndicator>.from(current);
+    final turningOn = !next.contains(item);
+    if (turningOn) {
+      next.add(item);
+    } else {
+      next.remove(item);
+    }
+    setState(() {
+      if (turningOn) {
+        _mutedSubs = Set<SubChartIndicator>.from(_mutedSubs)..remove(item);
+      }
+      if (widget.localEastmoneySubOn == null) {
+        _localEastmoneySubOnState = next;
+      }
+    });
+    if (widget.localEastmoneySubOn != null ||
+        widget.onLocalEastmoneySubChanged != null) {
+      widget.onLocalEastmoneySubChanged?.call(next);
     }
   }
 
@@ -3602,6 +3783,17 @@ class _KlineChartState extends State<KlineChart> {
         return;
       }
     }
+    // 东财副图二十六项同两融：单图走全局勾选集，分窗只切本窗本地开关。
+    if (item.kind.isEastmoneySub) {
+      if (widget.displayLevel != null) {
+        _toggleLocalEastmoneySub(item);
+        return;
+      }
+      if (widget.onSubIndicatorsChanged != null) {
+        _toggleSubSelection(item);
+        return;
+      }
+    }
     setState(() {
       if (_mutedSubs.contains(item)) {
         _mutedSubs = Set<SubChartIndicator>.from(_mutedSubs)..remove(item);
@@ -3615,9 +3807,10 @@ class _KlineChartState extends State<KlineChart> {
     // 百度母类六项跨层：各窗顶部 chip 都显示本窗已开启的百度项，与绘制集同口径。
     final selected = _effectiveSelectedMains;
     final list = _mainCatalog
-        .where((e) => (e.kind.isBaiduLocal || e.kind.isBillboard)
-            ? selected.contains(e)
-            : _levelMains.contains(e))
+        .where((e) =>
+            (e.kind.isBaiduLocal || e.kind.isBillboard || e.kind.isEastmoneyLocal)
+                ? selected.contains(e)
+                : _levelMains.contains(e))
         .toList()
       // 顺序与选择面板从上到下一致（层级 → 母类 → 层内序），从左往右排；
       // 分窗里百度并入本层母类末尾，不再前置到本层指标之前（2026-12-17 修正）。
@@ -3632,6 +3825,8 @@ class _KlineChartState extends State<KlineChart> {
     final billboardValues = _billboardReadoutTexts();
     final baiduAllValues = _baiduAllReadoutTexts();
     final baiduEventValues = _baiduEventReadoutTexts();
+    final eastmoneyPriceValues = _eastmoneyPriceReadoutTexts();
+    final eastmoneyEventValues = _eastmoneyEventReadoutTexts();
     return [
       for (final e in list)
         IndicatorChipEntry(
@@ -3644,9 +3839,13 @@ class _KlineChartState extends State<KlineChart> {
                   ? baiduAllValues[e.kind.baiduTargetField]
                   : e.kind.baiduEventCategory != null
                       ? baiduEventValues[e.kind.baiduEventCategory]
-                      : (e.kind.billboardCategory == null
-                          ? null
-                          : billboardValues[e.kind.billboardCategory]),
+                      : e.kind.eastmoneyPriceKind != null
+                          ? eastmoneyPriceValues[e.kind.eastmoneyPriceKind]
+                          : e.kind.eastmoneyEventCategory != null
+                              ? eastmoneyEventValues[e.kind.eastmoneyEventCategory]
+                              : (e.kind.billboardCategory == null
+                                  ? null
+                                  : billboardValues[e.kind.billboardCategory]),
           onTapToggle: () => _toggleMuteMain(e),
         ),
     ];
@@ -3658,14 +3857,17 @@ class _KlineChartState extends State<KlineChart> {
     // 数值挂在对应 chip 的 valueText 上（顶栏图例只留图形+名称）。
     final marginValues = _marginReadoutTexts();
     final baiduSubValues = _baiduAllReadoutTexts();
+    final eastmoneySubValues = _eastmoneyReadoutTexts();
     final list = _subCatalog.where(_levelSubs.contains).toList()
       ..sort((a, b) {
         // 顺序与选择面板从上到下一致（母类 → 层内序）；分窗里两融并入本层
         // 母类末尾，不按 K0 层前置到本层指标之前。
-        final la = widget.displayLevel != null && (a.kind.isMargin || a.kind.isBaiduSub)
+        final la = widget.displayLevel != null &&
+                (a.kind.isMargin || a.kind.isBaiduSub || a.kind.isEastmoneySub)
             ? widget.displayLevel!
             : a.displayLevel;
-        final lb = widget.displayLevel != null && (b.kind.isMargin || b.kind.isBaiduSub)
+        final lb = widget.displayLevel != null &&
+                (b.kind.isMargin || b.kind.isBaiduSub || b.kind.isEastmoneySub)
             ? widget.displayLevel!
             : b.displayLevel;
         final lv = la.compareTo(lb);
@@ -3688,7 +3890,9 @@ class _KlineChartState extends State<KlineChart> {
               ? marginValues[e.kind.marginField]
               : e.kind.baiduSubField != null
                   ? baiduSubValues[e.kind.baiduSubField]
-                  : values[e],
+                  : e.kind.eastmoneySubField != null
+                      ? eastmoneySubValues[e.kind.eastmoneySubField]
+                      : values[e],
           onTapToggle: () => _toggleMuteSub(e),
         ),
     ];
@@ -4036,6 +4240,8 @@ class _KlineChartState extends State<KlineChart> {
               billboardRows: widget.billboardRows,
               baiduSeries: widget.baiduSeries,
               baiduEvents: widget.baiduEvents,
+              eastmoneySeries: widget.eastmoneySeries,
+              eastmoneyEvents: widget.eastmoneyEvents,
               layer: layer,
               featureLookup: layer == _ChartPaintLayer.chip
                   ? BarFeatureLookup.empty()
@@ -4572,6 +4778,8 @@ class _KlineCompositePainter extends CustomPainter {
     this.billboardRows = const [],
     this.baiduSeries = const [],
     this.baiduEvents = const [],
+    this.eastmoneySeries = const [],
+    this.eastmoneyEvents = const [],
     this.layer = _ChartPaintLayer.base,
     required this.featureLookup,
     this.strategySignals = const [],
@@ -4699,6 +4907,8 @@ class _KlineCompositePainter extends CustomPainter {
   final List<BillboardRow> billboardRows;
   final List<BaiduSeriesRow> baiduSeries;
   final List<BaiduEventRow> baiduEvents;
+  final List<EastmoneySeriesRow> eastmoneySeries;
+  final List<EastmoneyEventRow> eastmoneyEvents;
 
   /// 策略买/卖：跟蜡烛同一套柱心，平移时一起走
   final List<SignalEvent> strategySignals;
@@ -6855,10 +7065,21 @@ class _KlineCompositePainter extends CustomPainter {
         for (final ind in indicators)
           if (ind.kind.baiduEventCategory != null) ind.kind.baiduEventCategory!,
       };
+      final eastmoneyPriceKinds = <EastmoneyPriceKind>{
+        for (final ind in indicators)
+          if (ind.kind.eastmoneyPriceKind != null) ind.kind.eastmoneyPriceKind!,
+      };
+      final eastmoneyEventCategories = <EastmoneyEventCategory>{
+        for (final ind in indicators)
+          if (ind.kind.eastmoneyEventCategory != null)
+            ind.kind.eastmoneyEventCategory!,
+      };
       if (levelFields.isEmpty &&
           billboardCategories.isEmpty &&
           targetFields.isEmpty &&
-          eventCategories.isEmpty) {
+          eventCategories.isEmpty &&
+          eastmoneyPriceKinds.isEmpty &&
+          eastmoneyEventCategories.isEmpty) {
         return;
       }
       final barDates = _crawlerBarDates();
@@ -6894,10 +7115,32 @@ class _KlineCompositePainter extends CustomPainter {
               stepBarIdx: stepPos,
               categories: eventCategories,
             );
+      final emPriceMarks =
+          (eastmoneyPriceKinds.isEmpty ||
+                  (eastmoneySeries.isEmpty && eastmoneyEvents.isEmpty))
+              ? const <EastmoneyPriceMark>[]
+              : eastmoneyPriceMarks(
+                  series: eastmoneySeries,
+                  events: eastmoneyEvents,
+                  barDates: barDates,
+                  stepBarIdx: stepPos,
+                  kinds: eastmoneyPriceKinds,
+                );
+      final eastmoneyEventByBar =
+          (eastmoneyEvents.isEmpty || eastmoneyEventCategories.isEmpty)
+              ? const <int, List<EastmoneyEventRow>>{}
+              : eastmoneyEventsByBar(
+                  rows: eastmoneyEvents,
+                  barDates: barDates,
+                  stepBarIdx: stepPos,
+                  categories: eastmoneyEventCategories,
+                );
       if (segs.isEmpty &&
           billByBar.isEmpty &&
           targetMarks.isEmpty &&
-          eventByBar.isEmpty) {
+          eventByBar.isEmpty &&
+          emPriceMarks.isEmpty &&
+          eastmoneyEventByBar.isEmpty) {
         return;
       }
       final levelCounts = <int, int>{};
@@ -6908,11 +7151,20 @@ class _KlineCompositePainter extends CustomPainter {
       for (final m in targetMarks) {
         targetCounts[m.barIdx] = (targetCounts[m.barIdx] ?? 0) + 1;
       }
+      final eastmoneyPriceCounts = <int, int>{};
+      for (final m in emPriceMarks) {
+        eastmoneyPriceCounts[m.barIdx] =
+            (eastmoneyPriceCounts[m.barIdx] ?? 0) + 1;
+      }
       final columns = buildCrawlerMarkerColumns(
         baiduLevels: levelCounts,
         billboard: {for (final e in billByBar.entries) e.key: e.value.length},
         baiduTargets: targetCounts,
         baiduEvents: {for (final e in eventByBar.entries) e.key: e.value.length},
+        eastmoneyPrices: eastmoneyPriceCounts,
+        eastmoneyEvents: {
+          for (final e in eastmoneyEventByBar.entries) e.key: e.value.length
+        },
       );
       if (segs.isNotEmpty) {
         _paintBaiduLevelMarkers(
@@ -6929,6 +7181,159 @@ class _KlineCompositePainter extends CustomPainter {
       if (eventByBar.isNotEmpty) {
         _paintBaiduEventMarkers(
             canvas, w, plotTop, plotH, slotW, eventByBar, columns);
+      }
+      if (emPriceMarks.isNotEmpty) {
+        _paintEastmoneyPriceMarkers(
+            canvas, w, plotTop, plotH, slotW, emPriceMarks, columns);
+      }
+      if (eastmoneyEventByBar.isNotEmpty) {
+        _paintEastmoneyEventMarkers(
+            canvas, w, plotTop, plotH, slotW, eastmoneyEventByBar, columns);
+      }
+    }
+
+    /// 东财价格标记（爬虫）：主力成本空心圆/研报目标价空心五角星/大宗
+    /// 成交价空心菱形，圆心贴价位；价位超出绘图区时贴边并画外指箭头 +
+    /// 价位文字（复用百度目标价 baiduTargetMarkerPlacement 模式，
+    /// 箭头 y 加 plotTop）。不连线、不阶梯延伸。
+    void _paintEastmoneyPriceMarkers(
+      Canvas canvas,
+      double w,
+      double plotTop,
+      double plotH,
+      double slotW,
+      List<EastmoneyPriceMark> marks,
+      CrawlerMarkerColumns columns,
+    ) {
+      final layouts = eastmoneyPriceLayout(
+        marks,
+        slotW,
+        slotWAt: (barIdx) => slotW *
+            columns.spanOf(barIdx, CrawlerMarkerFamily.eastmoneyPrices).width,
+      );
+      final bottom = plotTop + plotH;
+      for (final m in layouts) {
+        final span =
+            columns.spanOf(m.mark.barIdx, CrawlerMarkerFamily.eastmoneyPrices);
+        final x1 = _barCenterX(bars[m.mark.barIdx].idx, w, slotW) - slotW / 2;
+        final segW = slotW * span.width;
+        final cx = x1 + slotW * span.start + segW * m.centerFraction;
+        final rawY = priceRange.yOf(m.mark.price, plotTop, plotH);
+        final place = baiduTargetMarkerPlacement(
+          rawY: rawY,
+          plotTop: plotTop,
+          plotH: plotH,
+          radius: m.radius + 8,
+        );
+        final color = EastmoneyStyle.priceColorOf(m.mark.kind);
+        canvas.drawPath(
+          eastmoneyPriceMarkerPath(m.mark.kind, cx, place.y, m.radius),
+          Paint()
+            ..color = color
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.6
+            ..strokeJoin = StrokeJoin.round,
+        );
+        if (!place.offscreen) continue;
+        final arrowPaint = Paint()
+          ..color = color
+          ..style = PaintingStyle.fill;
+        if (place.edge == BaiduTargetEdge.above) {
+          final baseY = plotTop + 6.0;
+          canvas.drawPath(
+            Path()
+              ..moveTo(cx, plotTop + 1.0)
+              ..lineTo(cx - 3.2, baseY)
+              ..lineTo(cx + 3.2, baseY)
+              ..close(),
+            arrowPaint,
+          );
+        } else {
+          final baseY = bottom - 6.0;
+          canvas.drawPath(
+            Path()
+              ..moveTo(cx, bottom - 1.0)
+              ..lineTo(cx - 3.2, baseY)
+              ..lineTo(cx + 3.2, baseY)
+              ..close(),
+            arrowPaint,
+          );
+        }
+        final tp = TextPainter(
+          text: TextSpan(
+            text: m.mark.price.toStringAsFixed(2),
+            style: TextStyle(
+              color: color,
+              fontSize: 9,
+              height: 1.1,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        final tx = (cx - tp.width / 2)
+            .clamp(2.0, math.max(2.0, w - tp.width - 2.0))
+            .toDouble();
+        final ty = place.edge == BaiduTargetEdge.above
+            ? place.y + m.radius + 1.5
+            : place.y - m.radius - tp.height - 1.5;
+        tp.paint(canvas, Offset(tx, ty));
+        tp.dispose();
+      }
+    }
+
+    /// 东财事件标记（爬虫）：有事件才画、无数据不连线；形状分类型
+    /// （预告三角/增减持菱形/解禁方块/分红圆点/公告五边形/研报六边形/
+    /// 涨跌停十字），颜色分方向（看涨红贴最低价下方、看跌绿贴最高价
+    /// 上方、其他灰在下方）；同根多事件横向错开+纵向叠层。
+    void _paintEastmoneyEventMarkers(
+      Canvas canvas,
+      double w,
+      double plotTop,
+      double plotH,
+      double slotW,
+      Map<int, List<EastmoneyEventRow>> eventsByBar,
+      CrawlerMarkerColumns columns,
+    ) {
+      final layouts = eastmoneyEventLayout(
+        eventsByBar,
+        slotW,
+        slotWAt: (barIdx) => slotW *
+            columns.spanOf(barIdx, CrawlerMarkerFamily.eastmoneyEvents).width,
+      );
+      for (final m in layouts) {
+        final bar = bars[m.barIdx];
+        final anchorPrice = m.below ? bar.low : bar.high;
+        final anchorY = priceRange.yOf(anchorPrice, plotTop, plotH) +
+            (m.below ? m.layerOffset : -m.layerOffset);
+        if (anchorY < plotTop - 14 || anchorY > plotTop + plotH + 14) continue;
+        final span =
+            columns.spanOf(m.barIdx, CrawlerMarkerFamily.eastmoneyEvents);
+        final x1 = _barCenterX(bar.idx, w, slotW) - slotW / 2;
+        final segW = slotW * span.width;
+        final cx = x1 + slotW * span.start + segW * m.centerFraction;
+        final path = eastmoneyEventMarkerPath(
+          m.row.category,
+          cx,
+          anchorY,
+          m.radius,
+          below: m.below,
+        );
+        final color = EastmoneyStyle.eventColorOf(m.row.direction);
+        canvas.drawPath(
+          path,
+          Paint()
+            ..color = color
+            ..style = PaintingStyle.fill,
+        );
+        canvas.drawPath(
+          path,
+          Paint()
+            ..color = color
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.0
+            ..strokeJoin = StrokeJoin.round,
+        );
       }
     }
   
@@ -7101,10 +7506,11 @@ class _KlineCompositePainter extends CustomPainter {
           ..color = color
           ..style = PaintingStyle.fill;
         if (place.edge == BaiduTargetEdge.above) {
-          const baseY = 6.0;
+          // 箭头 y 必须加 plotTop（曾漏加画到绘图区上方，2026-12-18 修）。
+          final baseY = plotTop + 6.0;
           canvas.drawPath(
             Path()
-              ..moveTo(cx, 1.0)
+              ..moveTo(cx, plotTop + 1.0)
               ..lineTo(cx - 3.2, baseY)
               ..lineTo(cx + 3.2, baseY)
               ..close(),
@@ -9653,12 +10059,20 @@ class _KlineCompositePainter extends CustomPainter {
       for (final e in subIndicators)
         if (e.kind.baiduSubField != null) e.kind.baiduSubField!,
     };
+    final eastmoneySubFields = <EastmoneyField>{
+      for (final e in subIndicators)
+        if (e.kind.eastmoneySubField != null) e.kind.eastmoneySubField!,
+    };
     final crawlerPanelCount = (marginFields.isNotEmpty && marginRows.isNotEmpty
             ? 1
             : 0) +
-        (baiduSeries.isEmpty ? 0 : baiduSubFields.length);
+        (baiduSeries.isEmpty ? 0 : baiduSubFields.length) +
+        (eastmoneySeries.isEmpty ? 0 : eastmoneySubFields.length);
     final crawlerPickedCount = subIndicators
-        .where((e) => e.kind.marginField != null || e.kind.baiduSubField != null)
+        .where((e) =>
+            e.kind.marginField != null ||
+            e.kind.baiduSubField != null ||
+            e.kind.eastmoneySubField != null)
         .length;
     final otherSubCountAfter = otherSubCount - crawlerPickedCount;
     var crawlerTop = innerTop;
@@ -9947,6 +10361,7 @@ class _KlineCompositePainter extends CustomPainter {
         slotW,
         marginFields,
         baiduSubFields,
+        eastmoneySubFields,
       );
     }
     // Kn Demark 已迁主图
@@ -10506,6 +10921,7 @@ class _KlineCompositePainter extends CustomPainter {
       double slotW,
       Set<MarginField> marginFields,
       Set<BaiduField> baiduFields,
+      Set<EastmoneyField> eastmoneyFields,
     ) {
       if (bars.isEmpty || innerH <= 0) return;
       final hasMargin = marginFields.isNotEmpty && marginRows.isNotEmpty;
@@ -10515,7 +10931,14 @@ class _KlineCompositePainter extends CustomPainter {
               for (final f in BaiduField.values)
                 if (baiduFields.contains(f)) f,
             ];
-      final n = (hasMargin ? 1 : 0) + orderedBaidu.length;
+      final orderedEastmoney = eastmoneySeries.isEmpty
+          ? const <EastmoneyField>[]
+          : [
+              for (final f in EastmoneyField.values)
+                if (eastmoneyFields.contains(f)) f,
+            ];
+      final n =
+          (hasMargin ? 1 : 0) + orderedBaidu.length + orderedEastmoney.length;
       if (n <= 0) return;
       var gap = n > 1 ? 2.0 : 0.0;
       var bandH = (innerH - gap * (n - 1)) / n;
@@ -10536,6 +10959,14 @@ class _KlineCompositePainter extends CustomPainter {
               barDates: barDates,
               stepBarIdx: stepPos,
               fields: orderedBaidu.toSet(),
+            );
+      final eastmoneyValues = orderedEastmoney.isEmpty
+          ? const <EastmoneyField, List<double?>>{}
+          : eastmoneySeriesAtBarsForFields(
+              rows: eastmoneySeries,
+              barDates: barDates,
+              stepBarIdx: stepPos,
+              fields: orderedEastmoney.toSet(),
             );
       final marginValues = hasMargin
           ? {
@@ -10572,6 +11003,23 @@ class _KlineCompositePainter extends CustomPainter {
         canvas.clipRect(Rect.fromLTWH(0, curTop, w, bandH));
         _drawBaiduFieldPanel(canvas, w, curTop, bandH, barW, slotW, f,
             baiduValues[f] ?? const []);
+        canvas.restore();
+        curTop += bandH + gap;
+        panelIdx++;
+      }
+      for (final f in orderedEastmoney) {
+        if (panelIdx > 0) {
+          _drawDashedLine(
+            canvas,
+            Offset(KlineViewport.padL, curTop - gap / 2),
+            Offset(w - KlineViewport.padR, curTop - gap / 2),
+            sepPaint,
+          );
+        }
+        canvas.save();
+        canvas.clipRect(Rect.fromLTWH(0, curTop, w, bandH));
+        _drawEastmoneyFieldPanel(canvas, w, curTop, bandH, barW, slotW, f,
+            eastmoneyValues[f] ?? const []);
         canvas.restore();
         curTop += bandH + gap;
         panelIdx++;
@@ -10741,6 +11189,95 @@ class _KlineCompositePainter extends CustomPainter {
       final maxV = hi + pad;
       double yOf(double v) => bottom - ((v - minV) / (maxV - minV)) * innerH;
       final color = BaiduStyle.colorOf(field);
+      final linePaint = Paint()
+        ..color = color
+        ..strokeWidth = 1.4
+        ..style = PaintingStyle.stroke;
+      final dotPaint = Paint()..color = color;
+      for (var i = 0; i <= stepPos && i < vals.length; i++) {
+        final v = vals[i];
+        if (v == null) continue;
+        final cx = cxOf(i);
+        if (cx < -slotW || cx > w + slotW) continue;
+        final prev = i > 0 ? vals[i - 1] : null;
+        final next = i + 1 < vals.length ? vals[i + 1] : null;
+        if (prev != null) {
+          canvas.drawLine(
+            Offset(cxOf(i - 1), yOf(prev)),
+            Offset(cx, yOf(v)),
+            linePaint,
+          );
+        } else if (next == null) {
+          canvas.drawCircle(Offset(cx, yOf(v)), 1.8, dotPaint);
+        }
+      }
+    }
+
+    /// 东财副图单字段面板（爬虫快照）：一字段一块面板独立 y 轴，
+    /// 与百度单字段面板同一绘制口径（柱正实色/负同色半透明+零线，
+    /// 线相邻都有值才连、孤立点画圆点）。
+    void _drawEastmoneyFieldPanel(
+      Canvas canvas,
+      double w,
+      double innerTop,
+      double innerH,
+      double barW,
+      double slotW,
+      EastmoneyField field,
+      List<double?> vals,
+    ) {
+      if (innerH <= 0 || vals.isEmpty) return;
+      final stepPos = _crawlerStepPos();
+      final bottom = innerTop + innerH;
+      double cxOf(int i) => _barCenterX(bars[i].idx, w, slotW);
+
+      if (field.isBar) {
+        var maxAbs = 0.0;
+        for (final v in vals) {
+          if (v != null && v.abs() > maxAbs) maxAbs = v.abs();
+        }
+        if (maxAbs <= 0) return;
+        maxAbs *= 1.08;
+        final zeroY = innerTop + innerH / 2;
+        final dash = Paint()
+          ..color = const Color(0xFF9E9E9E).withValues(alpha: 0.5)
+          ..strokeWidth = 1;
+        for (var x = 0.0; x < w; x += 8) {
+          canvas.drawLine(
+              Offset(x, zeroY), Offset(math.min(x + 4, w), zeroY), dash);
+        }
+        final posPaint = Paint()..color = EastmoneyStyle.barPositiveOf(field);
+        final negPaint = Paint()..color = EastmoneyStyle.barNegativeOf(field);
+        final bw = math.max(1.0, math.min(barW * 0.7, slotW * 0.7));
+        for (var i = 0; i <= stepPos && i < vals.length; i++) {
+          final v = vals[i];
+          if (v == null || v == 0) continue;
+          final cx = cxOf(i);
+          if (cx < -slotW || cx > w + slotW) continue;
+          final y = zeroY - (v / maxAbs) * (innerH / 2);
+          canvas.drawRect(
+            Rect.fromLTRB(cx - bw / 2, math.min(y, zeroY), cx + bw / 2,
+                math.max(y, zeroY)),
+            v > 0 ? posPaint : negPaint,
+          );
+        }
+        return;
+      }
+
+      double? lo, hi;
+      for (final v in vals) {
+        if (v == null) continue;
+        if (lo == null || v < lo) lo = v;
+        if (hi == null || v > hi) hi = v;
+      }
+      if (lo == null || hi == null) return;
+      var span = hi - lo;
+      if (span <= 0) span = hi.abs() > 0 ? hi.abs() * 0.1 : 1.0;
+      final pad = span * 0.06;
+      final minV = lo - pad;
+      final maxV = hi + pad;
+      double yOf(double v) => bottom - ((v - minV) / (maxV - minV)) * innerH;
+      final color = EastmoneyStyle.colorOf(field);
       final linePaint = Paint()
         ..color = color
         ..strokeWidth = 1.4
@@ -11011,6 +11548,35 @@ class _KlineCompositePainter extends CustomPainter {
       case SubIndicatorKind.baiduHolderCount:
       case SubIndicatorKind.baiduTop10HolderPct:
       case SubIndicatorKind.baiduTop10FloatPct:
+      case SubIndicatorKind.eastmoneyEmcScore:
+      case SubIndicatorKind.eastmoneyEmcRank:
+      case SubIndicatorKind.eastmoneyEmcFocus:
+      case SubIndicatorKind.eastmoneyEmcOrg:
+      case SubIndicatorKind.eastmoneyEmcPrimeInflow:
+      case SubIndicatorKind.eastmoneyPeTtm:
+      case SubIndicatorKind.eastmoneyPb:
+      case SubIndicatorKind.eastmoneyPsTtm:
+      case SubIndicatorKind.eastmoneyPeg:
+      case SubIndicatorKind.eastmoneyTotalMktCap:
+      case SubIndicatorKind.eastmoneyRise1Prob:
+      case SubIndicatorKind.eastmoneyRise5Prob:
+      case SubIndicatorKind.eastmoneyParticipation:
+      case SubIndicatorKind.eastmoneyPopularityRank:
+      case SubIndicatorKind.eastmoneyFocusIndex:
+      case SubIndicatorKind.eastmoneyFinEps:
+      case SubIndicatorKind.eastmoneyFinRoe:
+      case SubIndicatorKind.eastmoneyFinRevYoy:
+      case SubIndicatorKind.eastmoneyFinNpYoy:
+      case SubIndicatorKind.eastmoneyFinGrossMargin:
+      case SubIndicatorKind.eastmoneyFinDebtRatio:
+      case SubIndicatorKind.eastmoneyFinBps:
+      case SubIndicatorKind.eastmoneyPledgeRatio:
+      case SubIndicatorKind.eastmoneyHolderNum:
+      case SubIndicatorKind.eastmoneyHolderRatio:
+      case SubIndicatorKind.eastmoneyAvgHold:
+      case SubIndicatorKind.eastmoneyConsensusEps:
+      case SubIndicatorKind.eastmoneyConsensusRating:
+      case SubIndicatorKind.eastmoneyConsensusOrgNum:
       case SubIndicatorKind.baiduFloatShareRatio:
           break;
       }
@@ -12491,6 +13057,8 @@ class _KlineCompositePainter extends CustomPainter {
         oldDelegate.billboardRows != billboardRows ||
         oldDelegate.baiduSeries != baiduSeries ||
         oldDelegate.baiduEvents != baiduEvents ||
+        oldDelegate.eastmoneySeries != eastmoneySeries ||
+        oldDelegate.eastmoneyEvents != eastmoneyEvents ||
         oldDelegate.judgmentHistoryByKn != judgmentHistoryByKn ||
         oldDelegate.zsJudgmentHistoryByKn != zsJudgmentHistoryByKn ||
         oldDelegate.zsConfirmHistoryByKn != zsConfirmHistoryByKn ||

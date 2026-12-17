@@ -410,3 +410,16 @@ moc: "[[chan-month5/index-memory]]"
 - **数据**：长表 `baidu_series.csv`（effective/crawl/field/value/extra，extra=机构数/排名总数/流通原文）+ `baidu_events.csv`，`export_crawler_baidu.py` 导出；防未来快照 effective=crawl+1、事件 effective=event+1 写死。股东「流通股本/总股本」导出为占比%（extra 留原文）；打败占比从「超过X%」解析；主力排名拆名次/总数。
 - **绘制**：快照孤立点断线不连假曲线；副图多字段各自量纲（柱对称定轴同槽分列、线自身极值归一，与两融同一方案）。目标价常远离现价区间，星标钳到绘图区上下边缘（同根三档槽内分列）否则永远看不见，数值看 chip/十字。
 - **坑**：新增 47 个 kind 后穷尽 switch 不止 chart_indicator/图例——`bar_feature_lookup._chenhaoReadoutKind` 与 `kline_chart._paintChenhaoPanel` 也要补 case，analyze 才报。`dart format` 默认风格与仓库不一致，整文件 format 会产生数千行噪声，勿对既有大文件跑 format。
+
+### 41. 爬虫指标接入正确模型（2026-12-18 百度 47 项统一整理后定型，东财照此）
+
+- **一个数据源 = 一个母类**：母类名只写数据源（如「百度」「东财」），母类下嵌套二级子分组（子分组名不带源前缀，如价位/目标价/技术事件；评分/分析/资金），不要把子分组拆成并列母类（百度评分/百度资金…是错法）。全项 `categoryOrder` 同一未占用值，子分组靠 `subCategoryLabel/subCategoryOrder`；面板 `IndicatorPickerOverlay` 已通用支持嵌套下拉（默认折叠），新源不用改面板。
+- **选择面板只显示名称，禁止变量值**：`valueTextOf` 已删、不要复活。数值只进窗内 chip（`IndicatorChipEntry.valueText`，锚点 `_readoutBarIdx`）和十字信息（分组行 + `shortLabel` 短名、与开关解耦、应显尽显）。
+- **副图一字段一块面板独立 y 轴**（`_drawCrawlerSubPanels`/`crawlerPanelCount` 计入新源字段数），不要多项叠画一窗再各自归一。柱正实色/负同色半透明 + 零线，线相邻都有值才连、孤立点画圆点。
+- **每字段唯一色**：黄金角分色，需与既有源（百度 40 色）错开并测跨源不撞色；图例只图形+名称、颜色与图上同源（同一 Style 类）。
+- **主图标记并入共享列**：新源标记进 `_drawCrawlerMainMarkers` + `crawler_marker_columns.dart`（`CrawlerMarkerFamily` 加新类、layout 传 `slotWAt`、cx 用 span 公式），不要自占整槽与其它类叠住。价格型出图复用 `baiduTargetMarkerPlacement` 模式（贴边 + 外指箭头 + 价位文字，箭头 y 必须加 `plotTop`——曾漏加，箭头画到绘图区上方，2026-12-18 东财轮顺手修并测）。
+- **首根口径统一**：effective 在区间首根之前对齐首根（图与读数一致，不出现「读数有、图上无」）；步进未到不画不读；有数据才画、不连假线。
+- **每项独立开关、只挂 K0、默认全关**；单图全局集、分窗每窗本地集全链路都要接：`localXxxOn` 参数、`_effectiveSelectedMains/Subs`、picker catalog 跨层 + `sharedLevelItem`、toggle 路由、`drawn*ForLevel`、main.dart `_splitWindowXxxOn` 透传 + Agent API 分支、`captionLegend` 并集。漏一处就是「某形态下开不起来/串窗/图例丢组」。
+- **数据结构仿 `crawler_baidu.dart`**：字段枚举唯一出处（key/label/group/format/isBar/shortLabel），事件 category/direction 枚举由导出脚本写死、APP 不猜；parse 处理引号、effectiveDate 稳定排序；Store.load 读 `<dataRoot>/crawler/<code>/xxx_*.csv`，mtime 缓存、缺失返回空；对齐单遍扫描、缓存 barDates/stepPos 不重复算（热路径）。
+- **导出脚本**：`PACHONG_DB` 优先、utf-8/LF、Windows 兼容、effective_date 写死 CSV（防未来口径见第 36 条，各表按公布/抓取日 +1 保守）。
+- **残留不一致（已知、未改）**：① 图例副图组名仍是旧母类名（百度评分/百度资金…，与面板母类「百度」+子分组不一致）；② 面板组内排序靠 label tie-break（`_itemsInCategory` 同 order 按名称），字段序不保证——东财轮给百度/东财副图在 `subIndicatorPickerOrder` 里加字段序修正；③ 目标价箭头 y 未加 `plotTop` 疑似 bug——东财轮已修（见上）。

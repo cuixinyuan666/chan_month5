@@ -134,6 +134,7 @@ import 'data/crawler_levels.dart';
 import 'data/crawler_margin.dart';
 import 'data/crawler_billboard.dart';
 import 'data/crawler_baidu.dart';
+import 'data/crawler_eastmoney.dart';
 import 'package:chan_kline/theme/theme_rebuild_scope.dart';
 
 const _robotVerifyDefine = bool.fromEnvironment('ROBOT_VERIFY');
@@ -511,6 +512,13 @@ class _KlineHomePageState extends State<KlineHomePage>
   /// 分窗每层级窗本地开启的百度副图四十项（默认全关、各窗独立，
   /// 不写全局勾选集；与百度价位同一模型）。顶栏图例取各窗并集。
   final Map<int, Set<SubChartIndicator>> _splitWindowBaiduSubOn = {};
+
+  /// 分窗每层级窗本地开启的东财主图十项（默认全关、各窗独立，
+  /// 不写全局勾选集；与百度母类同一模型）。顶栏图例取各窗并集。
+  final Map<int, Set<MainChartIndicator>> _splitWindowEastmoneyOn = {};
+
+  /// 分窗每层级窗本地开启的东财副图二十六项（默认全关、各窗独立）。
+  final Map<int, Set<SubChartIndicator>> _splitWindowEastmoneySubOn = {};
 
   /// 子窗口全屏：非空时只显示这一层，占满图表区；再点一次回到分窗网格。
   int? _splitFullscreenLevel;
@@ -2239,6 +2247,30 @@ class _KlineHomePageState extends State<KlineHomePage>
     });
   }
 
+  /// 分窗某层窗本地东财主图开关变更：只更新该层记录，并触发图例并集刷新。
+  void _setSplitWindowEastmoney(int level, Set<MainChartIndicator> on) {
+    if (!mounted) return;
+    setState(() {
+      if (on.isEmpty) {
+        _splitWindowEastmoneyOn.remove(level);
+      } else {
+        _splitWindowEastmoneyOn[level] = Set<MainChartIndicator>.from(on);
+      }
+    });
+  }
+
+  /// 分窗某层窗本地东财副图开关变更：只更新该层记录，并触发图例并集刷新。
+  void _setSplitWindowEastmoneySub(int level, Set<SubChartIndicator> on) {
+    if (!mounted) return;
+    setState(() {
+      if (on.isEmpty) {
+        _splitWindowEastmoneySubOn.remove(level);
+      } else {
+        _splitWindowEastmoneySubOn[level] = Set<SubChartIndicator>.from(on);
+      }
+    });
+  }
+
   /// 分窗副图勾选落地：只改分窗集合，不动单图设置。
   void _applySplitSubIndicators(Set<SubChartIndicator> v) {
     setState(() => _splitSubIndicators = ensureMacdForDivergenceArea(v));
@@ -2252,6 +2284,8 @@ class _KlineHomePageState extends State<KlineHomePage>
     _splitWindowMarginOn.clear();
     _splitWindowBillboardOn.clear();
     _splitWindowBaiduSubOn.clear();
+    _splitWindowEastmoneyOn.clear();
+    _splitWindowEastmoneySubOn.clear();
     _splitMainIndicators = defaultLevelWindowMainIndicators(
       LevelWindowSettingsStore.activeLevels,
     );
@@ -2323,6 +2357,22 @@ class _KlineHomePageState extends State<KlineHomePage>
             }
           });
         }
+        // 分窗时东财主图十项走各窗本地开关：Agent API 显式给出东财项时，
+        // 把每层窗本地集设为这批项（与百度同一通道）。
+        if (mainLabels.any(
+            (l) => eastmoneyMainIndicators.any((e) => e.label == l))) {
+          final eastmoneyOn =
+              resolved.main.where((e) => e.kind.isEastmoneyLocal).toSet();
+          setState(() {
+            for (final lv in LevelWindowSettingsStore.activeLevels) {
+              if (eastmoneyOn.isEmpty) {
+                _splitWindowEastmoneyOn.remove(lv);
+              } else {
+                _splitWindowEastmoneyOn[lv] = eastmoneyOn;
+              }
+            }
+          });
+        }
       }
       changed.add('主图 ${resolved.main.length} 项');
     }
@@ -2358,6 +2408,22 @@ class _KlineHomePageState extends State<KlineHomePage>
                 _splitWindowMarginOn.remove(lv);
               } else {
                 _splitWindowMarginOn[lv] = marginOn;
+              }
+            }
+          });
+        }
+        // 分窗时东财副图二十六项走各窗本地开关：Agent API 显式给出时
+        // 把每层窗本地集设为这批项（与百度副图同一通道）。
+        if (subLabels
+            .any((l) => eastmoneySubIndicators.any((e) => e.label == l))) {
+          final eastmoneySubOn =
+              resolved.sub.where((e) => e.kind.isEastmoneySub).toSet();
+          setState(() {
+            for (final lv in LevelWindowSettingsStore.activeLevels) {
+              if (eastmoneySubOn.isEmpty) {
+                _splitWindowEastmoneySubOn.remove(lv);
+              } else {
+                _splitWindowEastmoneySubOn[lv] = eastmoneySubOn;
               }
             }
           });
@@ -5366,6 +5432,7 @@ class _KlineHomePageState extends State<KlineHomePage>
         splitMains: _splitMainIndicators,
         splitWindowBaiduOn: _splitWindowBaiduOn.values,
         splitWindowBillboardOn: _splitWindowBillboardOn.values,
+        splitWindowEastmoneyOn: _splitWindowEastmoneyOn.values,
       ),
       subs: captionLegendSubs(
         splitActive: _splitActive,
@@ -5373,6 +5440,7 @@ class _KlineHomePageState extends State<KlineHomePage>
         splitSubs: _sessionSplitSubIndicators,
         splitWindowMarginOn: _splitWindowMarginOn.values,
         splitWindowBaiduSubOn: _splitWindowBaiduSubOn.values,
+        splitWindowEastmoneySubOn: _splitWindowEastmoneySubOn.values,
       ),
       mathConfig: _mathIndicatorConfig,
       stepRhythmByKn: _stepFreeze.stepRhythmHistoryByKn,
@@ -6928,6 +6996,8 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
     final crawlerCode = _selectedCode ?? '';
     // 百度主图/副图共用同一份加载结果：一次 stat/load，不重复读文件。
     final crawlerBaidu = CrawlerBaiduStore.load(_dataRoot, crawlerCode);
+    final crawlerEastmoney =
+        CrawlerEastmoneyStore.load(_dataRoot, crawlerCode);
     final chart = KlineChart(
       // 每窗独立 State：层级换槽位时不复用旧窗的十字线/静音状态。
       key: ValueKey<String>(split ? 'level-$level' : 'single'),
@@ -6972,6 +7042,8 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
       billboardRows: CrawlerBillboardStore.load(_dataRoot, crawlerCode),
       baiduSeries: crawlerBaidu.series,
       baiduEvents: crawlerBaidu.events,
+      eastmoneySeries: crawlerEastmoney.series,
+      eastmoneyEvents: crawlerEastmoney.events,
       // 筹码 / 笔数分布只在主窗生效：其余窗各自可操作，但不需要重复一份浮层。
       chipConfig: primary ? _sessionChipConfig : const ChipConfig(),
       tickDistConfig: primary ? _sessionTickDistConfig : const TickDistConfig(),
@@ -7017,6 +7089,16 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
           : null,
       onLocalBaiduSubChanged:
           split ? (on) => _setSplitWindowBaiduSub(level, on) : null,
+      localEastmoneyOn: split
+          ? (_splitWindowEastmoneyOn[level] ?? const <MainChartIndicator>{})
+          : null,
+      onLocalEastmoneyChanged:
+          split ? (on) => _setSplitWindowEastmoney(level, on) : null,
+      localEastmoneySubOn: split
+          ? (_splitWindowEastmoneySubOn[level] ?? const <SubChartIndicator>{})
+          : null,
+      onLocalEastmoneySubChanged:
+          split ? (on) => _setSplitWindowEastmoneySub(level, on) : null,
       subIndicators: split ? _sessionSplitSubIndicators : _sessionSubIndicators,
       onSubIndicatorsChanged:
           split ? _applySplitSubIndicators : _applySubIndicators,
@@ -7953,6 +8035,8 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
       _splitWindowMarginOn.clear();
       _splitWindowBillboardOn.clear();
       _splitWindowBaiduSubOn.clear();
+      _splitWindowEastmoneyOn.clear();
+      _splitWindowEastmoneySubOn.clear();
     }
     // 重新开分窗时副图胶囊条从头量起，避免沿用上一次运行的高占位。
     _chartSync.resetSubChipBand();

@@ -41,6 +41,26 @@ void main() {
       expect(fallback.width, 1);
     });
 
+    test('东财价格/事件两类并入共享列（与百度四类同根等分）', () {
+      final mixed = buildCrawlerMarkerColumns(
+        baiduLevels: {0: 1},
+        eastmoneyPrices: {0: 2},
+        eastmoneyEvents: {0: 1},
+      );
+      final spans = [
+        mixed.spanOf(0, CrawlerMarkerFamily.baiduLevels),
+        mixed.spanOf(0, CrawlerMarkerFamily.eastmoneyPrices),
+        mixed.spanOf(0, CrawlerMarkerFamily.eastmoneyEvents),
+      ];
+      expect(spans.map((s) => s.width).toList(), [0.25, 0.5, 0.25]);
+      expect(spans.first.start, 0);
+      expect(spans.last.end, closeTo(1.0, 1e-9));
+      // 只开东财一类占满整槽。
+      final single = buildCrawlerMarkerColumns(eastmoneyEvents: {2: 3});
+      expect(
+          single.spanOf(2, CrawlerMarkerFamily.eastmoneyEvents).width, 1);
+    });
+
     test('共享列宽参与类内半径/分列计算', () {
       final layouts = baiduTargetLayout(
         const [

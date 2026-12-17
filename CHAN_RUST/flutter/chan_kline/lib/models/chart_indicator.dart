@@ -2,6 +2,7 @@ import '../data/crawler_levels.dart';
 import '../data/crawler_margin.dart';
 import '../data/crawler_billboard.dart';
 import '../data/crawler_baidu.dart';
+import '../data/crawler_eastmoney.dart';
 import 'divergence_algo.dart';
 import 'k0_line.dart';
 import 'level_models.dart';
@@ -87,6 +88,26 @@ enum MainIndicatorKind {
   baiduEventIndicator,
   /// 百度·摆动事件（爬虫技术事件标记，仅挂 K0；跨层主图标记）
   baiduEventOscillator,
+  /// 东财·主力成本（爬虫价格标记，仅挂 K0；跨层主图标记，防未来见 crawler_eastmoney.dart）
+  eastmoneyPrimeCost,
+  /// 东财·研报目标价（爬虫价格标记，仅挂 K0；跨层主图标记，防未来见 crawler_eastmoney.dart）
+  eastmoneyResearchAim,
+  /// 东财·大宗成交价（爬虫价格标记，仅挂 K0；跨层主图标记，防未来见 crawler_eastmoney.dart）
+  eastmoneyBlockPrice,
+  /// 东财·业绩预告（爬虫事件标记，仅挂 K0；跨层主图标记，防未来见 crawler_eastmoney.dart）
+  eastmoneyEarnForecast,
+  /// 东财·增减持（爬虫事件标记，仅挂 K0；跨层主图标记，防未来见 crawler_eastmoney.dart）
+  eastmoneyHolderChange,
+  /// 东财·解禁（爬虫事件标记，仅挂 K0；跨层主图标记，防未来见 crawler_eastmoney.dart）
+  eastmoneyUnlock,
+  /// 东财·分红除权（爬虫事件标记，仅挂 K0；跨层主图标记，防未来见 crawler_eastmoney.dart）
+  eastmoneyDividend,
+  /// 东财·公告（爬虫事件标记，仅挂 K0；跨层主图标记，防未来见 crawler_eastmoney.dart）
+  eastmoneyAnnounce,
+  /// 东财·研报（爬虫事件标记，仅挂 K0；跨层主图标记，防未来见 crawler_eastmoney.dart）
+  eastmoneyResearch,
+  /// 东财·涨跌停池（爬虫事件标记，仅挂 K0；跨层主图标记，防未来见 crawler_eastmoney.dart）
+  eastmoneyLimitPool,
 }
 
 /// 龙虎榜母类主图指标（第三个爬虫指标，照百度正确模型：母类「龙虎榜」
@@ -178,6 +199,57 @@ extension MainIndicatorKindBaiduAll on MainIndicatorKind {
       };
 }
 
+
+/// 东财母类主图指标（母类「东财」下价位三项 + 事件七类共十项独立开关、
+/// 默认全关；只挂 K0 显示层，单图全局集、分窗每窗本地开启集互不影响，
+/// 与百度母类同一模型）。
+extension MainIndicatorKindEastmoney on MainIndicatorKind {
+  bool get isEastmoneyPrice =>
+      this == MainIndicatorKind.eastmoneyPrimeCost ||
+      this == MainIndicatorKind.eastmoneyResearchAim ||
+      this == MainIndicatorKind.eastmoneyBlockPrice;
+
+  bool get isEastmoneyEvent =>
+      this == MainIndicatorKind.eastmoneyEarnForecast ||
+      this == MainIndicatorKind.eastmoneyHolderChange ||
+      this == MainIndicatorKind.eastmoneyUnlock ||
+      this == MainIndicatorKind.eastmoneyDividend ||
+      this == MainIndicatorKind.eastmoneyAnnounce ||
+      this == MainIndicatorKind.eastmoneyResearch ||
+      this == MainIndicatorKind.eastmoneyLimitPool;
+
+  /// 东财母类全部主图项：分窗本地开启集/面板并层/图例并集统一按此判定。
+  bool get isEastmoneyLocal => isEastmoneyPrice || isEastmoneyEvent;
+
+  /// 价格主图指标 → 价格类别（非价格类返回 null）。
+  EastmoneyPriceKind? get eastmoneyPriceKind => switch (this) {
+        MainIndicatorKind.eastmoneyPrimeCost => EastmoneyPriceKind.primeCost,
+        MainIndicatorKind.eastmoneyResearchAim =>
+          EastmoneyPriceKind.researchAim,
+        MainIndicatorKind.eastmoneyBlockPrice =>
+          EastmoneyPriceKind.blockTrade,
+        _ => null,
+      };
+
+  /// 事件主图指标 → 事件类别（非事件类返回 null）。
+  EastmoneyEventCategory? get eastmoneyEventCategory => switch (this) {
+        MainIndicatorKind.eastmoneyEarnForecast =>
+          EastmoneyEventCategory.earnForecast,
+        MainIndicatorKind.eastmoneyHolderChange =>
+          EastmoneyEventCategory.holderChange,
+        MainIndicatorKind.eastmoneyUnlock => EastmoneyEventCategory.unlock,
+        MainIndicatorKind.eastmoneyDividend =>
+          EastmoneyEventCategory.dividend,
+        MainIndicatorKind.eastmoneyAnnounce =>
+          EastmoneyEventCategory.announce,
+        MainIndicatorKind.eastmoneyResearch =>
+          EastmoneyEventCategory.research,
+        MainIndicatorKind.eastmoneyLimitPool =>
+          EastmoneyEventCategory.limitPool,
+        _ => null,
+      };
+}
+
 /// 是否筹码峰类主图指标（三种编号模式同属一组，UI 与冻结仓按方案区分）。
 extension MainIndicatorKindChipPeak on MainIndicatorKind {
   bool get isChipPeak =>
@@ -243,6 +315,17 @@ extension MainIndicatorKindMeta on MainIndicatorKind {
       case MainIndicatorKind.billboardTurnover:
       case MainIndicatorKind.billboardOther:
         return '百度';
+      case MainIndicatorKind.eastmoneyPrimeCost:
+      case MainIndicatorKind.eastmoneyResearchAim:
+      case MainIndicatorKind.eastmoneyBlockPrice:
+      case MainIndicatorKind.eastmoneyEarnForecast:
+      case MainIndicatorKind.eastmoneyHolderChange:
+      case MainIndicatorKind.eastmoneyUnlock:
+      case MainIndicatorKind.eastmoneyDividend:
+      case MainIndicatorKind.eastmoneyAnnounce:
+      case MainIndicatorKind.eastmoneyResearch:
+      case MainIndicatorKind.eastmoneyLimitPool:
+        return '东财';
     }
   }
 
@@ -302,6 +385,17 @@ extension MainIndicatorKindMeta on MainIndicatorKind {
       case MainIndicatorKind.billboardTurnover:
       case MainIndicatorKind.billboardOther:
         return 10;
+      case MainIndicatorKind.eastmoneyPrimeCost:
+      case MainIndicatorKind.eastmoneyResearchAim:
+      case MainIndicatorKind.eastmoneyBlockPrice:
+      case MainIndicatorKind.eastmoneyEarnForecast:
+      case MainIndicatorKind.eastmoneyHolderChange:
+      case MainIndicatorKind.eastmoneyUnlock:
+      case MainIndicatorKind.eastmoneyDividend:
+      case MainIndicatorKind.eastmoneyAnnounce:
+      case MainIndicatorKind.eastmoneyResearch:
+      case MainIndicatorKind.eastmoneyLimitPool:
+        return 11;
     }
   }
 
@@ -330,6 +424,18 @@ extension MainIndicatorKindMeta on MainIndicatorKind {
       case MainIndicatorKind.billboardTurnover:
       case MainIndicatorKind.billboardOther:
         return '龙虎榜';
+      case MainIndicatorKind.eastmoneyPrimeCost:
+      case MainIndicatorKind.eastmoneyResearchAim:
+      case MainIndicatorKind.eastmoneyBlockPrice:
+        return '价位';
+      case MainIndicatorKind.eastmoneyEarnForecast:
+      case MainIndicatorKind.eastmoneyHolderChange:
+      case MainIndicatorKind.eastmoneyUnlock:
+      case MainIndicatorKind.eastmoneyDividend:
+      case MainIndicatorKind.eastmoneyAnnounce:
+      case MainIndicatorKind.eastmoneyResearch:
+      case MainIndicatorKind.eastmoneyLimitPool:
+        return '事件';
       default:
         return null;
     }
@@ -345,6 +451,8 @@ extension MainIndicatorKindMeta on MainIndicatorKind {
         return 2;
       case '龙虎榜':
         return 3;
+      case '事件':
+        return 1;
       default:
         return 0;
     }
@@ -454,6 +562,36 @@ class MainChartIndicator {
   /// 仅挂 K0。百度·摆动事件。
   const MainChartIndicator.baiduEventOscillator(this.kn)
       : kind = MainIndicatorKind.baiduEventOscillator;
+  /// 仅挂 K0。东财·主力成本。
+  const MainChartIndicator.eastmoneyPrimeCost(this.kn)
+      : kind = MainIndicatorKind.eastmoneyPrimeCost;
+  /// 仅挂 K0。东财·研报目标价。
+  const MainChartIndicator.eastmoneyResearchAim(this.kn)
+      : kind = MainIndicatorKind.eastmoneyResearchAim;
+  /// 仅挂 K0。东财·大宗成交价。
+  const MainChartIndicator.eastmoneyBlockPrice(this.kn)
+      : kind = MainIndicatorKind.eastmoneyBlockPrice;
+  /// 仅挂 K0。东财·业绩预告。
+  const MainChartIndicator.eastmoneyEarnForecast(this.kn)
+      : kind = MainIndicatorKind.eastmoneyEarnForecast;
+  /// 仅挂 K0。东财·增减持。
+  const MainChartIndicator.eastmoneyHolderChange(this.kn)
+      : kind = MainIndicatorKind.eastmoneyHolderChange;
+  /// 仅挂 K0。东财·解禁。
+  const MainChartIndicator.eastmoneyUnlock(this.kn)
+      : kind = MainIndicatorKind.eastmoneyUnlock;
+  /// 仅挂 K0。东财·分红除权。
+  const MainChartIndicator.eastmoneyDividend(this.kn)
+      : kind = MainIndicatorKind.eastmoneyDividend;
+  /// 仅挂 K0。东财·公告。
+  const MainChartIndicator.eastmoneyAnnounce(this.kn)
+      : kind = MainIndicatorKind.eastmoneyAnnounce;
+  /// 仅挂 K0。东财·研报。
+  const MainChartIndicator.eastmoneyResearch(this.kn)
+      : kind = MainIndicatorKind.eastmoneyResearch;
+  /// 仅挂 K0。东财·涨跌停池。
+  const MainChartIndicator.eastmoneyLimitPool(this.kn)
+      : kind = MainIndicatorKind.eastmoneyLimitPool;
 
   String get label {
     switch (kind) {
@@ -540,6 +678,26 @@ class MainChartIndicator {
         return '指标事件';
       case MainIndicatorKind.baiduEventOscillator:
         return '摆动事件';
+      case MainIndicatorKind.eastmoneyPrimeCost:
+        return '主力成本';
+      case MainIndicatorKind.eastmoneyResearchAim:
+        return '研报目标价';
+      case MainIndicatorKind.eastmoneyBlockPrice:
+        return '大宗成交价';
+      case MainIndicatorKind.eastmoneyEarnForecast:
+        return '业绩预告';
+      case MainIndicatorKind.eastmoneyHolderChange:
+        return '增减持';
+      case MainIndicatorKind.eastmoneyUnlock:
+        return '解禁';
+      case MainIndicatorKind.eastmoneyDividend:
+        return '分红除权';
+      case MainIndicatorKind.eastmoneyAnnounce:
+        return '公告';
+      case MainIndicatorKind.eastmoneyResearch:
+        return '研报';
+      case MainIndicatorKind.eastmoneyLimitPool:
+        return '涨跌停池';
     }
   }
 
@@ -633,6 +791,26 @@ class MainChartIndicator {
         return 39;
       case MainIndicatorKind.baiduEventOscillator:
         return 40;
+      case MainIndicatorKind.eastmoneyPrimeCost:
+        return 41;
+      case MainIndicatorKind.eastmoneyResearchAim:
+        return 42;
+      case MainIndicatorKind.eastmoneyBlockPrice:
+        return 43;
+      case MainIndicatorKind.eastmoneyEarnForecast:
+        return 44;
+      case MainIndicatorKind.eastmoneyHolderChange:
+        return 45;
+      case MainIndicatorKind.eastmoneyUnlock:
+        return 46;
+      case MainIndicatorKind.eastmoneyDividend:
+        return 47;
+      case MainIndicatorKind.eastmoneyAnnounce:
+        return 48;
+      case MainIndicatorKind.eastmoneyResearch:
+        return 49;
+      case MainIndicatorKind.eastmoneyLimitPool:
+        return 50;
     }
   }
 
@@ -794,6 +972,64 @@ enum SubIndicatorKind {
   baiduTop10FloatPct,
   /// 百度股东·流通股本占比（爬虫百度快照，仅挂 K0；跨层副图，防未来见 crawler_baidu.dart）
   baiduFloatShareRatio,
+  /// 东财千股千评·综合分（爬虫东财快照，仅挂 K0；跨层副图，防未来见 crawler_eastmoney.dart）
+  eastmoneyEmcScore,
+  /// 东财千股千评·排名（爬虫东财快照，仅挂 K0；跨层副图，防未来见 crawler_eastmoney.dart）
+  eastmoneyEmcRank,
+  /// 东财千股千评·关注度（爬虫东财快照，仅挂 K0；跨层副图，防未来见 crawler_eastmoney.dart）
+  eastmoneyEmcFocus,
+  /// 东财千股千评·机构参与度（爬虫东财快照，仅挂 K0；跨层副图，防未来见 crawler_eastmoney.dart）
+  eastmoneyEmcOrg,
+  /// 东财千股千评·主力净流入（爬虫东财快照，仅挂 K0；跨层副图，防未来见 crawler_eastmoney.dart）
+  eastmoneyEmcPrimeInflow,
+  /// 东财估值·PE(TTM)（爬虫东财快照，仅挂 K0；跨层副图，防未来见 crawler_eastmoney.dart）
+  eastmoneyPeTtm,
+  /// 东财估值·PB（爬虫东财快照，仅挂 K0；跨层副图，防未来见 crawler_eastmoney.dart）
+  eastmoneyPb,
+  /// 东财估值·PS(TTM)（爬虫东财快照，仅挂 K0；跨层副图，防未来见 crawler_eastmoney.dart）
+  eastmoneyPsTtm,
+  /// 东财估值·PEG（爬虫东财快照，仅挂 K0；跨层副图，防未来见 crawler_eastmoney.dart）
+  eastmoneyPeg,
+  /// 东财估值·总市值（爬虫东财快照，仅挂 K0；跨层副图，防未来见 crawler_eastmoney.dart）
+  eastmoneyTotalMktCap,
+  /// 东财诊断·次日上涨概率（爬虫东财快照，仅挂 K0；跨层副图，防未来见 crawler_eastmoney.dart）
+  eastmoneyRise1Prob,
+  /// 东财诊断·5日上涨概率（爬虫东财快照，仅挂 K0；跨层副图，防未来见 crawler_eastmoney.dart）
+  eastmoneyRise5Prob,
+  /// 东财诊断·参与意愿（爬虫东财快照，仅挂 K0；跨层副图，防未来见 crawler_eastmoney.dart）
+  eastmoneyParticipation,
+  /// 东财诊断·人气排名（爬虫东财快照，仅挂 K0；跨层副图，防未来见 crawler_eastmoney.dart）
+  eastmoneyPopularityRank,
+  /// 东财诊断·关注指数（爬虫东财快照，仅挂 K0；跨层副图，防未来见 crawler_eastmoney.dart）
+  eastmoneyFocusIndex,
+  /// 东财财务·EPS（爬虫东财快照，仅挂 K0；跨层副图，防未来见 crawler_eastmoney.dart）
+  eastmoneyFinEps,
+  /// 东财财务·ROE（爬虫东财快照，仅挂 K0；跨层副图，防未来见 crawler_eastmoney.dart）
+  eastmoneyFinRoe,
+  /// 东财财务·营收同比（爬虫东财快照，仅挂 K0；跨层副图，防未来见 crawler_eastmoney.dart）
+  eastmoneyFinRevYoy,
+  /// 东财财务·净利同比（爬虫东财快照，仅挂 K0；跨层副图，防未来见 crawler_eastmoney.dart）
+  eastmoneyFinNpYoy,
+  /// 东财财务·毛利率（爬虫东财快照，仅挂 K0；跨层副图，防未来见 crawler_eastmoney.dart）
+  eastmoneyFinGrossMargin,
+  /// 东财财务·资产负债率（爬虫东财快照，仅挂 K0；跨层副图，防未来见 crawler_eastmoney.dart）
+  eastmoneyFinDebtRatio,
+  /// 东财财务·BPS（爬虫东财快照，仅挂 K0；跨层副图，防未来见 crawler_eastmoney.dart）
+  eastmoneyFinBps,
+  /// 东财质押·质押比例（爬虫东财快照，仅挂 K0；跨层副图，防未来见 crawler_eastmoney.dart）
+  eastmoneyPledgeRatio,
+  /// 东财股东户数·股东户数（爬虫东财快照，仅挂 K0；跨层副图，防未来见 crawler_eastmoney.dart）
+  eastmoneyHolderNum,
+  /// 东财股东户数·户数变化率（爬虫东财快照，仅挂 K0；跨层副图，防未来见 crawler_eastmoney.dart）
+  eastmoneyHolderRatio,
+  /// 东财股东户数·户均持股（爬虫东财快照，仅挂 K0；跨层副图，防未来见 crawler_eastmoney.dart）
+  eastmoneyAvgHold,
+  /// 东财一致预期·EPS预期（爬虫东财快照，仅挂 K0；跨层副图，防未来见 crawler_eastmoney.dart）
+  eastmoneyConsensusEps,
+  /// 东财一致预期·综合评级（爬虫东财快照，仅挂 K0；跨层副图，防未来见 crawler_eastmoney.dart）
+  eastmoneyConsensusRating,
+  /// 东财一致预期·机构数（爬虫东财快照，仅挂 K0；跨层副图，防未来见 crawler_eastmoney.dart）
+  eastmoneyConsensusOrgNum,
 }
 
 /// 两融母类副图指标（2026-12-17：母类「两融」下融资净买入/融资余额占比/
@@ -906,6 +1142,77 @@ extension SubIndicatorKindBaidu on SubIndicatorKind {
       };
 }
 
+
+/// 东财副图指标（母类「东财」下千股千评/估值/诊断/财务/质押/一致预期
+/// 六子分组共二十六项独立开关、默认全关；只挂 K0 显示层，各层级窗口
+/// 都可开、每窗本地开关互不影响，与百度母类同一模型）。
+extension SubIndicatorKindEastmoney on SubIndicatorKind {
+  bool get isEastmoneySub =>
+      this == SubIndicatorKind.eastmoneyEmcScore ||
+      this == SubIndicatorKind.eastmoneyEmcRank ||
+      this == SubIndicatorKind.eastmoneyEmcFocus ||
+      this == SubIndicatorKind.eastmoneyEmcOrg ||
+      this == SubIndicatorKind.eastmoneyEmcPrimeInflow ||
+      this == SubIndicatorKind.eastmoneyPeTtm ||
+      this == SubIndicatorKind.eastmoneyPb ||
+      this == SubIndicatorKind.eastmoneyPsTtm ||
+      this == SubIndicatorKind.eastmoneyPeg ||
+      this == SubIndicatorKind.eastmoneyTotalMktCap ||
+      this == SubIndicatorKind.eastmoneyRise1Prob ||
+      this == SubIndicatorKind.eastmoneyRise5Prob ||
+      this == SubIndicatorKind.eastmoneyParticipation ||
+      this == SubIndicatorKind.eastmoneyPopularityRank ||
+      this == SubIndicatorKind.eastmoneyFocusIndex ||
+      this == SubIndicatorKind.eastmoneyFinEps ||
+      this == SubIndicatorKind.eastmoneyFinRoe ||
+      this == SubIndicatorKind.eastmoneyFinRevYoy ||
+      this == SubIndicatorKind.eastmoneyFinNpYoy ||
+      this == SubIndicatorKind.eastmoneyFinGrossMargin ||
+      this == SubIndicatorKind.eastmoneyFinDebtRatio ||
+      this == SubIndicatorKind.eastmoneyFinBps ||
+      this == SubIndicatorKind.eastmoneyPledgeRatio ||
+      this == SubIndicatorKind.eastmoneyHolderNum ||
+      this == SubIndicatorKind.eastmoneyHolderRatio ||
+      this == SubIndicatorKind.eastmoneyAvgHold ||
+      this == SubIndicatorKind.eastmoneyConsensusEps ||
+      this == SubIndicatorKind.eastmoneyConsensusRating ||
+      this == SubIndicatorKind.eastmoneyConsensusOrgNum;
+
+  /// 东财副图指标 → 爬虫字段（非东财副图类返回 null）。
+  EastmoneyField? get eastmoneySubField => switch (this) {
+        SubIndicatorKind.eastmoneyEmcScore => EastmoneyField.emcScore,
+        SubIndicatorKind.eastmoneyEmcRank => EastmoneyField.emcRank,
+        SubIndicatorKind.eastmoneyEmcFocus => EastmoneyField.emcFocus,
+        SubIndicatorKind.eastmoneyEmcOrg => EastmoneyField.emcOrg,
+        SubIndicatorKind.eastmoneyEmcPrimeInflow => EastmoneyField.emcPrimeInflow,
+        SubIndicatorKind.eastmoneyPeTtm => EastmoneyField.peTtm,
+        SubIndicatorKind.eastmoneyPb => EastmoneyField.pb,
+        SubIndicatorKind.eastmoneyPsTtm => EastmoneyField.psTtm,
+        SubIndicatorKind.eastmoneyPeg => EastmoneyField.peg,
+        SubIndicatorKind.eastmoneyTotalMktCap => EastmoneyField.totalMktCap,
+        SubIndicatorKind.eastmoneyRise1Prob => EastmoneyField.rise1Prob,
+        SubIndicatorKind.eastmoneyRise5Prob => EastmoneyField.rise5Prob,
+        SubIndicatorKind.eastmoneyParticipation => EastmoneyField.participation,
+        SubIndicatorKind.eastmoneyPopularityRank => EastmoneyField.popularityRank,
+        SubIndicatorKind.eastmoneyFocusIndex => EastmoneyField.focusIndex,
+        SubIndicatorKind.eastmoneyFinEps => EastmoneyField.finEps,
+        SubIndicatorKind.eastmoneyFinRoe => EastmoneyField.finRoe,
+        SubIndicatorKind.eastmoneyFinRevYoy => EastmoneyField.finRevYoy,
+        SubIndicatorKind.eastmoneyFinNpYoy => EastmoneyField.finNpYoy,
+        SubIndicatorKind.eastmoneyFinGrossMargin => EastmoneyField.finGrossMargin,
+        SubIndicatorKind.eastmoneyFinDebtRatio => EastmoneyField.finDebtRatio,
+        SubIndicatorKind.eastmoneyFinBps => EastmoneyField.finBps,
+        SubIndicatorKind.eastmoneyPledgeRatio => EastmoneyField.pledgeRatio,
+        SubIndicatorKind.eastmoneyHolderNum => EastmoneyField.holderNum,
+        SubIndicatorKind.eastmoneyHolderRatio => EastmoneyField.holderRatio,
+        SubIndicatorKind.eastmoneyAvgHold => EastmoneyField.avgHold,
+        SubIndicatorKind.eastmoneyConsensusEps => EastmoneyField.consensusEps,
+        SubIndicatorKind.eastmoneyConsensusRating => EastmoneyField.consensusRating,
+        SubIndicatorKind.eastmoneyConsensusOrgNum => EastmoneyField.consensusOrgNum,
+        _ => null,
+      };
+}
+
 /// 副图指标类别元数据。
 extension SubIndicatorKindMeta on SubIndicatorKind {
   String get categoryLabel {
@@ -1009,6 +1316,36 @@ extension SubIndicatorKindMeta on SubIndicatorKind {
       case SubIndicatorKind.baiduTop10FloatPct:
       case SubIndicatorKind.baiduFloatShareRatio:
         return '百度';
+      case SubIndicatorKind.eastmoneyEmcScore:
+      case SubIndicatorKind.eastmoneyEmcRank:
+      case SubIndicatorKind.eastmoneyEmcFocus:
+      case SubIndicatorKind.eastmoneyEmcOrg:
+      case SubIndicatorKind.eastmoneyEmcPrimeInflow:
+      case SubIndicatorKind.eastmoneyPeTtm:
+      case SubIndicatorKind.eastmoneyPb:
+      case SubIndicatorKind.eastmoneyPsTtm:
+      case SubIndicatorKind.eastmoneyPeg:
+      case SubIndicatorKind.eastmoneyTotalMktCap:
+      case SubIndicatorKind.eastmoneyRise1Prob:
+      case SubIndicatorKind.eastmoneyRise5Prob:
+      case SubIndicatorKind.eastmoneyParticipation:
+      case SubIndicatorKind.eastmoneyPopularityRank:
+      case SubIndicatorKind.eastmoneyFocusIndex:
+      case SubIndicatorKind.eastmoneyFinEps:
+      case SubIndicatorKind.eastmoneyFinRoe:
+      case SubIndicatorKind.eastmoneyFinRevYoy:
+      case SubIndicatorKind.eastmoneyFinNpYoy:
+      case SubIndicatorKind.eastmoneyFinGrossMargin:
+      case SubIndicatorKind.eastmoneyFinDebtRatio:
+      case SubIndicatorKind.eastmoneyFinBps:
+      case SubIndicatorKind.eastmoneyPledgeRatio:
+      case SubIndicatorKind.eastmoneyHolderNum:
+      case SubIndicatorKind.eastmoneyHolderRatio:
+      case SubIndicatorKind.eastmoneyAvgHold:
+      case SubIndicatorKind.eastmoneyConsensusEps:
+      case SubIndicatorKind.eastmoneyConsensusRating:
+      case SubIndicatorKind.eastmoneyConsensusOrgNum:
+        return '东财';
     }
   }
 
@@ -1166,6 +1503,64 @@ extension SubIndicatorKindMeta on SubIndicatorKind {
         return 40;
       case SubIndicatorKind.baiduFloatShareRatio:
         return 40;
+      case SubIndicatorKind.eastmoneyEmcScore:
+        return 41;
+      case SubIndicatorKind.eastmoneyEmcRank:
+        return 41;
+      case SubIndicatorKind.eastmoneyEmcFocus:
+        return 41;
+      case SubIndicatorKind.eastmoneyEmcOrg:
+        return 41;
+      case SubIndicatorKind.eastmoneyEmcPrimeInflow:
+        return 41;
+      case SubIndicatorKind.eastmoneyPeTtm:
+        return 41;
+      case SubIndicatorKind.eastmoneyPb:
+        return 41;
+      case SubIndicatorKind.eastmoneyPsTtm:
+        return 41;
+      case SubIndicatorKind.eastmoneyPeg:
+        return 41;
+      case SubIndicatorKind.eastmoneyTotalMktCap:
+        return 41;
+      case SubIndicatorKind.eastmoneyRise1Prob:
+        return 41;
+      case SubIndicatorKind.eastmoneyRise5Prob:
+        return 41;
+      case SubIndicatorKind.eastmoneyParticipation:
+        return 41;
+      case SubIndicatorKind.eastmoneyPopularityRank:
+        return 41;
+      case SubIndicatorKind.eastmoneyFocusIndex:
+        return 41;
+      case SubIndicatorKind.eastmoneyFinEps:
+        return 41;
+      case SubIndicatorKind.eastmoneyFinRoe:
+        return 41;
+      case SubIndicatorKind.eastmoneyFinRevYoy:
+        return 41;
+      case SubIndicatorKind.eastmoneyFinNpYoy:
+        return 41;
+      case SubIndicatorKind.eastmoneyFinGrossMargin:
+        return 41;
+      case SubIndicatorKind.eastmoneyFinDebtRatio:
+        return 41;
+      case SubIndicatorKind.eastmoneyFinBps:
+        return 41;
+      case SubIndicatorKind.eastmoneyPledgeRatio:
+        return 41;
+      case SubIndicatorKind.eastmoneyHolderNum:
+        return 41;
+      case SubIndicatorKind.eastmoneyHolderRatio:
+        return 41;
+      case SubIndicatorKind.eastmoneyAvgHold:
+        return 41;
+      case SubIndicatorKind.eastmoneyConsensusEps:
+        return 41;
+      case SubIndicatorKind.eastmoneyConsensusRating:
+        return 41;
+      case SubIndicatorKind.eastmoneyConsensusOrgNum:
+        return 41;
     }
   }
 
@@ -1217,6 +1612,42 @@ extension SubIndicatorKindMeta on SubIndicatorKind {
       case SubIndicatorKind.baiduTop10FloatPct:
       case SubIndicatorKind.baiduFloatShareRatio:
         return '股东';
+      case SubIndicatorKind.eastmoneyEmcScore:
+      case SubIndicatorKind.eastmoneyEmcRank:
+      case SubIndicatorKind.eastmoneyEmcFocus:
+      case SubIndicatorKind.eastmoneyEmcOrg:
+      case SubIndicatorKind.eastmoneyEmcPrimeInflow:
+        return '千股千评';
+      case SubIndicatorKind.eastmoneyPeTtm:
+      case SubIndicatorKind.eastmoneyPb:
+      case SubIndicatorKind.eastmoneyPsTtm:
+      case SubIndicatorKind.eastmoneyPeg:
+      case SubIndicatorKind.eastmoneyTotalMktCap:
+        return '估值';
+      case SubIndicatorKind.eastmoneyRise1Prob:
+      case SubIndicatorKind.eastmoneyRise5Prob:
+      case SubIndicatorKind.eastmoneyParticipation:
+      case SubIndicatorKind.eastmoneyPopularityRank:
+      case SubIndicatorKind.eastmoneyFocusIndex:
+        return '诊断';
+      case SubIndicatorKind.eastmoneyFinEps:
+      case SubIndicatorKind.eastmoneyFinRoe:
+      case SubIndicatorKind.eastmoneyFinRevYoy:
+      case SubIndicatorKind.eastmoneyFinNpYoy:
+      case SubIndicatorKind.eastmoneyFinGrossMargin:
+      case SubIndicatorKind.eastmoneyFinDebtRatio:
+      case SubIndicatorKind.eastmoneyFinBps:
+        return '财务';
+      case SubIndicatorKind.eastmoneyPledgeRatio:
+        return '质押';
+      case SubIndicatorKind.eastmoneyHolderNum:
+      case SubIndicatorKind.eastmoneyHolderRatio:
+      case SubIndicatorKind.eastmoneyAvgHold:
+        return '股东户数';
+      case SubIndicatorKind.eastmoneyConsensusEps:
+      case SubIndicatorKind.eastmoneyConsensusRating:
+      case SubIndicatorKind.eastmoneyConsensusOrgNum:
+        return '一致预期';
       default:
         return null;
     }
@@ -1234,6 +1665,20 @@ extension SubIndicatorKindMeta on SubIndicatorKind {
         return 3;
       case '股东':
         return 4;
+      case '千股千评':
+        return 0;
+      case '估值':
+        return 1;
+      case '诊断':
+        return 2;
+      case '财务':
+        return 3;
+      case '股东户数':
+        return 4;
+      case '质押':
+        return 5;
+      case '一致预期':
+        return 6;
       default:
         return 0;
     }
@@ -1637,6 +2082,151 @@ class SubChartIndicator {
       : kind = SubIndicatorKind.baiduFloatShareRatio,
         bsClass = null,
         diverAlgo = null;
+  /// 仅挂 K0。东财千股千评·综合分。
+  const SubChartIndicator.eastmoneyEmcScore(this.kn)
+      : kind = SubIndicatorKind.eastmoneyEmcScore,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。东财千股千评·排名。
+  const SubChartIndicator.eastmoneyEmcRank(this.kn)
+      : kind = SubIndicatorKind.eastmoneyEmcRank,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。东财千股千评·关注度。
+  const SubChartIndicator.eastmoneyEmcFocus(this.kn)
+      : kind = SubIndicatorKind.eastmoneyEmcFocus,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。东财千股千评·机构参与度。
+  const SubChartIndicator.eastmoneyEmcOrg(this.kn)
+      : kind = SubIndicatorKind.eastmoneyEmcOrg,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。东财千股千评·主力净流入。
+  const SubChartIndicator.eastmoneyEmcPrimeInflow(this.kn)
+      : kind = SubIndicatorKind.eastmoneyEmcPrimeInflow,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。东财估值·PE(TTM)。
+  const SubChartIndicator.eastmoneyPeTtm(this.kn)
+      : kind = SubIndicatorKind.eastmoneyPeTtm,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。东财估值·PB。
+  const SubChartIndicator.eastmoneyPb(this.kn)
+      : kind = SubIndicatorKind.eastmoneyPb,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。东财估值·PS(TTM)。
+  const SubChartIndicator.eastmoneyPsTtm(this.kn)
+      : kind = SubIndicatorKind.eastmoneyPsTtm,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。东财估值·PEG。
+  const SubChartIndicator.eastmoneyPeg(this.kn)
+      : kind = SubIndicatorKind.eastmoneyPeg,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。东财估值·总市值。
+  const SubChartIndicator.eastmoneyTotalMktCap(this.kn)
+      : kind = SubIndicatorKind.eastmoneyTotalMktCap,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。东财诊断·次日上涨概率。
+  const SubChartIndicator.eastmoneyRise1Prob(this.kn)
+      : kind = SubIndicatorKind.eastmoneyRise1Prob,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。东财诊断·5日上涨概率。
+  const SubChartIndicator.eastmoneyRise5Prob(this.kn)
+      : kind = SubIndicatorKind.eastmoneyRise5Prob,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。东财诊断·参与意愿。
+  const SubChartIndicator.eastmoneyParticipation(this.kn)
+      : kind = SubIndicatorKind.eastmoneyParticipation,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。东财诊断·人气排名。
+  const SubChartIndicator.eastmoneyPopularityRank(this.kn)
+      : kind = SubIndicatorKind.eastmoneyPopularityRank,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。东财诊断·关注指数。
+  const SubChartIndicator.eastmoneyFocusIndex(this.kn)
+      : kind = SubIndicatorKind.eastmoneyFocusIndex,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。东财财务·EPS。
+  const SubChartIndicator.eastmoneyFinEps(this.kn)
+      : kind = SubIndicatorKind.eastmoneyFinEps,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。东财财务·ROE。
+  const SubChartIndicator.eastmoneyFinRoe(this.kn)
+      : kind = SubIndicatorKind.eastmoneyFinRoe,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。东财财务·营收同比。
+  const SubChartIndicator.eastmoneyFinRevYoy(this.kn)
+      : kind = SubIndicatorKind.eastmoneyFinRevYoy,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。东财财务·净利同比。
+  const SubChartIndicator.eastmoneyFinNpYoy(this.kn)
+      : kind = SubIndicatorKind.eastmoneyFinNpYoy,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。东财财务·毛利率。
+  const SubChartIndicator.eastmoneyFinGrossMargin(this.kn)
+      : kind = SubIndicatorKind.eastmoneyFinGrossMargin,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。东财财务·资产负债率。
+  const SubChartIndicator.eastmoneyFinDebtRatio(this.kn)
+      : kind = SubIndicatorKind.eastmoneyFinDebtRatio,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。东财财务·BPS。
+  const SubChartIndicator.eastmoneyFinBps(this.kn)
+      : kind = SubIndicatorKind.eastmoneyFinBps,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。东财质押·质押比例。
+  const SubChartIndicator.eastmoneyPledgeRatio(this.kn)
+      : kind = SubIndicatorKind.eastmoneyPledgeRatio,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。东财股东户数·股东户数。
+  const SubChartIndicator.eastmoneyHolderNum(this.kn)
+      : kind = SubIndicatorKind.eastmoneyHolderNum,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。东财股东户数·户数变化率。
+  const SubChartIndicator.eastmoneyHolderRatio(this.kn)
+      : kind = SubIndicatorKind.eastmoneyHolderRatio,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。东财股东户数·户均持股。
+  const SubChartIndicator.eastmoneyAvgHold(this.kn)
+      : kind = SubIndicatorKind.eastmoneyAvgHold,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。东财一致预期·EPS预期。
+  const SubChartIndicator.eastmoneyConsensusEps(this.kn)
+      : kind = SubIndicatorKind.eastmoneyConsensusEps,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。东财一致预期·综合评级。
+  const SubChartIndicator.eastmoneyConsensusRating(this.kn)
+      : kind = SubIndicatorKind.eastmoneyConsensusRating,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。东财一致预期·机构数。
+  const SubChartIndicator.eastmoneyConsensusOrgNum(this.kn)
+      : kind = SubIndicatorKind.eastmoneyConsensusOrgNum,
+        bsClass = null,
+        diverAlgo = null;
 
   String get label {
     switch (kind) {
@@ -1795,6 +2385,64 @@ class SubChartIndicator {
         return '前十大流通占比';
       case SubIndicatorKind.baiduFloatShareRatio:
         return '流通股本占比';
+      case SubIndicatorKind.eastmoneyEmcScore:
+        return '综合分';
+      case SubIndicatorKind.eastmoneyEmcRank:
+        return '排名';
+      case SubIndicatorKind.eastmoneyEmcFocus:
+        return '关注度';
+      case SubIndicatorKind.eastmoneyEmcOrg:
+        return '机构参与度';
+      case SubIndicatorKind.eastmoneyEmcPrimeInflow:
+        return '主力净流入';
+      case SubIndicatorKind.eastmoneyPeTtm:
+        return 'PE(TTM)';
+      case SubIndicatorKind.eastmoneyPb:
+        return 'PB';
+      case SubIndicatorKind.eastmoneyPsTtm:
+        return 'PS(TTM)';
+      case SubIndicatorKind.eastmoneyPeg:
+        return 'PEG';
+      case SubIndicatorKind.eastmoneyTotalMktCap:
+        return '总市值';
+      case SubIndicatorKind.eastmoneyRise1Prob:
+        return '次日上涨概率';
+      case SubIndicatorKind.eastmoneyRise5Prob:
+        return '5日上涨概率';
+      case SubIndicatorKind.eastmoneyParticipation:
+        return '参与意愿';
+      case SubIndicatorKind.eastmoneyPopularityRank:
+        return '人气排名';
+      case SubIndicatorKind.eastmoneyFocusIndex:
+        return '关注指数';
+      case SubIndicatorKind.eastmoneyFinEps:
+        return 'EPS';
+      case SubIndicatorKind.eastmoneyFinRoe:
+        return 'ROE';
+      case SubIndicatorKind.eastmoneyFinRevYoy:
+        return '营收同比';
+      case SubIndicatorKind.eastmoneyFinNpYoy:
+        return '净利同比';
+      case SubIndicatorKind.eastmoneyFinGrossMargin:
+        return '毛利率';
+      case SubIndicatorKind.eastmoneyFinDebtRatio:
+        return '资产负债率';
+      case SubIndicatorKind.eastmoneyFinBps:
+        return 'BPS';
+      case SubIndicatorKind.eastmoneyPledgeRatio:
+        return '质押比例';
+      case SubIndicatorKind.eastmoneyHolderNum:
+        return '股东户数';
+      case SubIndicatorKind.eastmoneyHolderRatio:
+        return '户数变化率';
+      case SubIndicatorKind.eastmoneyAvgHold:
+        return '户均持股';
+      case SubIndicatorKind.eastmoneyConsensusEps:
+        return 'EPS预期';
+      case SubIndicatorKind.eastmoneyConsensusRating:
+        return '综合评级';
+      case SubIndicatorKind.eastmoneyConsensusOrgNum:
+        return '机构数';
     }
   }
 
@@ -1823,6 +2471,15 @@ int subIndicatorPickerOrder(SubChartIndicator e) {
     case SubIndicatorKind.buyN:
       return 2 + (e.bsClass ?? 3);
     default:
+      // 百度/东财副图同母类同子分组多项：组内按字段序（枚举序），
+      // 不靠面板 label tie-break（lessons_learned 第 41 条残留②）。
+      final fieldOrder = e.kind.baiduSubField?.index ??
+          e.kind.eastmoneySubField?.index;
+      if (fieldOrder != null) {
+        return e.kind.categoryOrder * 1000 +
+            e.kind.subCategoryOrder * 100 +
+            fieldOrder;
+      }
       return e.kind.categoryOrder * 1000 +
           e.kind.subCategoryOrder * 100 +
           e.kn;
@@ -1945,6 +2602,17 @@ List<MainChartIndicator> buildMainIndicatorCatalog(int maxKn) {
   out.add(const MainChartIndicator.baiduEventCandlestick(0));
   out.add(const MainChartIndicator.baiduEventIndicator(0));
   out.add(const MainChartIndicator.baiduEventOscillator(0));
+  // 东财母类价位三项 + 事件七类（母类「东财」）：只挂 K0，默认不勾。
+  out.add(const MainChartIndicator.eastmoneyPrimeCost(0));
+  out.add(const MainChartIndicator.eastmoneyResearchAim(0));
+  out.add(const MainChartIndicator.eastmoneyBlockPrice(0));
+  out.add(const MainChartIndicator.eastmoneyEarnForecast(0));
+  out.add(const MainChartIndicator.eastmoneyHolderChange(0));
+  out.add(const MainChartIndicator.eastmoneyUnlock(0));
+  out.add(const MainChartIndicator.eastmoneyDividend(0));
+  out.add(const MainChartIndicator.eastmoneyAnnounce(0));
+  out.add(const MainChartIndicator.eastmoneyResearch(0));
+  out.add(const MainChartIndicator.eastmoneyLimitPool(0));
   // 回归通道（父层连线绑定：只画最新一段并外推到 asOf；归「延伸」组，与中枢同号 d=0→K0）
   for (var d = 0; d <= maxKn; d++) {
     out.add(MainChartIndicator.regressionChannel(d));
@@ -2103,6 +2771,36 @@ List<SubChartIndicator> buildSubIndicatorCatalog(
   out.add(const SubChartIndicator.baiduTop10HolderPct(0));
   out.add(const SubChartIndicator.baiduTop10FloatPct(0));
   out.add(const SubChartIndicator.baiduFloatShareRatio(0));
+  // 东财副图六子分组二十六项（母类「东财」）：只挂 K0，默认不勾。
+  out.add(const SubChartIndicator.eastmoneyEmcScore(0));
+  out.add(const SubChartIndicator.eastmoneyEmcRank(0));
+  out.add(const SubChartIndicator.eastmoneyEmcFocus(0));
+  out.add(const SubChartIndicator.eastmoneyEmcOrg(0));
+  out.add(const SubChartIndicator.eastmoneyEmcPrimeInflow(0));
+  out.add(const SubChartIndicator.eastmoneyPeTtm(0));
+  out.add(const SubChartIndicator.eastmoneyPb(0));
+  out.add(const SubChartIndicator.eastmoneyPsTtm(0));
+  out.add(const SubChartIndicator.eastmoneyPeg(0));
+  out.add(const SubChartIndicator.eastmoneyTotalMktCap(0));
+  out.add(const SubChartIndicator.eastmoneyRise1Prob(0));
+  out.add(const SubChartIndicator.eastmoneyRise5Prob(0));
+  out.add(const SubChartIndicator.eastmoneyParticipation(0));
+  out.add(const SubChartIndicator.eastmoneyPopularityRank(0));
+  out.add(const SubChartIndicator.eastmoneyFocusIndex(0));
+  out.add(const SubChartIndicator.eastmoneyFinEps(0));
+  out.add(const SubChartIndicator.eastmoneyFinRoe(0));
+  out.add(const SubChartIndicator.eastmoneyFinRevYoy(0));
+  out.add(const SubChartIndicator.eastmoneyFinNpYoy(0));
+  out.add(const SubChartIndicator.eastmoneyFinGrossMargin(0));
+  out.add(const SubChartIndicator.eastmoneyFinDebtRatio(0));
+  out.add(const SubChartIndicator.eastmoneyFinBps(0));
+  out.add(const SubChartIndicator.eastmoneyPledgeRatio(0));
+  out.add(const SubChartIndicator.eastmoneyHolderNum(0));
+  out.add(const SubChartIndicator.eastmoneyHolderRatio(0));
+  out.add(const SubChartIndicator.eastmoneyAvgHold(0));
+  out.add(const SubChartIndicator.eastmoneyConsensusEps(0));
+  out.add(const SubChartIndicator.eastmoneyConsensusRating(0));
+  out.add(const SubChartIndicator.eastmoneyConsensusOrgNum(0));
   return out;
 }
 
@@ -2194,10 +2892,60 @@ const List<SubChartIndicator> baiduSubIndicators = <SubChartIndicator>[
   SubChartIndicator.baiduFloatShareRatio(0),
 ];
 
+
+/// 东财主图十项指标（只挂 K0 显示层；跨层价格/事件标记）。
+const List<MainChartIndicator> eastmoneyMainIndicators =
+    <MainChartIndicator>[
+  MainChartIndicator.eastmoneyPrimeCost(0),
+  MainChartIndicator.eastmoneyResearchAim(0),
+  MainChartIndicator.eastmoneyBlockPrice(0),
+  MainChartIndicator.eastmoneyEarnForecast(0),
+  MainChartIndicator.eastmoneyHolderChange(0),
+  MainChartIndicator.eastmoneyUnlock(0),
+  MainChartIndicator.eastmoneyDividend(0),
+  MainChartIndicator.eastmoneyAnnounce(0),
+  MainChartIndicator.eastmoneyResearch(0),
+  MainChartIndicator.eastmoneyLimitPool(0),
+];
+
+/// 东财副图二十六项指标（只挂 K0 显示层；跨层副图）。
+const List<SubChartIndicator> eastmoneySubIndicators = <SubChartIndicator>[
+  SubChartIndicator.eastmoneyEmcScore(0),
+  SubChartIndicator.eastmoneyEmcRank(0),
+  SubChartIndicator.eastmoneyEmcFocus(0),
+  SubChartIndicator.eastmoneyEmcOrg(0),
+  SubChartIndicator.eastmoneyEmcPrimeInflow(0),
+  SubChartIndicator.eastmoneyPeTtm(0),
+  SubChartIndicator.eastmoneyPb(0),
+  SubChartIndicator.eastmoneyPsTtm(0),
+  SubChartIndicator.eastmoneyPeg(0),
+  SubChartIndicator.eastmoneyTotalMktCap(0),
+  SubChartIndicator.eastmoneyRise1Prob(0),
+  SubChartIndicator.eastmoneyRise5Prob(0),
+  SubChartIndicator.eastmoneyParticipation(0),
+  SubChartIndicator.eastmoneyPopularityRank(0),
+  SubChartIndicator.eastmoneyFocusIndex(0),
+  SubChartIndicator.eastmoneyFinEps(0),
+  SubChartIndicator.eastmoneyFinRoe(0),
+  SubChartIndicator.eastmoneyFinRevYoy(0),
+  SubChartIndicator.eastmoneyFinNpYoy(0),
+  SubChartIndicator.eastmoneyFinGrossMargin(0),
+  SubChartIndicator.eastmoneyFinDebtRatio(0),
+  SubChartIndicator.eastmoneyFinBps(0),
+  SubChartIndicator.eastmoneyPledgeRatio(0),
+  SubChartIndicator.eastmoneyHolderNum(0),
+  SubChartIndicator.eastmoneyHolderRatio(0),
+  SubChartIndicator.eastmoneyAvgHold(0),
+  SubChartIndicator.eastmoneyConsensusEps(0),
+  SubChartIndicator.eastmoneyConsensusRating(0),
+  SubChartIndicator.eastmoneyConsensusOrgNum(0),
+];
+
 /// 顶部指标名称条 / 图例排序用的「有效层级」：
 /// 分窗某层窗口里百度六项/龙虎榜五项并入本层显示，不再按 K0 层排到本层指标之前。
 int mainIndicatorPanelLevel(MainChartIndicator e, {int? windowLevel}) =>
-    windowLevel != null && (e.kind.isBaiduLocal || e.kind.isBillboard)
+    windowLevel != null &&
+          (e.kind.isBaiduLocal || e.kind.isBillboard || e.kind.isEastmoneyLocal)
         ? windowLevel
         : e.displayLevel;
 
@@ -2255,6 +3003,7 @@ List<MainChartIndicator> mainIndicatorsForLevel(
       ...baiduTargetMainIndicators,
       ...baiduEventMainIndicators,
       ...billboardMainIndicators,
+      ...eastmoneyMainIndicators,
     ],
   ];
   return candidates.where(allow.contains).toList();
@@ -2315,6 +3064,7 @@ List<SubChartIndicator> subIndicatorsForLevel(
     candidates.add(const SubChartIndicator.ninetyThree(0));
     candidates.addAll(marginSubIndicators);
     candidates.addAll(baiduSubIndicators);
+    candidates.addAll(eastmoneySubIndicators);
   }
   return candidates.where(allow.contains).toList();
 }
@@ -2406,6 +3156,10 @@ Set<MainChartIndicator> drawnMainIndicatorsForLevel({
   for (final b in [...baiduTargetMainIndicators, ...baiduEventMainIndicators]) {
     if (selected.contains(b) && !muted.contains(b)) out.add(b);
   }
+  // 东财价位三项 + 事件七类同百度：跨层标记，各窗按本地集画。
+  for (final b in eastmoneyMainIndicators) {
+    if (selected.contains(b) && !muted.contains(b)) out.add(b);
+  }
   final own = MainChartIndicator.kn(level);
   // 兜底只防「没勾选导致整窗没有 K 线」；用户在本窗点掉（静音）本层 Kn 时必须尊重，
   // 与单图 `showK0`（未含 kn(0) 就不画）同口径（2026-12-07 用户明确 · 全层同构）。
@@ -2425,12 +3179,17 @@ Set<SubChartIndicator> drawnSubIndicatorsForLevel({
   required Set<SubChartIndicator> muted,
   Set<SubChartIndicator> localMarginOn = const {},
   Set<SubChartIndicator> localBaiduOn = const {},
+  Set<SubChartIndicator> localEastmoneyOn = const {},
 }) {
   return <SubChartIndicator>{
     ...selected.where((e) =>
-        e.displayLevel == level && !e.kind.isMargin && !e.kind.isBaiduSub),
+        e.displayLevel == level &&
+        !e.kind.isMargin &&
+        !e.kind.isBaiduSub &&
+        !e.kind.isEastmoneySub),
     ...localMarginOn.where((e) => e.kind.isMargin),
     ...localBaiduOn.where((e) => e.kind.isBaiduSub),
+    ...localEastmoneyOn.where((e) => e.kind.isEastmoneySub),
   }.difference(muted);
 }
 
@@ -2466,6 +3225,18 @@ bool isDefaultDrawnMain(MainChartIndicator e) {
     case MainIndicatorKind.baiduEventIndicator:
     case MainIndicatorKind.baiduEventOscillator:
       // 百度目标价三项 + 技术事件四类默认关闭（与百度价位同口径）。
+      return false;
+    case MainIndicatorKind.eastmoneyPrimeCost:
+    case MainIndicatorKind.eastmoneyResearchAim:
+    case MainIndicatorKind.eastmoneyBlockPrice:
+    case MainIndicatorKind.eastmoneyEarnForecast:
+    case MainIndicatorKind.eastmoneyHolderChange:
+    case MainIndicatorKind.eastmoneyUnlock:
+    case MainIndicatorKind.eastmoneyDividend:
+    case MainIndicatorKind.eastmoneyAnnounce:
+    case MainIndicatorKind.eastmoneyResearch:
+    case MainIndicatorKind.eastmoneyLimitPool:
+      // 东财价位三项 + 事件七类默认关闭（与百度母类同口径）。
       return false;
     case MainIndicatorKind.fxTripleParallel:
     case MainIndicatorKind.fxQuadPair:
@@ -2570,8 +3341,37 @@ bool isDefaultDrawnSub(SubChartIndicator e) {
     case SubIndicatorKind.baiduHolderCount:
     case SubIndicatorKind.baiduTop10HolderPct:
     case SubIndicatorKind.baiduTop10FloatPct:
+    case SubIndicatorKind.eastmoneyEmcScore:
+    case SubIndicatorKind.eastmoneyEmcRank:
+    case SubIndicatorKind.eastmoneyEmcFocus:
+    case SubIndicatorKind.eastmoneyEmcOrg:
+    case SubIndicatorKind.eastmoneyEmcPrimeInflow:
+    case SubIndicatorKind.eastmoneyPeTtm:
+    case SubIndicatorKind.eastmoneyPb:
+    case SubIndicatorKind.eastmoneyPsTtm:
+    case SubIndicatorKind.eastmoneyPeg:
+    case SubIndicatorKind.eastmoneyTotalMktCap:
+    case SubIndicatorKind.eastmoneyRise1Prob:
+    case SubIndicatorKind.eastmoneyRise5Prob:
+    case SubIndicatorKind.eastmoneyParticipation:
+    case SubIndicatorKind.eastmoneyPopularityRank:
+    case SubIndicatorKind.eastmoneyFocusIndex:
+    case SubIndicatorKind.eastmoneyFinEps:
+    case SubIndicatorKind.eastmoneyFinRoe:
+    case SubIndicatorKind.eastmoneyFinRevYoy:
+    case SubIndicatorKind.eastmoneyFinNpYoy:
+    case SubIndicatorKind.eastmoneyFinGrossMargin:
+    case SubIndicatorKind.eastmoneyFinDebtRatio:
+    case SubIndicatorKind.eastmoneyFinBps:
+    case SubIndicatorKind.eastmoneyPledgeRatio:
+    case SubIndicatorKind.eastmoneyHolderNum:
+    case SubIndicatorKind.eastmoneyHolderRatio:
+    case SubIndicatorKind.eastmoneyAvgHold:
+    case SubIndicatorKind.eastmoneyConsensusEps:
+    case SubIndicatorKind.eastmoneyConsensusRating:
+    case SubIndicatorKind.eastmoneyConsensusOrgNum:
     case SubIndicatorKind.baiduFloatShareRatio:
-      // 两融三项 + 百度副图四十项默认关闭（与百度母类同口径）。
+      // 两融三项 + 百度副图四十项 + 东财副图二十九项默认关闭（同口径）。
       return false;
   }
 }
