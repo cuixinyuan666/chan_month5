@@ -53,19 +53,20 @@ Future<RobotVerifyPhase> runBaiduAllInProcessPhase() async {
   final subs = subCat.where((e) => e.kind.isBaiduSub).toList();
   final byGroup = <String, int>{};
   for (final e in subs) {
-    byGroup[e.kind.categoryLabel] = (byGroup[e.kind.categoryLabel] ?? 0) + 1;
+    final sub = e.kind.subCategoryLabel ?? '';
+    byGroup[sub] = (byGroup[sub] ?? 0) + 1;
   }
   check(
     'catalog_main7_sub40_groups',
     mains.length == 7 &&
         mains.every((e) => e.kind.categoryLabel == '百度' && e.kn == 0) &&
         subs.length == 40 &&
-        subs.every((e) => e.kn == 0) &&
-        byGroup['百度评分'] == 12 &&
-        byGroup['百度分析'] == 4 &&
-        byGroup['百度资金'] == 13 &&
-        byGroup['百度情绪'] == 7 &&
-        byGroup['百度股东'] == 4 &&
+        subs.every((e) => e.kind.categoryLabel == '百度' && e.kn == 0) &&
+        byGroup['评分'] == 5 &&
+        byGroup['分析'] == 11 &&
+        byGroup['资金'] == 13 &&
+        byGroup['情绪'] == 7 &&
+        byGroup['股东'] == 4 &&
         subs.map((e) => e.kind.baiduSubField).toSet().length == 40,
     {'byGroup': byGroup},
   );
@@ -129,13 +130,13 @@ effective_date,event_date,category,direction,name,close_price
   ];
   final byBar = baiduEventsByBar(rows: events, barDates: evBars, stepBarIdx: 2);
   final narrow = baiduEventLayout(byBar, 8);
+  final step0 = baiduEventsByBar(rows: events, barDates: evBars, stepBarIdx: 0);
   check(
     'events_category_direction_layout',
     events.length == 4 &&
-        byBar.keys.join(',') == '1,2' &&
+        byBar.keys.join(',') == '0,1,2' &&
         byBar[1]!.length == 2 &&
-        baiduEventsByBar(rows: events, barDates: evBars, stepBarIdx: 0)
-            .isEmpty &&
+        step0.keys.join(',') == '0' &&
         narrow.where((m) => m.barIdx == 1).map((m) => m.layer).join(',') ==
             '0,1' &&
         BaiduStyle.eventBelowCandle(BaiduEventDirection.long) &&

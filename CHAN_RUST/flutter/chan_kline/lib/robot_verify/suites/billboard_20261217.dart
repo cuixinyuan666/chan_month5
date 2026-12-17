@@ -50,11 +50,12 @@ Future<RobotVerifyPhase> runBillboardInProcessPhase() async {
   final catalog = buildMainIndicatorCatalog(3);
   final bb = catalog.where((e) => e.kind.isBillboard).toList();
 
-  // ① 母类与五项：分类「龙虎榜」、只挂 K0、标签与类别映射
+  // ① 母类与五项：嵌入百度母类、子分组「龙虎榜」、只挂 K0、标签与类别映射
   check(
     'billboard_category_and_five_items',
     bb.length == 5 &&
-        bb.every((e) => e.kind.categoryLabel == '龙虎榜') &&
+        bb.every((e) => e.kind.categoryLabel == '百度') &&
+        bb.every((e) => e.kind.subCategoryLabel == '龙虎榜') &&
         bb.every((e) => e.kn == 0) &&
         bb.map((e) => e.label).join('|') == '涨幅偏离|跌幅偏离|振幅|换手率|其他' &&
         bb.map((e) => e.kind.billboardCategory).toSet().length ==

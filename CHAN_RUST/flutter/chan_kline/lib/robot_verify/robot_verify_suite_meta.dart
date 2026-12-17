@@ -105,6 +105,11 @@ const Map<String, RobotVerifySuiteMeta> kRobotVerifySuiteMetas = {
     id: 'crosshair_history_20261217',
     continuousStepFreeze: false,
   ),
+  // 2026-12-18 百度爬虫指标统一整理（嵌套子分组/去选择面板变量值/主图共享列/副图分面板/40色）
+  'baidu_embed_20261218': RobotVerifySuiteMeta(
+    id: 'baidu_embed_20261218',
+    continuousStepFreeze: false,
+  ),
 };
 
 RobotVerifySuiteMeta? metaForSuite(String suiteId) =>

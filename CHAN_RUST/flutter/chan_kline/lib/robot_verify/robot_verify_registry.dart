@@ -1,5 +1,6 @@
 import 'robot_verify_model.dart';
 import 'suites/crosshair_history_20261217.dart';
+import 'suites/baidu_embed_20261218.dart';
 import 'suites/baidu_panel_20261217.dart';
 import 'suites/margin_20261217.dart';
 import 'suites/billboard_20261217.dart';
@@ -125,6 +126,11 @@ Future<List<RobotVerifyPhase>> runRobotVerifySuitePhases({
       );
     case kCrosshairHistory20261217SuiteId:
       return runCrosshairHistory20261217Phases(
+        klineRoot: klineRoot,
+        skipFlutterTest: skipFlutterTest,
+      );
+    case kBaiduEmbed20261218SuiteId:
+      return runBaiduEmbed20261218Phases(
         klineRoot: klineRoot,
         skipFlutterTest: skipFlutterTest,
       );
