@@ -119,7 +119,7 @@ powershell -NoProfile -File CHAN_RUST/scripts/robot_verify_agent_finish.ps1 -NoC
 | **`display_track_unify_20261216`** | **步骤 C · 比值/斜率/步进节奏/回归基准/回测共用统一展示轨专项**（透传 displayFrames + poleUnits；冻结仓比值/斜率/节奏缓存版本号失效重算；默认 002269 日线产物校验 + 002003 分笔耗时对比）2026-12-16 | 否 |
 | **`k0_box_edge_fx_20261217`** | **首分型前分型对比统一基于合并框边界（去掉真包络）专项**（Rust `engine.rs` 删除 `real_high`/`real_low`/`pre_first_merged`/`pre_first_fx_real`/`fx_high_low`，两元素分型直接比合并框高/低框沿；默认 002269 日线 idx=3 盖 `TOP@3[0..2]` 且 idx3 独立成框、idx=5 为 `0..2 TOP` + `3..4 BOTTOM`；默认快照按新口径重新定基）2026-12-17 | 否 |
 | **`baidu_panel_20261217`** | **百度母类面板与配色专项**（「百度价位」改名「百度」母类与延伸/均线/筹码峰同级，下含短期支撑/短期压力/长期支撑/长期压力/多头止损/空头止损六项独立指标，**六项默认关闭**；指标面板展开后直接显示 Kn 层级与各母类标题行、无需再点 Kn，母类内部默认全部收起、点母类箭头才展开指标项；分窗百度并入本层区块不冒 K0 区块、各层窗口开关互相独立（本窗本地开启集，默认全关，展开百度后点击任一指标项可在本窗选中/取消且不影响其它层）；顶部名称条/图例顺序与面板从上到下一致（百度在分窗本层排最后、不前置），**图例只留图形+名称不含数值**（分窗按各层窗本地开启集并集保留「百度」组，不得删图例），**数值改在窗内指标栏对应指标名后与面板项右侧显示**（取当前步及之前最近一组已生效快照）；**十字信息含百度六项读数**且与指标栏同源；标记改版：短期三角（支撑朝上/压力朝下）、长期菱形（正方形旋转 45°）、止损空心点，三角/菱形按朝向顶点点对齐价位线；配色统一支撑侧红 `0xFFFF1744` / 压力侧绿 `0xFF00C853`）2026-12-17 | 否 |
-| **`crosshair_history_20261217`** | **Ctrl + 十字线向左移动动态读取各窗历史十字信息专项**（取消 Ctrl 数据/面板冻结快照：`_crosshairPaintAsOfIdx` 始终跟随当前十字线根，tooltip 按当前 barIdx 重算，百度/副图读数随当前根更新；Ctrl 拖线仍只移线不平移视口；多窗联动广播当前 barIdx / barTimeMs，各窗按本窗 bars 与层级动态重算本窗历史十字信息）2026-12-17 | 否 |
+| **`crosshair_history_20261217`** | **Ctrl + 十字线向左移动：图表不变、仅十字信息窗口随线读历史专项**（恢复 Ctrl 图表冻结：`_crosshairPaintAsOfIdx` 用按下 Ctrl 时的 `_frozenAsOf`/`_frozenBarIdx`，窗内百度/副图读数同锚冻结根；十字信息窗口不拍快照，`_tooltipRowsAllLevels` 用当前十字线 `bar.idx` 作为历史 as-of 动态重算，K0 idx 0..9 与 K1/K2/KN 各窗各自读取本层历史；Ctrl 拖线仍只移线不平移视口；多窗联动广播冻结时刻 + 移动 barIdx/timeMs）2026-12-17 | 否 |
 
 - 注册表：`lib/robot_verify/robot_verify_registry.dart`
 - 能力开关：`lib/robot_verify/robot_verify_suite_meta.dart`（`continuousStepFreeze: true` 时自动挂载 `continuous_step_freeze` 阶段）
@@ -197,14 +197,14 @@ powershell -NoProfile -File CHAN_RUST/scripts/robot_verify_agent_finish.ps1 -NoC
 
 **既有套件断言受影响清单**：`kn_lines_20261203`、`early_dynamic_20261105` 里的 `computeDisplayBuildingLines` 调用**未传 `displayFrames`**，走旧极点链，数值断言不因本轮口径变化（仍保持旧值）；`k1_candle_gate_20261216` 只断言 K1 蜡烛 `views/frames` 数量与对齐，不断言线的端点，预期不变。回归时若上述套件数值变化，先查是否误传了展示框，不要当成本轮正常变化放行。
 
-### Ctrl + 十字线历史十字信息专项套件（`crosshair_history_20261217` · 2026-12-17 增补）
+### Ctrl + 十字线历史十字信息专项套件（`crosshair_history_20261217` · 2026-12-17 增补，二次修正版）
 
-> 本轮 bug：开启十字线+十字信息后按住 Ctrl 向左移动十字线，信息停在按下 Ctrl 那一刻的根（如 K0 idx=9），无法动态读取 idx 0..9 以及 K1/K2/KN 各窗历史信息。根因是 12-11 引入的「Ctrl 冻结」把 as-of 与 tooltip 行锁成快照；本轮取消数据/面板冻结，只保留 Ctrl 拖线不平移视口。
+> 本轮口径（用户明确）：开启十字线+十字信息后按住 Ctrl 向左移动十字线时，**十字线所在的 K 线图保持不变**（恢复历史提交 2593ec3a / 1ba85cd5 / e786254e 的 Ctrl 图表冻结效果：图表 as-of 冻在按下 Ctrl 时的根，窗内副图与百度读数同锚冻结根）；**仅十字信息窗口跟随十字线更新**，按当前十字线所在历史根动态重算本层历史信息（K0 idx 0..9、K1/K2/KN 各窗各读本层）；Ctrl 拖线仍只移线不平移视口。
 
 | 阶段 | id | 验什么 |
 |------|----|--------|
-| 1 | `flutter_test_crosshair_history` | `crosshair_ctrl_history_test.dart`（Ctrl+向左拖动十字线，十字信息 K0 idx 随当前根变小，不再停起始快照）+ `crosshair_level_rows_test.dart`（K0/K1/K2 分窗各读本层行）+ `crosshair_time_align_test.dart`（timeMs 跨周期对位与联动） |
-| 2 | `inprocess_crosshair_history` | 4 条硬断言：①源码 `_crosshairPaintAsOfIdx` 直接返回 `_crosshairAsOfIdx`，`kline_chart` 不再含冻结快照字段、`chart_sync_controller` 不再含 `crosshairDataFrozen/crosshairFrozenTimeMs`；②`_tooltipRowsForBar` 直接按 barIdx 重算，旧冻结入口已删；③Ctrl 拖线仍保留 `isControlPressed → _crosshairCtrlDrag` 且 `_panning=false`（只移线不平移）；④联动广播 barIdx/timeMs 随十字线移动更新（5→2），不再冻在起点 |
+| 1 | `flutter_test_crosshair_history` | `crosshair_ctrl_history_test.dart`（两例：①chip 轻量模式 Ctrl 向左拖动，十字信息 K0 idx 随当前根变小；②记录 `sessionAsOfBundle` 请求：拖动后同时出现冻结起始根 as-of（图表绘制不变）与当前历史根 as-of（十字信息窗重算））+ `crosshair_level_rows_test.dart`（K0/K1/K2 分窗各读本层行）+ `crosshair_time_align_test.dart`（timeMs 跨周期对位与联动） |
+| 2 | `inprocess_crosshair_history` | 5 条硬断言：①源码 `_crosshairPaintAsOfIdx` 在 `_crosshairFrozen` 时返回 `_frozenAsOf`，`dataFrozen/frozenTimeMs` 广播与 `_applySyncedDataFreeze` 已恢复，控制器有 `crosshairDataFrozen/crosshairFrozenTimeMs`；②`_tooltipRowsForBar` 直接按 barIdx 重算、无 `_frozenRows` 快照，`_tooltipRowsAllLevels` 用当前 `bar.idx` 取历史 as-of；③百度/副图 chip 读数用 `_frozenBarIdx` 与图表同冻；④Ctrl 拖线前先 `_syncCrosshairFreezeFromKeyboard()` 且 `_crosshairCtrlDrag=true`/`_panning=false`；⑤联动广播冻结时刻不变而 barIdx/timeMs 随移动更新（5→2），松开 `dataFrozen:false` 清除冻结 |
 
 连续单步对拍**不挂载**（`continuousStepFreeze: false`）——十字线交互修复不涉及缠论冻结结构。
 
