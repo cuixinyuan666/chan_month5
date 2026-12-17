@@ -139,6 +139,11 @@ class ChartSyncController extends ChangeNotifier {
   /// 各窗只看这一份：鼠标进到哪个窗，信息就由那个窗算、那个窗显示。
   bool _crosshairTooltip = false;
 
+  /// Ctrl 冻结：数据/面板停在冻结那一刻，但线在各窗照常同步跟手（2026-12-11 用户确认）。
+  bool _crosshairDataFrozen = false;
+  /// 冻结那根 K 的时间戳：各窗按它各自拍一份 as-of 与面板行快照。
+  int? _crosshairFrozenTimeMs;
+
   /// 每次「十字线开启 / 换主窗」自增；窗用它判断要不要重新接管视口。
   int _crosshairTakeoverSeq = 0;
 
@@ -156,6 +161,8 @@ class ChartSyncController extends ChangeNotifier {
   CrosshairMatchMode get crosshairMatchMode => _crosshairMatchMode;
   int? get crosshairBarTimeMs => _crosshairBarTimeMs;
   bool get crosshairTooltip => _crosshairTooltip;
+  bool get crosshairDataFrozen => _crosshairDataFrozen;
+  int? get crosshairFrozenTimeMs => _crosshairFrozenTimeMs;
   int get crosshairTakeoverSeq => _crosshairTakeoverSeq;
 
   /// 副图胶囊条高度上报（只增不减）；超过上限按上限算。
@@ -236,6 +243,8 @@ class ChartSyncController extends ChangeNotifier {
     int? ownerKey,
     CrosshairMatchMode? matchMode,
     int? barTimeMs,
+    bool dataFrozen = false,
+    int? frozenTimeMs,
   }) {
     if (!on) {
       final changed = _crosshairOn || _crosshairBarIdx != null || _crosshairTooltip;
@@ -247,6 +256,8 @@ class ChartSyncController extends ChangeNotifier {
       _crosshairOwnerKey = null;
       _crosshairTooltip = false;
       _crosshairBarTimeMs = null;
+      _crosshairDataFrozen = false;
+      _crosshairFrozenTimeMs = null;
       _crosshairMatchMode = CrosshairMatchMode.levelIdx;
       _ownerViewportSig = null;
       // 跨周期口径从不接管视口，关闭时自然无需还原。
@@ -262,6 +273,8 @@ class ChartSyncController extends ChangeNotifier {
         effectiveOwner != _crosshairOwnerKey;
     final modeChanged = mode != _crosshairMatchMode;
     final tooltipChanged = _crosshairTooltip != tooltip;
+    final frozenChanged = _crosshairDataFrozen != dataFrozen ||
+        _crosshairFrozenTimeMs != frozenTimeMs;
     final contentChanged =
         !wasOn || _crosshairBarIdx != barIdx || _crosshairPrice != price;
 
@@ -269,6 +282,8 @@ class ChartSyncController extends ChangeNotifier {
     _crosshairBarIdx = barIdx;
     _crosshairPrice = price;
     _crosshairTooltip = tooltip;
+    _crosshairDataFrozen = dataFrozen;
+    _crosshairFrozenTimeMs = frozenTimeMs;
     _crosshairOwnerKey = effectiveOwner;
     _crosshairOwnerLevel = effectiveOwner;
     _crosshairMatchMode = mode;
@@ -298,6 +313,7 @@ class ChartSyncController extends ChangeNotifier {
 
     if (contentChanged ||
         tooltipChanged ||
+        frozenChanged ||
         viewportChanged ||
         !wasOn ||
         ownerChanged ||
