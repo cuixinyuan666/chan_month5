@@ -1,0 +1,256 @@
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+
+import '../theme/app_palette.dart';
+
+/// 轮盘扇区定义（6 等分，屏幕坐标角度：0°=右，顺时针增大）。
+/// 每个扇区中心角与功能，由外部 [GestureWheel.sectorLabels] 提供文案。
+enum WheelAction {
+  verticalZoom, // 上(270°)：竖向缩放
+  crosshairInfo, // 右上(330°)：十字线+信息窗
+  crosshairOnly, // 右下(30°)：十字线定位
+  resetView, // 下(90°)：重置视图
+  horizontalZoom, // 左下(150°)：横向缩放
+  historyMove, // 左上(210°)：向后移动(Ctrl冻结)
+}
+
+/// 长按中间区弹出的金属质感轮盘：仅负责绘制与扇区几何，手势由外部驱动。
+class GestureWheel extends StatelessWidget {
+  const GestureWheel({
+    super.key,
+    required this.center,
+    required this.selectedIndex,
+    this.radius = 92,
+  });
+
+  /// 圆心（相对 KlineChart 本地坐标）。
+  final Offset center;
+
+  /// 当前高亮扇区 0..5，-1=未选中。
+  final int selectedIndex;
+
+  final double radius;
+
+  /// 6 扇区中心角（度）。顺序即 [WheelAction] 的 index 顺序。
+  static const List<double> sectorAngles = [270, 330, 30, 90, 150, 210];
+
+  /// 扇区图标。
+  static const List<IconData> sectorIcons = [
+    Icons.swap_vert, // 竖向缩放
+    Icons.info_outline, // 十字线+信息窗
+    Icons.add_comment_outlined, // 十字线定位
+    Icons.restart_alt, // 重置
+    Icons.swap_horiz, // 横向缩放
+    Icons.history, // 向后移动
+  ];
+
+  /// 扇区文案。
+  static const List<String> sectorLabels = [
+    '竖向缩放',
+    '十字线+信息',
+    '十字线',
+    '重置',
+    '横向缩放',
+    '向后移动',
+  ];
+
+  /// 角度(度)→扇区 index；返回 -1 表示不在任何扇区。
+  static int indexFromAngle(double angleDeg) {
+    var a = angleDeg % 360;
+    if (a < 0) a += 360;
+    // 找与哪个扇区中心角最近（圆周距离），且在 ±30° 内。
+    var best = -1;
+    var bestDiff = 999.0;
+    for (var i = 0; i < sectorAngles.length; i++) {
+      var d = (a - sectorAngles[i]).abs();
+      if (d > 180) d = 360 - d;
+      if (d < bestDiff) {
+        bestDiff = d;
+        best = i;
+      }
+    }
+    return bestDiff <= 30 ? best : -1;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Positioned.fill(
+      child: IgnorePointer(
+        child: Stack(
+          children: [
+            Positioned(
+              left: center.dx - radius - 8,
+              top: center.dy - radius - 8,
+              child: CustomPaint(
+                size: Size((radius + 8) * 2, (radius + 8) * 2),
+                painter: _WheelPainter(
+                  radius: radius,
+                  selectedIndex: selectedIndex,
+                ),
+              ),
+            ),
+            // 图标 + 文案
+            for (var i = 0; i < 6; i++)
+              _buildSector(i, center, radius),
+            // 中心圆点
+            Positioned(
+              left: center.dx - 9,
+              top: center.dy - 9,
+              child: Container(
+                width: 18,
+                height: 18,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: AppPalette.accent.withValues(alpha: 0.85),
+                  border: Border.all(color: Colors.white70, width: 1.5),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black54,
+                      blurRadius: 6,
+                      spreadRadius: 1,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSector(int i, Offset c, double radius) {
+    final selected = selectedIndex == i;
+    final angle = sectorAngles[i] * math.pi / 180;
+    final iconR = radius * 0.62;
+    final x = c.dx + iconR * math.cos(angle);
+    final y = c.dy + iconR * math.sin(angle);
+    final size = selected ? 46.0 : 40.0;
+    return Positioned(
+      left: x - size / 2,
+      top: y - size / 2,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 110),
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: selected
+              ? AppPalette.accent.withValues(alpha: 0.9)
+              : AppPalette.canvasBg.withValues(alpha: 0.78),
+          border: Border.all(
+            color: selected ? Colors.white : AppPalette.border,
+            width: selected ? 2 : 1,
+          ),
+          boxShadow: selected
+              ? [
+                  BoxShadow(
+                    color: AppPalette.accent.withValues(alpha: 0.6),
+                    blurRadius: 12,
+                    spreadRadius: 2,
+                  ),
+                ]
+              : null,
+        ),
+        child: Center(
+          child: Icon(
+            sectorIcons[i],
+            size: selected ? 24 : 20,
+            color: selected ? Colors.white : AppPalette.textSecondary,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 金属质感盘面：径向渐变 + 扇区分隔 + 高光边 + 外阴影。
+class _WheelPainter extends CustomPainter {
+  _WheelPainter({required this.radius, required this.selectedIndex});
+
+  final double radius;
+  final int selectedIndex;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = Offset(size.width / 2, size.height / 2);
+
+    // 外阴影
+    canvas.drawCircle(
+      c,
+      radius + 6,
+      Paint()
+        ..color = Colors.black.withValues(alpha: 0.35)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10),
+    );
+
+    // 金属盘面：径向渐变（亮灰→深灰）
+    final grad = RadialGradient(
+      center: const Alignment(-0.35, -0.45),
+      radius: 0.9,
+      colors: [
+        AppPalette.rgb(0xF0C8CDD4),
+        AppPalette.rgb(0xE09098A3),
+        AppPalette.rgb(0xD8565E68),
+      ],
+      stops: const [0.0, 0.55, 1.0],
+    );
+    canvas.drawCircle(
+      c,
+      radius,
+      Paint()..shader = grad.createShader(Rect.fromCircle(center: c, radius: radius)),
+    );
+
+    // 扇区分隔线（6 条，每 60°）
+    final sep = Paint()
+      ..color = Colors.white.withValues(alpha: 0.22)
+      ..strokeWidth = 1.5;
+    for (var i = 0; i < 6; i++) {
+      final a = (GestureWheel.sectorAngles[i] + 30) * math.pi / 180;
+      canvas.drawLine(
+        c,
+        c + Offset(math.cos(a), math.sin(a)) * radius,
+        sep,
+      );
+    }
+
+    // 选中扇区高亮
+    if (selectedIndex >= 0 && selectedIndex < 6) {
+      final start = GestureWheel.sectorAngles[selectedIndex] - 30;
+      final sweep = Paint()
+        ..color = AppPalette.accent.withValues(alpha: 0.32)
+        ..style = PaintingStyle.fill;
+      canvas.drawArc(
+        Rect.fromCircle(center: c, radius: radius - 2),
+        start * math.pi / 180,
+        60 * math.pi / 180,
+        true,
+        sweep,
+      );
+    }
+
+    // 高光边
+    canvas.drawCircle(
+      c,
+      radius,
+      Paint()
+        ..color = Colors.white.withValues(alpha: 0.5)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2,
+    );
+    // 内圈暗环
+    canvas.drawCircle(
+      c,
+      radius * 0.32,
+      Paint()
+        ..color = Colors.black.withValues(alpha: 0.18)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _WheelPainter old) =>
+      old.selectedIndex != selectedIndex || old.radius != radius;
+}
