@@ -44,6 +44,7 @@ import '../data/crawler_margin.dart';
 import '../data/crawler_billboard.dart';
 import '../data/crawler_baidu.dart';
 import '../data/crawler_eastmoney.dart';
+import '../data/crawler_tv.dart';
 
 /// 节奏名 "0-1" → 1、"1-0" → 10（ML 数值；tooltip 仍用原 label）
 int _stepRhythmLabelToInt(String? label) {
@@ -383,6 +384,49 @@ List<CrosshairTooltipRow> eastmoneyCrosshairTooltipRows({
     add('东财诊断', diag.name);
   }
   return rows;
+}
+
+/// 十字信息里的 TV 技术评级读数行（来源 TradingView，与东财同口径：
+/// 纳入十字信息、与开关解耦）。综合/均线/振荡器一行、多周期一行，
+/// 组内用 [TvField.shortLabel] 短名 +「评分 等级」；无已生效快照不占行；
+/// 取当前十字所在根及之前最近一行已生效快照（防未来管读数）。
+List<CrosshairTooltipRow> tvCrosshairTooltipRows({
+  required List<TvRatingRow> rows,
+  required List<DateTime> barDates,
+  required int barIdx,
+}) {
+  if (rows.isEmpty || barDates.isEmpty || barIdx < 0) return const [];
+  final texts = tvValueTextsAtBar(rows, barDates, barIdx);
+  if (texts.isEmpty) return const [];
+  String? group(List<TvField> fields) {
+    final parts = [
+      for (final f in fields)
+        if (texts[f] != null) '${f.shortLabel}${texts[f]}',
+    ];
+    return parts.isEmpty ? null : parts.join(' ');
+  }
+
+  final out = <CrosshairTooltipRow>[];
+  void add(String label, String? value) {
+    if (value != null) {
+      out.add(CrosshairTooltipRow.kv(
+        label,
+        CrosshairTooltipRow.boxNumInString(value),
+      ));
+    }
+  }
+
+  add('TV评级', group(const [TvField.recommend, TvField.ma, TvField.osc]));
+  add(
+      'TV多周期',
+      group(const [
+        TvField.rec15m,
+        TvField.rec1h,
+        TvField.rec4h,
+        TvField.rec1w,
+        TvField.rec1m,
+      ]));
+  return out;
 }
 
 /// 逐 K 字典式特征索引（ML / 十字线 tooltip 同源，均用 barFeatures 逐步冻结快照）。
@@ -1672,6 +1716,7 @@ class BarFeatureLookup {
     List<CrosshairTooltipRow> billboardRows = const [],
     List<CrosshairTooltipRow> baiduAllRows = const [],
     List<CrosshairTooltipRow> eastmoneyRows = const [],
+    List<CrosshairTooltipRow> tvRows = const [],
   }) {
     final row = byIdx[idx];
     if (row == null) return const [];
@@ -1771,6 +1816,7 @@ class BarFeatureLookup {
         marginRows,
         billboardRows,
         eastmoneyRows,
+        tvRows,
         k0Cats.fxExtra,
         k0Cats.bs,
         k0Cats.divergence,
@@ -2688,6 +2734,14 @@ String? _chenhaoReadoutKind(SubIndicatorKind kind) {
     case SubIndicatorKind.eastmoneyConsensusEps:
     case SubIndicatorKind.eastmoneyConsensusRating:
     case SubIndicatorKind.eastmoneyConsensusOrgNum:
+    case SubIndicatorKind.tvRecommend:
+    case SubIndicatorKind.tvMa:
+    case SubIndicatorKind.tvOsc:
+    case SubIndicatorKind.tvRec15m:
+    case SubIndicatorKind.tvRec1h:
+    case SubIndicatorKind.tvRec4h:
+    case SubIndicatorKind.tvRec1w:
+    case SubIndicatorKind.tvRec1m:
     case SubIndicatorKind.baiduFloatShareRatio:
       return null;
   }

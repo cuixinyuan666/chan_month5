@@ -46,6 +46,7 @@ import '../data/crawler_margin.dart';
 import '../data/crawler_billboard.dart';
 import '../data/crawler_baidu.dart';
 import '../data/crawler_eastmoney.dart';
+import '../data/crawler_tv.dart';
 import '../data/crawler_marker_columns.dart';
 import '../models/divergence_algo.dart';
 import '../models/math_indicator_config.dart';
@@ -202,6 +203,8 @@ class KlineChart extends StatefulWidget {
     this.onLocalEastmoneyChanged,
     this.localEastmoneySubOn,
     this.onLocalEastmoneySubChanged,
+    this.localTvSubOn,
+    this.onLocalTvSubChanged,
     this.indicatorsEnabled = true,
     this.autoFollowLatest = false,
     this.isPlaying = false,
@@ -227,6 +230,7 @@ class KlineChart extends StatefulWidget {
     this.baiduEvents = const [],
     this.eastmoneySeries = const [],
     this.eastmoneyEvents = const [],
+    this.tvRows = const [],
     this.lookupEngine,
     this.sessionAsOfBundle,
     this.strategySignals = const [],
@@ -365,6 +369,9 @@ class KlineChart extends StatefulWidget {
   /// 分窗本窗本地开启的东财副图二十六项（受控值；不传则用窗内自管状态）。
   final Set<SubChartIndicator>? localEastmoneySubOn;
   final ValueChanged<Set<SubChartIndicator>>? onLocalEastmoneySubChanged;
+  /// 分窗本窗本地开启的 TV评级副图八项（受控值；不传则用窗内自管状态）。
+  final Set<SubChartIndicator>? localTvSubOn;
+  final ValueChanged<Set<SubChartIndicator>>? onLocalTvSubChanged;
   /// 无数据时禁止点主/副图指标入口
   final bool indicatorsEnabled;
   final bool autoFollowLatest;
@@ -403,6 +410,8 @@ class KlineChart extends StatefulWidget {
   final List<EastmoneySeriesRow> eastmoneySeries;
   /// 东财事件（eastmoney_events.csv；空=不画）。
   final List<EastmoneyEventRow> eastmoneyEvents;
+  /// TV 技术评级快照（tv_rating.csv，来源 TradingView；空=不画）。
+  final List<TvRatingRow> tvRows;
   /// 会话增量 Lookup；Painter / 十字 / chip 复用同一份，禁止各画一次 Full build。
   final IncrementalBarFeatureLookup? lookupEngine;
   /// 步进当步仓：十字 asOf 优先取这份（与当时管道仓同构），未命中才回落 Full FFI。
@@ -651,6 +660,11 @@ class _KlineChartState extends State<KlineChart> {
   Set<SubChartIndicator> _localEastmoneySubOnState = {};
   Set<SubChartIndicator> get _localEastmoneySubOn =>
       widget.localEastmoneySubOn ?? _localEastmoneySubOnState;
+
+  /// 分窗各窗独立的 TV评级副图八项本地开启集（默认全关；只影响本窗）。
+  Set<SubChartIndicator> _localTvSubOnState = {};
+  Set<SubChartIndicator> get _localTvSubOn =>
+      widget.localTvSubOn ?? _localTvSubOnState;
 
   /// 滚轮缩放轴（2026-12-03 用户要求）：默认横向。滚轮时顶边栏出现方向标志，
   /// 点一下切换横/竖。分窗/画板方向按 owner 记在 [ChartSyncController]；
@@ -961,6 +975,7 @@ class _KlineChartState extends State<KlineChart> {
       localMarginOn: _localMarginOn,
       localBaiduOn: _localBaiduSubOn,
       localEastmoneyOn: _localEastmoneySubOn,
+      localTvOn: _localTvSubOn,
     );
   }
 
@@ -970,10 +985,14 @@ class _KlineChartState extends State<KlineChart> {
     if (widget.displayLevel == null) return _activeSubs;
     return <SubChartIndicator>{
       ..._activeSubs.where((e) =>
-          !e.kind.isMargin && !e.kind.isBaiduSub && !e.kind.isEastmoneySub),
+          !e.kind.isMargin &&
+          !e.kind.isBaiduSub &&
+          !e.kind.isEastmoneySub &&
+          !e.kind.isTvSub),
       ..._localMarginOn,
       ..._localBaiduSubOn,
       ..._localEastmoneySubOn,
+      ..._localTvSubOn,
     };
   }
 
@@ -993,10 +1012,12 @@ class _KlineChartState extends State<KlineChart> {
           e.displayLevel == lv &&
           !e.kind.isMargin &&
           !e.kind.isBaiduSub &&
-          !e.kind.isEastmoneySub),
+          !e.kind.isEastmoneySub &&
+          !e.kind.isTvSub),
       ..._localMarginOn,
       ..._localBaiduSubOn,
       ..._localEastmoneySubOn,
+      ..._localTvSubOn,
     };
   }
 
@@ -1042,7 +1063,8 @@ class _KlineChartState extends State<KlineChart> {
             e.displayLevel == lv ||
             e.kind.isMargin ||
             e.kind.isBaiduSub ||
-            e.kind.isEastmoneySub)
+            e.kind.isEastmoneySub ||
+            e.kind.isTvSub)
         .toList();
   }
 
@@ -2130,11 +2152,13 @@ class _KlineChartState extends State<KlineChart> {
     final margin = _marginCrosshairRowsAt(barIdx);
     final billboard = _billboardCrosshairRowsAt(barIdx);
     final eastmoney = _eastmoneyCrosshairRowsAt(barIdx);
+    final tv = _tvCrosshairRowsAt(barIdx);
     if (baidu.isEmpty &&
         baiduAll.isEmpty &&
         margin.isEmpty &&
         billboard.isEmpty &&
-        eastmoney.isEmpty) {
+        eastmoney.isEmpty &&
+        tv.isEmpty) {
       return filtered;
     }
     return [
@@ -2145,6 +2169,7 @@ class _KlineChartState extends State<KlineChart> {
       ...margin,
       ...billboard,
       ...eastmoney,
+      ...tv,
     ];
   }
 
@@ -2383,6 +2408,41 @@ class _KlineChartState extends State<KlineChart> {
     );
   }
 
+  /// 十字信息里的 TV 技术评级读数（来源 TradingView，与开关解耦、
+  /// 防未来管读数）。
+  List<CrosshairTooltipRow> _tvCrosshairRowsAt(int barIdx) {
+    if (widget.tvRows.isEmpty || widget.bars.isEmpty) return const [];
+    final i = barIdx.clamp(0, widget.bars.length - 1);
+    return tvCrosshairTooltipRows(
+      rows: widget.tvRows,
+      barDates: _baiduBarDates(),
+      barIdx: i,
+    );
+  }
+
+  int? _tvReadoutIdx;
+  List<TvRatingRow>? _tvReadoutRows;
+  List<DateTime>? _tvReadoutDates;
+  Map<TvField, String> _tvReadoutCache = const {};
+
+  /// 指标栏 TV 评级八项数值：最近已生效快照，按当前根缓存。
+  Map<TvField, String> _tvReadoutTexts() {
+    if (widget.tvRows.isEmpty || widget.bars.isEmpty) return const {};
+    final idx = _readoutBarIdx();
+    final dates = _baiduBarDates();
+    if (_tvReadoutIdx == idx &&
+        identical(_tvReadoutRows, widget.tvRows) &&
+        identical(_tvReadoutDates, dates)) {
+      return _tvReadoutCache;
+    }
+    final texts = tvValueTextsAtBar(widget.tvRows, dates, idx);
+    _tvReadoutIdx = idx;
+    _tvReadoutRows = widget.tvRows;
+    _tvReadoutDates = dates;
+    _tvReadoutCache = texts;
+    return texts;
+  }
+
   List<CrosshairTooltipRow> _tooltipRowsAllLevels(int barIdx) {
     final bar = widget.bars[barIdx.clamp(0, widget.bars.length - 1)];
     final minuteLike = KlineAxisFormat.isMinuteLike(widget.bars);
@@ -2521,6 +2581,8 @@ class _KlineChartState extends State<KlineChart> {
       eastmoneyRows: widget.displayLevel == null
           ? _eastmoneyCrosshairRowsAt(barIdx)
           : const [],
+      tvRows:
+          widget.displayLevel == null ? _tvCrosshairRowsAt(barIdx) : const [],
     );
     return out;
   }
@@ -3374,7 +3436,11 @@ class _KlineChartState extends State<KlineChart> {
       // 单图集成：两融自然挂在 K0 层下，不跨层重复。
       sharedLevelItem: widget.displayLevel == null
           ? null
-          : (e) => e.kind.isMargin || e.kind.isBaiduSub || e.kind.isEastmoneySub,
+          : (e) =>
+              e.kind.isMargin ||
+              e.kind.isBaiduSub ||
+              e.kind.isEastmoneySub ||
+              e.kind.isTvSub,
       onClose: _closeIndicatorPicker,
     );
   }
@@ -3683,6 +3749,10 @@ class _KlineChartState extends State<KlineChart> {
       _toggleLocalEastmoneySub(item);
       return;
     }
+    if (item.kind.isTvSub && widget.displayLevel != null) {
+      _toggleLocalTvSub(item);
+      return;
+    }
     _toggleSubSelection(item);
   }
 
@@ -3731,6 +3801,30 @@ class _KlineChartState extends State<KlineChart> {
     if (widget.localEastmoneySubOn != null ||
         widget.onLocalEastmoneySubChanged != null) {
       widget.onLocalEastmoneySubChanged?.call(next);
+    }
+  }
+
+  /// 分窗本窗本地切换 TV评级副图八项：默认全关，只影响本窗，
+  /// 变更上报父层汇总顶栏图例并集（与东财副图同一模型）。
+  void _toggleLocalTvSub(SubChartIndicator item) {
+    final current = _localTvSubOn;
+    final next = Set<SubChartIndicator>.from(current);
+    final turningOn = !next.contains(item);
+    if (turningOn) {
+      next.add(item);
+    } else {
+      next.remove(item);
+    }
+    setState(() {
+      if (turningOn) {
+        _mutedSubs = Set<SubChartIndicator>.from(_mutedSubs)..remove(item);
+      }
+      if (widget.localTvSubOn == null) {
+        _localTvSubOnState = next;
+      }
+    });
+    if (widget.localTvSubOn != null || widget.onLocalTvSubChanged != null) {
+      widget.onLocalTvSubChanged?.call(next);
     }
   }
 
@@ -3787,6 +3881,17 @@ class _KlineChartState extends State<KlineChart> {
     if (item.kind.isEastmoneySub) {
       if (widget.displayLevel != null) {
         _toggleLocalEastmoneySub(item);
+        return;
+      }
+      if (widget.onSubIndicatorsChanged != null) {
+        _toggleSubSelection(item);
+        return;
+      }
+    }
+    // TV评级八项同东财副图：单图走全局勾选集，分窗只切本窗本地开关。
+    if (item.kind.isTvSub) {
+      if (widget.displayLevel != null) {
+        _toggleLocalTvSub(item);
         return;
       }
       if (widget.onSubIndicatorsChanged != null) {
@@ -3858,16 +3963,23 @@ class _KlineChartState extends State<KlineChart> {
     final marginValues = _marginReadoutTexts();
     final baiduSubValues = _baiduAllReadoutTexts();
     final eastmoneySubValues = _eastmoneyReadoutTexts();
+    final tvSubValues = _tvReadoutTexts();
     final list = _subCatalog.where(_levelSubs.contains).toList()
       ..sort((a, b) {
         // 顺序与选择面板从上到下一致（母类 → 层内序）；分窗里两融并入本层
         // 母类末尾，不按 K0 层前置到本层指标之前。
         final la = widget.displayLevel != null &&
-                (a.kind.isMargin || a.kind.isBaiduSub || a.kind.isEastmoneySub)
+                (a.kind.isMargin ||
+                    a.kind.isBaiduSub ||
+                    a.kind.isEastmoneySub ||
+                    a.kind.isTvSub)
             ? widget.displayLevel!
             : a.displayLevel;
         final lb = widget.displayLevel != null &&
-                (b.kind.isMargin || b.kind.isBaiduSub || b.kind.isEastmoneySub)
+                (b.kind.isMargin ||
+                    b.kind.isBaiduSub ||
+                    b.kind.isEastmoneySub ||
+                    b.kind.isTvSub)
             ? widget.displayLevel!
             : b.displayLevel;
         final lv = la.compareTo(lb);
@@ -3892,7 +4004,9 @@ class _KlineChartState extends State<KlineChart> {
                   ? baiduSubValues[e.kind.baiduSubField]
                   : e.kind.eastmoneySubField != null
                       ? eastmoneySubValues[e.kind.eastmoneySubField]
-                      : values[e],
+                      : e.kind.tvSubField != null
+                          ? tvSubValues[e.kind.tvSubField]
+                          : values[e],
           onTapToggle: () => _toggleMuteSub(e),
         ),
     ];
@@ -4242,6 +4356,7 @@ class _KlineChartState extends State<KlineChart> {
               baiduEvents: widget.baiduEvents,
               eastmoneySeries: widget.eastmoneySeries,
               eastmoneyEvents: widget.eastmoneyEvents,
+              tvRows: widget.tvRows,
               layer: layer,
               featureLookup: layer == _ChartPaintLayer.chip
                   ? BarFeatureLookup.empty()
@@ -4780,6 +4895,7 @@ class _KlineCompositePainter extends CustomPainter {
     this.baiduEvents = const [],
     this.eastmoneySeries = const [],
     this.eastmoneyEvents = const [],
+    this.tvRows = const [],
     this.layer = _ChartPaintLayer.base,
     required this.featureLookup,
     this.strategySignals = const [],
@@ -4909,6 +5025,7 @@ class _KlineCompositePainter extends CustomPainter {
   final List<BaiduEventRow> baiduEvents;
   final List<EastmoneySeriesRow> eastmoneySeries;
   final List<EastmoneyEventRow> eastmoneyEvents;
+  final List<TvRatingRow> tvRows;
 
   /// 策略买/卖：跟蜡烛同一套柱心，平移时一起走
   final List<SignalEvent> strategySignals;
@@ -10063,16 +10180,22 @@ class _KlineCompositePainter extends CustomPainter {
       for (final e in subIndicators)
         if (e.kind.eastmoneySubField != null) e.kind.eastmoneySubField!,
     };
+    final tvSubFields = <TvField>{
+      for (final e in subIndicators)
+        if (e.kind.tvSubField != null) e.kind.tvSubField!,
+    };
     final crawlerPanelCount = (marginFields.isNotEmpty && marginRows.isNotEmpty
             ? 1
             : 0) +
         (baiduSeries.isEmpty ? 0 : baiduSubFields.length) +
-        (eastmoneySeries.isEmpty ? 0 : eastmoneySubFields.length);
+        (eastmoneySeries.isEmpty ? 0 : eastmoneySubFields.length) +
+        (tvRows.isEmpty ? 0 : tvSubFields.length);
     final crawlerPickedCount = subIndicators
         .where((e) =>
             e.kind.marginField != null ||
             e.kind.baiduSubField != null ||
-            e.kind.eastmoneySubField != null)
+            e.kind.eastmoneySubField != null ||
+            e.kind.tvSubField != null)
         .length;
     final otherSubCountAfter = otherSubCount - crawlerPickedCount;
     var crawlerTop = innerTop;
@@ -10362,6 +10485,7 @@ class _KlineCompositePainter extends CustomPainter {
         marginFields,
         baiduSubFields,
         eastmoneySubFields,
+        tvSubFields,
       );
     }
     // Kn Demark 已迁主图
@@ -10922,6 +11046,7 @@ class _KlineCompositePainter extends CustomPainter {
       Set<MarginField> marginFields,
       Set<BaiduField> baiduFields,
       Set<EastmoneyField> eastmoneyFields,
+      Set<TvField> tvFields,
     ) {
       if (bars.isEmpty || innerH <= 0) return;
       final hasMargin = marginFields.isNotEmpty && marginRows.isNotEmpty;
@@ -10937,8 +11062,16 @@ class _KlineCompositePainter extends CustomPainter {
               for (final f in EastmoneyField.values)
                 if (eastmoneyFields.contains(f)) f,
             ];
-      final n =
-          (hasMargin ? 1 : 0) + orderedBaidu.length + orderedEastmoney.length;
+      final orderedTv = tvRows.isEmpty
+          ? const <TvField>[]
+          : [
+              for (final f in TvField.values)
+                if (tvFields.contains(f)) f,
+            ];
+      final n = (hasMargin ? 1 : 0) +
+          orderedBaidu.length +
+          orderedEastmoney.length +
+          orderedTv.length;
       if (n <= 0) return;
       var gap = n > 1 ? 2.0 : 0.0;
       var bandH = (innerH - gap * (n - 1)) / n;
@@ -10967,6 +11100,14 @@ class _KlineCompositePainter extends CustomPainter {
               barDates: barDates,
               stepBarIdx: stepPos,
               fields: orderedEastmoney.toSet(),
+            );
+      final tvValues = orderedTv.isEmpty
+          ? const <TvField, List<double?>>{}
+          : tvSeriesAtBarsForFields(
+              rows: tvRows,
+              barDates: barDates,
+              stepBarIdx: stepPos,
+              fields: orderedTv.toSet(),
             );
       final marginValues = hasMargin
           ? {
@@ -11024,8 +11165,100 @@ class _KlineCompositePainter extends CustomPainter {
         curTop += bandH + gap;
         panelIdx++;
       }
+      for (final f in orderedTv) {
+        if (panelIdx > 0) {
+          _drawDashedLine(
+            canvas,
+            Offset(KlineViewport.padL, curTop - gap / 2),
+            Offset(w - KlineViewport.padR, curTop - gap / 2),
+            sepPaint,
+          );
+        }
+        canvas.save();
+        canvas.clipRect(Rect.fromLTWH(0, curTop, w, bandH));
+        _drawTvFieldPanel(
+            canvas, w, curTop, bandH, barW, slotW, f, tvValues[f] ?? const []);
+        canvas.restore();
+        curTop += bandH + gap;
+        panelIdx++;
+      }
     }
-  
+
+    /// TV 技术评级单字段面板（来源 TradingView）：评分固定量程 -1~1，
+    /// 五档区间背景按红涨绿跌着色（强买/买入红、中性灰、卖出/强卖绿），
+    /// 0 轴实线、±0.5 强买/强卖分界与 ±0.1 中性分界虚线；快照孤立点
+    /// 画圆点 + 槽宽短段（填充方向色、描边字段色），绝不跨根连线。
+    void _drawTvFieldPanel(
+      Canvas canvas,
+      double w,
+      double innerTop,
+      double innerH,
+      double barW,
+      double slotW,
+      TvField field,
+      List<double?> vals,
+    ) {
+      if (innerH <= 0 || vals.isEmpty) return;
+      final stepPos = _crawlerStepPos();
+      double cxOf(int i) => _barCenterX(bars[i].idx, w, slotW);
+      double yOf(double v) =>
+          innerTop + (1.0 - (v.clamp(-1.0, 1.0) + 1.0) / 2.0) * innerH;
+      final left = KlineViewport.padL;
+      final right = w - KlineViewport.padR;
+      // 五档区间背景
+      for (var b = 0; b < TvStyle.bandColors.length; b++) {
+        final y1 = yOf(TvStyle.bandEdges[b]);
+        final y2 = yOf(TvStyle.bandEdges[b + 1]);
+        canvas.drawRect(
+          Rect.fromLTRB(left, y1, right, y2),
+          Paint()..color = TvStyle.bandColors[b],
+        );
+      }
+      // 分界线：0 轴实线，±0.5/±0.1 虚线
+      final zeroPaint = Paint()
+        ..color = const Color(0xFF9E9E9E).withValues(alpha: 0.65)
+        ..strokeWidth = 1;
+      canvas.drawLine(Offset(left, yOf(0)), Offset(right, yOf(0)), zeroPaint);
+      final dashPaint = Paint()
+        ..color = const Color(0xFF9E9E9E).withValues(alpha: 0.45)
+        ..strokeWidth = 1;
+      for (final edge in const [0.5, 0.1, -0.1, -0.5]) {
+        final y = yOf(edge);
+        for (var x = left; x < right; x += 8) {
+          canvas.drawLine(
+              Offset(x, y), Offset(math.min(x + 4, right), y), dashPaint);
+        }
+      }
+      // 孤立点 + 槽宽短段（不跨根连线）
+      final fieldColor = TvStyle.colorOf(field);
+      for (var i = 0; i <= stepPos && i < vals.length; i++) {
+        final v = vals[i];
+        if (v == null) continue;
+        final cx = cxOf(i);
+        if (cx < -slotW || cx > w + slotW) continue;
+        final y = yOf(v);
+        final segPaint = Paint()
+          ..color = TvStyle.directionColorOf(v)
+          ..strokeWidth = 2.2
+          ..strokeCap = StrokeCap.round;
+        final half = math.max(2.0, slotW / 2);
+        canvas.drawLine(Offset(cx - half, y), Offset(cx + half, y), segPaint);
+        canvas.drawCircle(
+          Offset(cx, y),
+          3.0,
+          Paint()..color = TvStyle.directionColorOf(v),
+        );
+        canvas.drawCircle(
+          Offset(cx, y),
+          3.0,
+          Paint()
+            ..color = fieldColor
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.4,
+        );
+      }
+    }
+
     /// 两融面板：净买入柱 + 占比线 + 融券线，共用本面板内区（各自归一）。
     void _drawMarginPanel(
       Canvas canvas,
@@ -11577,6 +11810,14 @@ class _KlineCompositePainter extends CustomPainter {
       case SubIndicatorKind.eastmoneyConsensusEps:
       case SubIndicatorKind.eastmoneyConsensusRating:
       case SubIndicatorKind.eastmoneyConsensusOrgNum:
+      case SubIndicatorKind.tvRecommend:
+      case SubIndicatorKind.tvMa:
+      case SubIndicatorKind.tvOsc:
+      case SubIndicatorKind.tvRec15m:
+      case SubIndicatorKind.tvRec1h:
+      case SubIndicatorKind.tvRec4h:
+      case SubIndicatorKind.tvRec1w:
+      case SubIndicatorKind.tvRec1m:
       case SubIndicatorKind.baiduFloatShareRatio:
           break;
       }
@@ -13059,6 +13300,7 @@ class _KlineCompositePainter extends CustomPainter {
         oldDelegate.baiduEvents != baiduEvents ||
         oldDelegate.eastmoneySeries != eastmoneySeries ||
         oldDelegate.eastmoneyEvents != eastmoneyEvents ||
+        oldDelegate.tvRows != tvRows ||
         oldDelegate.judgmentHistoryByKn != judgmentHistoryByKn ||
         oldDelegate.zsJudgmentHistoryByKn != zsJudgmentHistoryByKn ||
         oldDelegate.zsConfirmHistoryByKn != zsConfirmHistoryByKn ||

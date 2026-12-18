@@ -7,6 +7,7 @@ import '../data/crawler_margin.dart';
 import '../data/crawler_billboard.dart';
 import '../data/crawler_baidu.dart';
 import '../data/crawler_eastmoney.dart';
+import '../data/crawler_tv.dart';
 import '../models/chart_indicator.dart';
 import '../models/math_indicator_config.dart';
 import 'chart_level_line_style.dart';
@@ -264,17 +265,22 @@ Set<SubChartIndicator> captionLegendSubs({
   Iterable<Set<SubChartIndicator>> splitWindowMarginOn = const [],
   Iterable<Set<SubChartIndicator>> splitWindowBaiduSubOn = const [],
   Iterable<Set<SubChartIndicator>> splitWindowEastmoneySubOn = const [],
+  Iterable<Set<SubChartIndicator>> splitWindowTvSubOn = const [],
 }) {
   if (!splitActive) return singleSubs;
   return <SubChartIndicator>{
     ...splitSubs.where((e) =>
-        !e.kind.isMargin && !e.kind.isBaiduSub && !e.kind.isEastmoneySub),
+        !e.kind.isMargin &&
+        !e.kind.isBaiduSub &&
+        !e.kind.isEastmoneySub &&
+        !e.kind.isTvSub),
     for (final on in splitWindowMarginOn)
       ...on.where((e) => e.kind.isMargin),
     for (final on in splitWindowBaiduSubOn)
       ...on.where((e) => e.kind.isBaiduSub),
     for (final on in splitWindowEastmoneySubOn)
       ...on.where((e) => e.kind.isEastmoneySub),
+    for (final on in splitWindowTvSubOn) ...on.where((e) => e.kind.isTvSub),
   };
 }
 
@@ -601,6 +607,13 @@ List<IndicatorLegendGroup> buildIndicatorLegends({
       ],
   };
   var eastmoneySubLegendAdded = false;
+  // TV评级母类：直属三项合成一组「TV评级」、多周期五项一组
+  // 「TV评级·多周期」（只图形+名称，来源 TradingView）。
+  final tvFields = <TvField>[
+    for (final f in TvField.values)
+      if (subs.any((e) => e.kind.tvSubField == f)) f,
+  ];
+  var tvSubLegendAdded = false;
   final sortedSubs = subs.toList()
     ..sort((a, b) {
       final c = a.kn.compareTo(b.kn);
@@ -794,6 +807,31 @@ List<IndicatorLegendGroup> buildIndicatorLegends({
                   bar: f.isBar,
                   color2: f.isBar ? EastmoneyStyle.barNegativeOf(f) : null,
                 ),
+            ]));
+          }
+        }
+      case SubIndicatorKind.tvRecommend:
+      case SubIndicatorKind.tvMa:
+      case SubIndicatorKind.tvOsc:
+      case SubIndicatorKind.tvRec15m:
+      case SubIndicatorKind.tvRec1h:
+      case SubIndicatorKind.tvRec4h:
+      case SubIndicatorKind.tvRec1w:
+      case SubIndicatorKind.tvRec1m:
+        if (!tvSubLegendAdded) {
+          tvSubLegendAdded = true;
+          final direct = [for (final f in tvFields) if (f.group == null) f];
+          final multi = [for (final f in tvFields) if (f.group != null) f];
+          if (direct.isNotEmpty) {
+            out.add(IndicatorLegendGroup('TV评级', [
+              for (final f in direct)
+                LegendLine(f.label, color: TvStyle.colorOf(f)),
+            ]));
+          }
+          if (multi.isNotEmpty) {
+            out.add(IndicatorLegendGroup('TV评级·多周期', [
+              for (final f in multi)
+                LegendLine(f.label, color: TvStyle.colorOf(f)),
             ]));
           }
         }

@@ -120,6 +120,11 @@ const Map<String, RobotVerifySuiteMeta> kRobotVerifySuiteMetas = {
     id: 'holder_num_20261218',
     continuousStepFreeze: false,
   ),
+  // 2026-12-18 TV 技术评级接入（母类TV评级直属三项+多周期五项/防未来/孤立点/等级映射/分窗隔离）
+  'tv_rating_20261218': RobotVerifySuiteMeta(
+    id: 'tv_rating_20261218',
+    continuousStepFreeze: false,
+  ),
 };
 
 RobotVerifySuiteMeta? metaForSuite(String suiteId) =>

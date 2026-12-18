@@ -3,6 +3,7 @@ import '../data/crawler_margin.dart';
 import '../data/crawler_billboard.dart';
 import '../data/crawler_baidu.dart';
 import '../data/crawler_eastmoney.dart';
+import '../data/crawler_tv.dart';
 import 'divergence_algo.dart';
 import 'k0_line.dart';
 import 'level_models.dart';
@@ -1030,6 +1031,22 @@ enum SubIndicatorKind {
   eastmoneyConsensusRating,
   /// 东财一致预期·机构数（爬虫东财快照，仅挂 K0；跨层副图，防未来见 crawler_eastmoney.dart）
   eastmoneyConsensusOrgNum,
+  /// TV评级·综合评级（爬虫 TradingView 快照，仅挂 K0；跨层副图，防未来见 crawler_tv.dart）
+  tvRecommend,
+  /// TV评级·均线评级（爬虫 TradingView 快照，仅挂 K0；跨层副图，防未来见 crawler_tv.dart）
+  tvMa,
+  /// TV评级·振荡器评级（爬虫 TradingView 快照，仅挂 K0；跨层副图，防未来见 crawler_tv.dart）
+  tvOsc,
+  /// TV评级多周期·15分钟综合（爬虫 TradingView 快照，仅挂 K0；跨层副图，防未来见 crawler_tv.dart）
+  tvRec15m,
+  /// TV评级多周期·1小时综合（爬虫 TradingView 快照，仅挂 K0；跨层副图，防未来见 crawler_tv.dart）
+  tvRec1h,
+  /// TV评级多周期·4小时综合（爬虫 TradingView 快照，仅挂 K0；跨层副图，防未来见 crawler_tv.dart）
+  tvRec4h,
+  /// TV评级多周期·周线综合（爬虫 TradingView 快照，仅挂 K0；跨层副图，防未来见 crawler_tv.dart）
+  tvRec1w,
+  /// TV评级多周期·月线综合（爬虫 TradingView 快照，仅挂 K0；跨层副图，防未来见 crawler_tv.dart）
+  tvRec1m,
 }
 
 /// 两融母类副图指标（2026-12-17：母类「两融」下融资净买入/融资余额占比/
@@ -1213,6 +1230,34 @@ extension SubIndicatorKindEastmoney on SubIndicatorKind {
       };
 }
 
+/// TV 评级副图指标（母类「TV评级」下综合/均线/振荡器直属三项 +
+/// 多周期子分组五项独立开关、默认全关；只挂 K0 显示层，各层级窗口
+/// 都可开、每窗本地开关互不影响，与东财母类同一模型）。
+extension SubIndicatorKindTv on SubIndicatorKind {
+  bool get isTvSub =>
+      this == SubIndicatorKind.tvRecommend ||
+      this == SubIndicatorKind.tvMa ||
+      this == SubIndicatorKind.tvOsc ||
+      this == SubIndicatorKind.tvRec15m ||
+      this == SubIndicatorKind.tvRec1h ||
+      this == SubIndicatorKind.tvRec4h ||
+      this == SubIndicatorKind.tvRec1w ||
+      this == SubIndicatorKind.tvRec1m;
+
+  /// TV 副图指标 → 爬虫字段（非 TV 副图类返回 null）。
+  TvField? get tvSubField => switch (this) {
+        SubIndicatorKind.tvRecommend => TvField.recommend,
+        SubIndicatorKind.tvMa => TvField.ma,
+        SubIndicatorKind.tvOsc => TvField.osc,
+        SubIndicatorKind.tvRec15m => TvField.rec15m,
+        SubIndicatorKind.tvRec1h => TvField.rec1h,
+        SubIndicatorKind.tvRec4h => TvField.rec4h,
+        SubIndicatorKind.tvRec1w => TvField.rec1w,
+        SubIndicatorKind.tvRec1m => TvField.rec1m,
+        _ => null,
+      };
+}
+
 /// 副图指标类别元数据。
 extension SubIndicatorKindMeta on SubIndicatorKind {
   String get categoryLabel {
@@ -1346,6 +1391,15 @@ extension SubIndicatorKindMeta on SubIndicatorKind {
       case SubIndicatorKind.eastmoneyConsensusRating:
       case SubIndicatorKind.eastmoneyConsensusOrgNum:
         return '东财';
+      case SubIndicatorKind.tvRecommend:
+      case SubIndicatorKind.tvMa:
+      case SubIndicatorKind.tvOsc:
+      case SubIndicatorKind.tvRec15m:
+      case SubIndicatorKind.tvRec1h:
+      case SubIndicatorKind.tvRec4h:
+      case SubIndicatorKind.tvRec1w:
+      case SubIndicatorKind.tvRec1m:
+        return 'TV评级';
     }
   }
 
@@ -1561,6 +1615,22 @@ extension SubIndicatorKindMeta on SubIndicatorKind {
         return 41;
       case SubIndicatorKind.eastmoneyConsensusOrgNum:
         return 41;
+      case SubIndicatorKind.tvRecommend:
+        return 42;
+      case SubIndicatorKind.tvMa:
+        return 42;
+      case SubIndicatorKind.tvOsc:
+        return 42;
+      case SubIndicatorKind.tvRec15m:
+        return 42;
+      case SubIndicatorKind.tvRec1h:
+        return 42;
+      case SubIndicatorKind.tvRec4h:
+        return 42;
+      case SubIndicatorKind.tvRec1w:
+        return 42;
+      case SubIndicatorKind.tvRec1m:
+        return 42;
     }
   }
 
@@ -1648,6 +1718,12 @@ extension SubIndicatorKindMeta on SubIndicatorKind {
       case SubIndicatorKind.eastmoneyConsensusRating:
       case SubIndicatorKind.eastmoneyConsensusOrgNum:
         return '一致预期';
+      case SubIndicatorKind.tvRec15m:
+      case SubIndicatorKind.tvRec1h:
+      case SubIndicatorKind.tvRec4h:
+      case SubIndicatorKind.tvRec1w:
+      case SubIndicatorKind.tvRec1m:
+        return '多周期';
       default:
         return null;
     }
@@ -1679,6 +1755,8 @@ extension SubIndicatorKindMeta on SubIndicatorKind {
         return 5;
       case '一致预期':
         return 6;
+      case '多周期':
+        return 0;
       default:
         return 0;
     }
@@ -2227,6 +2305,46 @@ class SubChartIndicator {
       : kind = SubIndicatorKind.eastmoneyConsensusOrgNum,
         bsClass = null,
         diverAlgo = null;
+  /// 仅挂 K0。TV评级·综合评级。
+  const SubChartIndicator.tvRecommend(this.kn)
+      : kind = SubIndicatorKind.tvRecommend,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。TV评级·均线评级。
+  const SubChartIndicator.tvMa(this.kn)
+      : kind = SubIndicatorKind.tvMa,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。TV评级·振荡器评级。
+  const SubChartIndicator.tvOsc(this.kn)
+      : kind = SubIndicatorKind.tvOsc,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。TV评级·多周期15分钟综合。
+  const SubChartIndicator.tvRec15m(this.kn)
+      : kind = SubIndicatorKind.tvRec15m,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。TV评级·多周期1小时综合。
+  const SubChartIndicator.tvRec1h(this.kn)
+      : kind = SubIndicatorKind.tvRec1h,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。TV评级·多周期4小时综合。
+  const SubChartIndicator.tvRec4h(this.kn)
+      : kind = SubIndicatorKind.tvRec4h,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。TV评级·多周期周线综合。
+  const SubChartIndicator.tvRec1w(this.kn)
+      : kind = SubIndicatorKind.tvRec1w,
+        bsClass = null,
+        diverAlgo = null;
+  /// 仅挂 K0。TV评级·多周期月线综合。
+  const SubChartIndicator.tvRec1m(this.kn)
+      : kind = SubIndicatorKind.tvRec1m,
+        bsClass = null,
+        diverAlgo = null;
 
   String get label {
     switch (kind) {
@@ -2443,6 +2561,22 @@ class SubChartIndicator {
         return '综合评级';
       case SubIndicatorKind.eastmoneyConsensusOrgNum:
         return '机构数';
+      case SubIndicatorKind.tvRecommend:
+        return 'TV综合评级';
+      case SubIndicatorKind.tvMa:
+        return 'TV均线评级';
+      case SubIndicatorKind.tvOsc:
+        return 'TV振荡器评级';
+      case SubIndicatorKind.tvRec15m:
+        return 'TV15分钟综合';
+      case SubIndicatorKind.tvRec1h:
+        return 'TV1小时综合';
+      case SubIndicatorKind.tvRec4h:
+        return 'TV4小时综合';
+      case SubIndicatorKind.tvRec1w:
+        return 'TV周线综合';
+      case SubIndicatorKind.tvRec1m:
+        return 'TV月线综合';
     }
   }
 
@@ -2474,7 +2608,8 @@ int subIndicatorPickerOrder(SubChartIndicator e) {
       // 百度/东财副图同母类同子分组多项：组内按字段序（枚举序），
       // 不靠面板 label tie-break（lessons_learned 第 41 条残留②）。
       final fieldOrder = e.kind.baiduSubField?.index ??
-          e.kind.eastmoneySubField?.index;
+          e.kind.eastmoneySubField?.index ??
+          e.kind.tvSubField?.index;
       if (fieldOrder != null) {
         return e.kind.categoryOrder * 1000 +
             e.kind.subCategoryOrder * 100 +
@@ -2801,6 +2936,15 @@ List<SubChartIndicator> buildSubIndicatorCatalog(
   out.add(const SubChartIndicator.eastmoneyConsensusEps(0));
   out.add(const SubChartIndicator.eastmoneyConsensusRating(0));
   out.add(const SubChartIndicator.eastmoneyConsensusOrgNum(0));
+  // TV评级副图八项（母类「TV评级」，多周期子分组五项）：只挂 K0，默认不勾。
+  out.add(const SubChartIndicator.tvRecommend(0));
+  out.add(const SubChartIndicator.tvMa(0));
+  out.add(const SubChartIndicator.tvOsc(0));
+  out.add(const SubChartIndicator.tvRec15m(0));
+  out.add(const SubChartIndicator.tvRec1h(0));
+  out.add(const SubChartIndicator.tvRec4h(0));
+  out.add(const SubChartIndicator.tvRec1w(0));
+  out.add(const SubChartIndicator.tvRec1m(0));
   return out;
 }
 
@@ -2941,6 +3085,18 @@ const List<SubChartIndicator> eastmoneySubIndicators = <SubChartIndicator>[
   SubChartIndicator.eastmoneyConsensusOrgNum(0),
 ];
 
+/// TV评级副图八项指标（只挂 K0 显示层；跨层副图）。
+const List<SubChartIndicator> tvSubIndicators = <SubChartIndicator>[
+  SubChartIndicator.tvRecommend(0),
+  SubChartIndicator.tvMa(0),
+  SubChartIndicator.tvOsc(0),
+  SubChartIndicator.tvRec15m(0),
+  SubChartIndicator.tvRec1h(0),
+  SubChartIndicator.tvRec4h(0),
+  SubChartIndicator.tvRec1w(0),
+  SubChartIndicator.tvRec1m(0),
+];
+
 /// 顶部指标名称条 / 图例排序用的「有效层级」：
 /// 分窗某层窗口里百度六项/龙虎榜五项并入本层显示，不再按 K0 层排到本层指标之前。
 int mainIndicatorPanelLevel(MainChartIndicator e, {int? windowLevel}) =>
@@ -3065,6 +3221,7 @@ List<SubChartIndicator> subIndicatorsForLevel(
     candidates.addAll(marginSubIndicators);
     candidates.addAll(baiduSubIndicators);
     candidates.addAll(eastmoneySubIndicators);
+    candidates.addAll(tvSubIndicators);
   }
   return candidates.where(allow.contains).toList();
 }
@@ -3180,16 +3337,19 @@ Set<SubChartIndicator> drawnSubIndicatorsForLevel({
   Set<SubChartIndicator> localMarginOn = const {},
   Set<SubChartIndicator> localBaiduOn = const {},
   Set<SubChartIndicator> localEastmoneyOn = const {},
+  Set<SubChartIndicator> localTvOn = const {},
 }) {
   return <SubChartIndicator>{
     ...selected.where((e) =>
         e.displayLevel == level &&
         !e.kind.isMargin &&
         !e.kind.isBaiduSub &&
-        !e.kind.isEastmoneySub),
+        !e.kind.isEastmoneySub &&
+        !e.kind.isTvSub),
     ...localMarginOn.where((e) => e.kind.isMargin),
     ...localBaiduOn.where((e) => e.kind.isBaiduSub),
     ...localEastmoneyOn.where((e) => e.kind.isEastmoneySub),
+    ...localTvOn.where((e) => e.kind.isTvSub),
   }.difference(muted);
 }
 
@@ -3370,8 +3530,16 @@ bool isDefaultDrawnSub(SubChartIndicator e) {
     case SubIndicatorKind.eastmoneyConsensusEps:
     case SubIndicatorKind.eastmoneyConsensusRating:
     case SubIndicatorKind.eastmoneyConsensusOrgNum:
+      case SubIndicatorKind.tvRecommend:
+      case SubIndicatorKind.tvMa:
+      case SubIndicatorKind.tvOsc:
+      case SubIndicatorKind.tvRec15m:
+      case SubIndicatorKind.tvRec1h:
+      case SubIndicatorKind.tvRec4h:
+      case SubIndicatorKind.tvRec1w:
+      case SubIndicatorKind.tvRec1m:
     case SubIndicatorKind.baiduFloatShareRatio:
-      // 两融三项 + 百度副图四十项 + 东财副图二十九项默认关闭（同口径）。
+      // 两融三项 + 百度副图四十项 + 东财副图二十九项 + TV评级八项默认关闭（同口径）。
       return false;
   }
 }

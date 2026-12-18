@@ -423,3 +423,9 @@ moc: "[[chan-month5/index-memory]]"
 - **数据结构仿 `crawler_baidu.dart`**：字段枚举唯一出处（key/label/group/format/isBar/shortLabel），事件 category/direction 枚举由导出脚本写死、APP 不猜；parse 处理引号、effectiveDate 稳定排序；Store.load 读 `<dataRoot>/crawler/<code>/xxx_*.csv`，mtime 缓存、缺失返回空；对齐单遍扫描、缓存 barDates/stepPos 不重复算（热路径）。
 - **导出脚本**：`PACHONG_DB` 优先、utf-8/LF、Windows 兼容、effective_date 写死 CSV（防未来口径见第 36 条，各表按公布/抓取日 +1 保守）。
 - **残留不一致（已知、未改）**：① 图例副图组名仍是旧母类名（百度评分/百度资金…，与面板母类「百度」+子分组不一致）；② 面板组内排序靠 label tie-break（`_itemsInCategory` 同 order 按名称），字段序不保证——东财轮给百度/东财副图在 `subIndicatorPickerOrder` 里加字段序修正；③ 目标价箭头 y 未加 `plotTop` 疑似 bug——东财轮已修（见上）。
+
+### 42. TV 技术评级接入（2026-12-18 第四个数据源，照第 41 条模型）
+
+- **模型**：母类「TV评级」（categoryOrder 42）直属综合/均线/振荡器三项（subCategoryLabel=null，面板直属项与子分组混合已由 `IndicatorPickerOverlay` 支持）+ 嵌套子分组「多周期」五项；label 带 TV 前缀保全目录唯一（东财已有「综合评级」，重名会让 Agent API label 反查串项）；只挂 K0、默认全关、单图全局集、分窗每窗本地集（`_splitWindowTvSubOn`/`localTvSubOn`）全链路同东财副图。
+- **绘制差异（评分型快照）**：固定量程 -1~1 不按极值归一，五档区间背景红涨绿跌（强买/买入红、中性灰、卖出/强卖绿）、0 轴实线、±0.5/±0.1 虚线分界；孤立点画圆点+槽宽短段，**相邻两根都有快照也不连线**（与百度/东财线字段「相邻连段」不同——评级是状态快照，连线会暗示中间过程）。等级口径 TradingView：>0.5 强买、(0.1,0.5] 买入、[-0.1,0.1] 中性、[-0.5,-0.1) 卖出、<-0.5 强卖，读数「评分 等级」。
+- **数据**：`q_tv_rating` 只有 3 个 snapshot_date（2026-12-15/16/17），effective=snapshot+1 后 002269 在 12-17 末根图上只有 2 个点（12-17 快照 12-18 才生效，无 12-18 K 线不画）——防未来下「3 个孤立点」要等下一交易日 K 线。snapshot_date 本身可能滞后一天（12-16 行与 12-15 行同值），+1 口径仍保守。rsi/macd 与原生指标重复不接入。

@@ -135,6 +135,7 @@ import 'data/crawler_margin.dart';
 import 'data/crawler_billboard.dart';
 import 'data/crawler_baidu.dart';
 import 'data/crawler_eastmoney.dart';
+import 'data/crawler_tv.dart';
 import 'package:chan_kline/theme/theme_rebuild_scope.dart';
 
 const _robotVerifyDefine = bool.fromEnvironment('ROBOT_VERIFY');
@@ -519,6 +520,9 @@ class _KlineHomePageState extends State<KlineHomePage>
 
   /// 分窗每层级窗本地开启的东财副图二十六项（默认全关、各窗独立）。
   final Map<int, Set<SubChartIndicator>> _splitWindowEastmoneySubOn = {};
+
+  /// 分窗每层级窗本地开启的 TV评级副图八项（默认全关、各窗独立）。
+  final Map<int, Set<SubChartIndicator>> _splitWindowTvSubOn = {};
 
   /// 子窗口全屏：非空时只显示这一层，占满图表区；再点一次回到分窗网格。
   int? _splitFullscreenLevel;
@@ -2271,6 +2275,18 @@ class _KlineHomePageState extends State<KlineHomePage>
     });
   }
 
+  /// 分窗某层窗本地 TV评级副图开关变更：只更新该层记录，并触发图例并集刷新。
+  void _setSplitWindowTvSub(int level, Set<SubChartIndicator> on) {
+    if (!mounted) return;
+    setState(() {
+      if (on.isEmpty) {
+        _splitWindowTvSubOn.remove(level);
+      } else {
+        _splitWindowTvSubOn[level] = Set<SubChartIndicator>.from(on);
+      }
+    });
+  }
+
   /// 分窗副图勾选落地：只改分窗集合，不动单图设置。
   void _applySplitSubIndicators(Set<SubChartIndicator> v) {
     setState(() => _splitSubIndicators = ensureMacdForDivergenceArea(v));
@@ -2286,6 +2302,7 @@ class _KlineHomePageState extends State<KlineHomePage>
     _splitWindowBaiduSubOn.clear();
     _splitWindowEastmoneyOn.clear();
     _splitWindowEastmoneySubOn.clear();
+    _splitWindowTvSubOn.clear();
     _splitMainIndicators = defaultLevelWindowMainIndicators(
       LevelWindowSettingsStore.activeLevels,
     );
@@ -2424,6 +2441,20 @@ class _KlineHomePageState extends State<KlineHomePage>
                 _splitWindowEastmoneySubOn.remove(lv);
               } else {
                 _splitWindowEastmoneySubOn[lv] = eastmoneySubOn;
+              }
+            }
+          });
+        }
+        // 分窗时 TV评级副图八项走各窗本地开关：Agent API 显式给出时
+        // 把每层窗本地集设为这批项（与东财副图同一通道）。
+        if (subLabels.any((l) => tvSubIndicators.any((e) => e.label == l))) {
+          final tvSubOn = resolved.sub.where((e) => e.kind.isTvSub).toSet();
+          setState(() {
+            for (final lv in LevelWindowSettingsStore.activeLevels) {
+              if (tvSubOn.isEmpty) {
+                _splitWindowTvSubOn.remove(lv);
+              } else {
+                _splitWindowTvSubOn[lv] = tvSubOn;
               }
             }
           });
@@ -5441,6 +5472,7 @@ class _KlineHomePageState extends State<KlineHomePage>
         splitWindowMarginOn: _splitWindowMarginOn.values,
         splitWindowBaiduSubOn: _splitWindowBaiduSubOn.values,
         splitWindowEastmoneySubOn: _splitWindowEastmoneySubOn.values,
+        splitWindowTvSubOn: _splitWindowTvSubOn.values,
       ),
       mathConfig: _mathIndicatorConfig,
       stepRhythmByKn: _stepFreeze.stepRhythmHistoryByKn,
@@ -7044,6 +7076,7 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
       baiduEvents: crawlerBaidu.events,
       eastmoneySeries: crawlerEastmoney.series,
       eastmoneyEvents: crawlerEastmoney.events,
+      tvRows: CrawlerTvStore.load(_dataRoot, crawlerCode),
       // 筹码 / 笔数分布只在主窗生效：其余窗各自可操作，但不需要重复一份浮层。
       chipConfig: primary ? _sessionChipConfig : const ChipConfig(),
       tickDistConfig: primary ? _sessionTickDistConfig : const TickDistConfig(),
@@ -7099,6 +7132,10 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
           : null,
       onLocalEastmoneySubChanged:
           split ? (on) => _setSplitWindowEastmoneySub(level, on) : null,
+      localTvSubOn:
+          split ? (_splitWindowTvSubOn[level] ?? const <SubChartIndicator>{}) : null,
+      onLocalTvSubChanged:
+          split ? (on) => _setSplitWindowTvSub(level, on) : null,
       subIndicators: split ? _sessionSplitSubIndicators : _sessionSubIndicators,
       onSubIndicatorsChanged:
           split ? _applySplitSubIndicators : _applySubIndicators,
@@ -8037,6 +8074,7 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
       _splitWindowBaiduSubOn.clear();
       _splitWindowEastmoneyOn.clear();
       _splitWindowEastmoneySubOn.clear();
+    _splitWindowTvSubOn.clear();
     }
     // 重新开分窗时副图胶囊条从头量起，避免沿用上一次运行的高占位。
     _chartSync.resetSubChipBand();
