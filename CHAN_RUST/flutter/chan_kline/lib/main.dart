@@ -5148,8 +5148,8 @@ class _KlineHomePageState extends State<KlineHomePage>
   Widget _buildAndroidShell(BuildContext context) {
     final topInset = MediaQuery.paddingOf(context).top;
     // 安卓交互模式也显示顶栏图例（复用桌面 _buildCaptionLegendStrip）：
-    // 按文字高度紧凑留 20px（不占满 28px 桌面顶栏），图表区整体下移避让。
-    final legendH = _mlSession.isActive ? 0.0 : 20.0;
+    // 按文字高度紧凑留 13px（20px 的约 2/3），图表区整体下移避让。
+    final legendH = _mlSession.isActive ? 0.0 : 13.0;
     return Scaffold(
       backgroundColor: AppPalette.canvasBg,
       body: Stack(
