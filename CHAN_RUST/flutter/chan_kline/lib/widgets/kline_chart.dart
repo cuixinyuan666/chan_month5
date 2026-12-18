@@ -587,6 +587,10 @@ class _KlineChartState extends State<KlineChart> {
 
   /// 副图整块是否被「小眼睛」收起（只影响本窗，不落盘）。
   bool _subPaneHidden = false;
+  /// 安卓交互模式点击热区闪光：0 左 / 1 中 / 2 右，null=不闪。
+  /// 触发实际动作时整块 1/3 竖条一闪而过，随即恢复。
+  int? _tapFlashZone;
+  Timer? _tapFlashTimer;
   /// 双击三态：开十字线 → 关 tooltip → 全关
   CrosshairMode _crosshairMode = CrosshairMode.off;
   double? _crosshairX;
@@ -1455,6 +1459,7 @@ class _KlineChartState extends State<KlineChart> {
   void dispose() {
     _zoomBadgeTimer?.cancel();
     _middleTapTimer?.cancel();
+    _tapFlashTimer?.cancel();
     _arrowStartTimer?.cancel();
     _arrowRepeatTimer?.cancel();
     _tooltipScroll.dispose();
@@ -3044,6 +3049,17 @@ class _KlineChartState extends State<KlineChart> {
     return 2;
   }
 
+  /// 安卓交互：整块 1/3 竖条一闪而过（触发实际动作时调用），随后恢复。
+  void _flashZone(int zone) {
+    if (!widget.mobileLayout) return;
+    _tapFlashTimer?.cancel();
+    setState(() => _tapFlashZone = zone);
+    _tapFlashTimer = Timer(const Duration(milliseconds: 120), () {
+      if (!mounted) return;
+      setState(() => _tapFlashZone = null);
+    });
+  }
+
   bool _tryTapStrategySignal(Offset local, double plotTop) {
     if (widget.onStrategySignalTap == null ||
         widget.strategySignals.isEmpty ||
@@ -3119,6 +3135,7 @@ class _KlineChartState extends State<KlineChart> {
       _middleTapTimer?.cancel();
       _lastMiddleTapAt = null;
       _lastMiddleTapPos = null;
+      _flashZone(0);
       widget.onTapStepBack?.call();
       return;
     }
@@ -3126,6 +3143,7 @@ class _KlineChartState extends State<KlineChart> {
       _middleTapTimer?.cancel();
       _lastMiddleTapAt = null;
       _lastMiddleTapPos = null;
+      _flashZone(2);
       widget.onTapStepForward?.call();
       return;
     }
@@ -3135,6 +3153,7 @@ class _KlineChartState extends State<KlineChart> {
       _middleTapTimer?.cancel();
       _lastMiddleTapAt = null;
       _lastMiddleTapPos = null;
+      _flashZone(1);
       widget.onTapPlay?.call();
       return;
     }
@@ -3159,6 +3178,7 @@ class _KlineChartState extends State<KlineChart> {
     _middleTapTimer = Timer(const Duration(milliseconds: _doubleTapMs), () {
       _lastMiddleTapAt = null;
       _lastMiddleTapPos = null;
+      if (mounted) _flashZone(1);
       widget.onTapPlay?.call();
     });
   }
@@ -4713,6 +4733,25 @@ class _KlineChartState extends State<KlineChart> {
                 ),
               ),
             _buildIndicatorPickerOverlay(),
+            // 安卓交互：点击热区一闪而过（不拦截手势）。与 _hotZone 同为三等分。
+            if (widget.mobileLayout && _tapFlashZone != null)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: Row(
+                    children: List.generate(3, (z) {
+                      final active = _tapFlashZone == z;
+                      return Expanded(
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 90),
+                          color: active
+                              ? AppPalette.rgb(0x33FFFFFF)
+                              : const Color(0x00000000),
+                        ),
+                      );
+                    }),
+                  ),
+                ),
+              ),
           ],
         );
         if (widget.mobileLayout) return tree;
