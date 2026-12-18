@@ -5147,26 +5147,27 @@ class _KlineHomePageState extends State<KlineHomePage>
   /// 手机：全屏图表 + 浮动设置钮；股票/周期在设置抽屉。
   Widget _buildAndroidShell(BuildContext context) {
     // 安卓交互模式也显示顶栏图例（复用桌面 _buildCaptionLegendStrip）：
-    // 按文字高度紧凑留 13px（20px 的约 2/3），图表区整体下移避让。
-    final legendH = _mlSession.isActive ? 0.0 : 13.0;
+    // 顶部留 4px 避免文字被屏幕顶端裁切，条高 18px（比 13px 略高，不压字）。
+    final legendTop = 4.0;
+    final legendH = _mlSession.isActive ? 0.0 : 18.0;
     return Scaffold(
       backgroundColor: AppPalette.canvasBg,
       body: Stack(
         fit: StackFit.expand,
         children: [
-          // 顶栏图例条：无缝贴屏幕最上方（沉浸式全屏，安全区已隐藏）。
+          // 顶栏图例条：距屏幕顶 4px，文字完整可见。
           if (!_mlSession.isActive)
             Positioned(
-              top: 0,
+              top: legendTop,
               left: 0,
               right: 0,
               height: legendH,
               child: _buildCaptionLegendStrip(enableTouch: true),
             ),
-          // 图表区紧贴 Legend 下沿（top:0 + legendH），不再叠加安全区，
-          // 让主图指标名称行紧贴图例条，不留空隙。
+          // 图表区紧贴 Legend 下沿（legendTop + legendH），
+          // 主图指标名称行紧贴图例条，不留空隙。
           Positioned(
-            top: legendH,
+            top: legendTop + legendH,
             left: 0,
             right: 0,
             bottom: 0,
@@ -5223,7 +5224,7 @@ class _KlineHomePageState extends State<KlineHomePage>
             Positioned(
               left: 8,
               right: 56,
-              top: legendH + 4,
+              top: legendTop + legendH + 4,
               child: Material(
                 color: AppPalette.rgb(0x33FF9800),
                 borderRadius: BorderRadius.circular(4),
@@ -5253,11 +5254,11 @@ class _KlineHomePageState extends State<KlineHomePage>
               ),
             ),
           if (_runningToEnd || _playing)
-            _buildLongOpBanner(top: legendH + 48),
+            _buildLongOpBanner(top: legendTop + legendH + 48),
           if (_libHalt) _buildLibHaltOverlay(),
           // 安卓交互模式：一键跳到数据两端（桌面顶栏同款能力，壳层不同需单独放置）。
           if (!_mlSession.isActive)
-            _buildAndroidStepJumpButtons(legendH),
+            _buildAndroidStepJumpButtons(legendTop + legendH),
         ],
       ),
     );
