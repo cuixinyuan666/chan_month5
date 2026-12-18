@@ -7,13 +7,19 @@ import '../theme/app_palette.dart';
 /// 轮盘扇区定义（6 等分，屏幕坐标角度：0°=右，顺时针增大）。
 /// 每个扇区中心角与功能，由外部 [GestureWheel.sectorLabels] 提供文案。
 enum WheelAction {
-  verticalZoom, // 上(270°)：竖向缩放
-  crosshairInfo, // 右上(330°)：十字线+信息窗
-  crosshairOnly, // 右下(30°)：十字线定位
-  resetView, // 下(90°)：重置视图
-  horizontalZoom, // 左下(150°)：横向缩放
-  historyMove, // 左上(210°)：向后移动(Ctrl冻结)
+  verticalZoom, // 上：竖向缩放
+  crosshairInfo, // 右上：十字线+信息窗
+  crosshairOnly, // 右下：十字线定位
+  historyMove, // 右：向后移动(Ctrl冻结)
+  resetView, // 下偏右：重置视图
+  restartFirst, // 下偏左：步退至第一根
+  horizontalZoom, // 左下：横向缩放
+  runToEnd, // 左：步进至最后一根
+  openSettings, // 左上：设置
 }
+
+/// 扇区数量（9 等分，每 40°）。
+const int kWheelSectorCount = 9;
 
 /// 长按中间区弹出的金属质感轮盘：仅负责绘制与扇区几何，手势由外部驱动。
 class GestureWheel extends StatelessWidget {
@@ -32,34 +38,29 @@ class GestureWheel extends StatelessWidget {
 
   final double radius;
 
-  /// 6 扇区中心角（度）。顺序即 [WheelAction] 的 index 顺序。
-  static const List<double> sectorAngles = [270, 330, 30, 90, 150, 210];
-
-  /// 扇区图标。
-  static const List<IconData> sectorIcons = [
-    Icons.swap_vert, // 竖向缩放
-    Icons.info_outline, // 十字线+信息窗
-    Icons.add_comment_outlined, // 十字线定位
-    Icons.restart_alt, // 重置
-    Icons.swap_horiz, // 横向缩放
-    Icons.history, // 向后移动
+  /// 9 扇区中心角（度，从上方 270° 顺时针每 40°）。顺序即 [WheelAction] index。
+  static const List<double> sectorAngles = [
+    270, 310, 350, 30, 70, 110, 150, 190, 230,
   ];
 
-  /// 扇区文案。
+  /// 扇区文案（精简，9 扇区空间有限）。
   static const List<String> sectorLabels = [
     '竖向缩放',
-    '十字线+信息',
+    '十字线\n信息窗',
     '十字线',
-    '重置',
-    '横向缩放',
     '向后移动',
+    '重置视图',
+    '退至首根',
+    '横向缩放',
+    '进至末根',
+    '设置',
   ];
 
   /// 角度(度)→扇区 index；返回 -1 表示不在任何扇区。
   static int indexFromAngle(double angleDeg) {
     var a = angleDeg % 360;
     if (a < 0) a += 360;
-    // 找与哪个扇区中心角最近（圆周距离），且在 ±30° 内。
+    // 找与哪个扇区中心角最近（圆周距离），且在 ±20° 内（9 扇区每 40°）。
     var best = -1;
     var bestDiff = 999.0;
     for (var i = 0; i < sectorAngles.length; i++) {
@@ -70,7 +71,7 @@ class GestureWheel extends StatelessWidget {
         best = i;
       }
     }
-    return bestDiff <= 30 ? best : -1;
+    return bestDiff <= 20 ? best : -1;
   }
 
   @override
@@ -91,7 +92,7 @@ class GestureWheel extends StatelessWidget {
               ),
             ),
             // 图标 + 文案
-            for (var i = 0; i < 6; i++)
+            for (var i = 0; i < kWheelSectorCount; i++)
               _buildSector(i, center, radius),
             // 中心圆点
             Positioned(
@@ -123,26 +124,28 @@ class GestureWheel extends StatelessWidget {
   Widget _buildSector(int i, Offset c, double radius) {
     final selected = selectedIndex == i;
     final angle = sectorAngles[i] * math.pi / 180;
-    final iconR = radius * 0.66;
-    final x = c.dx + iconR * math.cos(angle);
-    final y = c.dy + iconR * math.sin(angle);
-    final size = selected ? 56.0 : 50.0;
+    final labelR = radius * 0.70;
+    final x = c.dx + labelR * math.cos(angle);
+    final y = c.dy + labelR * math.sin(angle);
+    // 9 扇区空间有限：文字标签圆角矩形，尺寸随选中微放大。
+    final w = selected ? 62.0 : 58.0;
+    final h = selected ? 34.0 : 32.0;
     return Positioned(
-      left: x - size / 2,
-      top: y - size / 2,
+      left: x - w / 2,
+      top: y - h / 2,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 110),
-        width: size,
-        height: size,
+        width: w,
+        height: h,
         decoration: BoxDecoration(
-          shape: BoxShape.circle,
           color: selected
-              ? AppPalette.accent.withValues(alpha: 0.9)
-              : AppPalette.canvasBg.withValues(alpha: 0.78),
+              ? AppPalette.accent.withValues(alpha: 0.92)
+              : AppPalette.canvasBg.withValues(alpha: 0.82),
           border: Border.all(
             color: selected ? Colors.white : AppPalette.border,
             width: selected ? 2 : 1,
           ),
+          borderRadius: BorderRadius.circular(8),
           boxShadow: selected
               ? [
                   BoxShadow(
@@ -154,10 +157,15 @@ class GestureWheel extends StatelessWidget {
               : null,
         ),
         child: Center(
-          child: Icon(
-            sectorIcons[i],
-            size: selected ? 28 : 24,
-            color: selected ? Colors.white : AppPalette.textSecondary,
+          child: Text(
+            sectorLabels[i],
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: selected ? 11 : 10,
+              height: 1.05,
+              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+              color: selected ? Colors.white : AppPalette.textPrimary,
+            ),
           ),
         ),
       ),
@@ -202,12 +210,12 @@ class _WheelPainter extends CustomPainter {
       Paint()..shader = grad.createShader(Rect.fromCircle(center: c, radius: radius)),
     );
 
-    // 扇区分隔线（6 条，每 60°）
+    // 扇区分隔线（9 条，每 40°）
     final sep = Paint()
       ..color = Colors.white.withValues(alpha: 0.22)
       ..strokeWidth = 1.5;
-    for (var i = 0; i < 6; i++) {
-      final a = (GestureWheel.sectorAngles[i] + 30) * math.pi / 180;
+    for (var i = 0; i < kWheelSectorCount; i++) {
+      final a = (GestureWheel.sectorAngles[i] + 20) * math.pi / 180;
       canvas.drawLine(
         c,
         c + Offset(math.cos(a), math.sin(a)) * radius,
@@ -216,15 +224,15 @@ class _WheelPainter extends CustomPainter {
     }
 
     // 选中扇区高亮
-    if (selectedIndex >= 0 && selectedIndex < 6) {
-      final start = GestureWheel.sectorAngles[selectedIndex] - 30;
+    if (selectedIndex >= 0 && selectedIndex < kWheelSectorCount) {
+      final start = GestureWheel.sectorAngles[selectedIndex] - 20;
       final sweep = Paint()
         ..color = AppPalette.accent.withValues(alpha: 0.32)
         ..style = PaintingStyle.fill;
       canvas.drawArc(
         Rect.fromCircle(center: c, radius: radius - 2),
         start * math.pi / 180,
-        60 * math.pi / 180,
+        40 * math.pi / 180,
         true,
         sweep,
       );

@@ -7304,6 +7304,14 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
       // 右边界长按：按住播放、松开暂停（原「一次性走完」已迁到顶栏按钮）。
       onLongPressPlayStart: gesturesOn ? _startPlay : null,
       onLongPressPlayStop: gesturesOn ? _pausePlay : null,
+      // 安卓轮盘一次性动作：退至首根 / 进至末根 / 设置。
+      onWheelRestartFirst: !_hasSession || _busy || _marketInputLocked
+          ? null
+          : _restartFromBeginning,
+      onWheelRunToEnd: !_hasSession || _busy || _marketInputLocked
+          ? null
+          : () => unawaited(_runToEnd()),
+      onWheelSettings: _openAndroidSettings,
       // 回测买卖点/高亮/聚焦只挂在主窗：其余窗只负责显示该层结构，
       // 否则同一批标记会在 N 个窗里各画一遍。
       strategySignals: primary && _backtestPanelOpen

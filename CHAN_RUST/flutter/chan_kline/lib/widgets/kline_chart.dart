@@ -218,6 +218,9 @@ class KlineChart extends StatefulWidget {
     this.onLongPressReload,
     this.onLongPressPlayStart,
     this.onLongPressPlayStop,
+    this.onWheelRestartFirst,
+    this.onWheelRunToEnd,
+    this.onWheelSettings,
     this.chipConfig = const ChipConfig(),
     this.tickDistConfig = const TickDistConfig(),
     this.mathIndicatorConfig = const MathIndicatorConfig(),
@@ -565,6 +568,10 @@ class KlineChart extends StatefulWidget {
   /// 右边界长按开始/结束：按住持续播放，松开即暂停（原「一次性走完」已迁到顶栏）。
   final VoidCallback? onLongPressPlayStart;
   final VoidCallback? onLongPressPlayStop;
+  /// 安卓轮盘一次性动作：退至首根 / 进至末根 / 设置。
+  final VoidCallback? onWheelRestartFirst;
+  final VoidCallback? onWheelRunToEnd;
+  final VoidCallback? onWheelSettings;
 
   @override
   State<KlineChart> createState() => _KlineChartState();
@@ -3342,9 +3349,23 @@ class _KlineChartState extends State<KlineChart> {
   /// 滑出扇区：确定动作、播放确认音、隐藏轮盘、按需初始化功能。
   void _triggerWheelAction(WheelAction action) {
     MetalSfx.confirm();
-    if (action == WheelAction.resetView) {
-      // 重置是一次性动作，无需操作阶段。
-      _resetViewport();
+    // 一次性动作：重置 / 退至首根 / 进至末根 / 设置，执行后立即关闭轮盘。
+    if (action == WheelAction.resetView ||
+        action == WheelAction.restartFirst ||
+        action == WheelAction.runToEnd ||
+        action == WheelAction.openSettings) {
+      switch (action) {
+        case WheelAction.resetView:
+          _resetViewport();
+        case WheelAction.restartFirst:
+          widget.onWheelRestartFirst?.call();
+        case WheelAction.runToEnd:
+          widget.onWheelRunToEnd?.call();
+        case WheelAction.openSettings:
+          widget.onWheelSettings?.call();
+        default:
+          break;
+      }
       if (mounted) {
         setState(() {
           _wheelActive = false;
@@ -3413,6 +3434,10 @@ class _KlineChartState extends State<KlineChart> {
         // 十字线跟随手指（冻结读历史时图表不动、线随指走）。
         _updateCrosshairAt(pos, _wheelPlotTop, _wheelContentBottom);
       case WheelAction.resetView:
+      case WheelAction.restartFirst:
+      case WheelAction.runToEnd:
+      case WheelAction.openSettings:
+        // 一次性动作在 _triggerWheelAction 已执行，不进入操作阶段。
         break;
     }
   }
