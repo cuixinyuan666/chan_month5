@@ -140,6 +140,37 @@ class DisplayTrackComputer {
     return computed;
   }
 
+  /// 取某结构层展示轨的基础虚拟单元（全模式、全层同构）。
+  ///
+  /// 子窗口（层级分窗 / K 线画板）无论是否开启十字线，都必须按「bars 末根 asOf」
+  /// 用 [asOfLevelVirtualK1Bars]（含构建中）重建，不能因为 `segAsOf == null`
+  /// 退回引擎快照 [levelBundleVirtualK1Bars]：否则步进末态与十字线停在末根时，
+  /// Kn 蜡烛会拿到不同的单元跨度（2026-12-18 修复：K2 首单元 0..5 vs 0..11）。
+  /// 首分型前动态链等改写都在这个基础列表上做，绝不跳过 as-of 重建。
+  /// 单图仍保持原口径（不走子窗口分支）。
+  List<K1Bar> _baseVirtualUnits(int unitLevel, LevelBundle bundle) {
+    final asOf = segAsOf;
+    if (asOf != null) {
+      return asOfLevelVirtualK1Bars(
+        levels: levels,
+        barFeatures: barFeatures,
+        level: unitLevel,
+        asOf: asOf,
+        includeBuilding: true,
+      );
+    }
+    if (subWindow && bars.isNotEmpty) {
+      return asOfLevelVirtualK1Bars(
+        levels: levels,
+        barFeatures: barFeatures,
+        level: unitLevel,
+        asOf: bars.last.idx,
+        includeBuilding: true,
+      );
+    }
+    return levelBundleVirtualK1Bars(bundle);
+  }
+
   List<LevelUnitBarView> _computeUnitViewsForLevel(int unitLevel) {
     LevelBundle? bundle;
     for (final b in levels) {
@@ -150,15 +181,7 @@ class DisplayTrackComputer {
     }
     if (bundle == null) return const [];
     final asOf = segAsOf;
-    var virtualUnits = asOf != null
-        ? asOfLevelVirtualK1Bars(
-            levels: levels,
-            barFeatures: barFeatures,
-            level: unitLevel,
-            asOf: asOf,
-            includeBuilding: true,
-          )
-        : levelBundleVirtualK1Bars(bundle);
+    var virtualUnits = _baseVirtualUnits(unitLevel, bundle);
     // 本层引擎单元数（动态链 / 统一取轨替换之前），与合并框轨同一个数；
     // _withK2Dynamic 的闸门必须与合并框轨共用同一判据（2026-12-16）。
     final engineUnitCount = virtualUnits.length;
@@ -318,27 +341,16 @@ class DisplayTrackComputer {
         engineUnitCount: engineUnitCount,
       );
     } else if (subWindow && bars.isNotEmpty) {
-      // 子窗口展示轨：蜡烛必须与合并框同源。
-      //
-      // 合并框始终取引擎分组（基于「含构建中」的虚拟单元），而原先这里只画
-      // `unitBars + activeUnit`（仅已冻结段）→ K1 层出现「3 个合并框 vs 1 根
-      // K」。子窗口改用 as-of 末根的虚拟单元（含构建中），与合并框一致。
+      // 子窗口展示轨：蜡烛必须与合并框同源，且与十字线停在末根完全一致。
+      // 基础虚拟单元已由 [_baseVirtualUnits] 按 bars 末根 asOf 重建（含构建中）；
+      // 首分型前动态链只在这个基础上改写，不得退回 `unitBars + activeUnit`。
       final tail = bars.last.idx;
-      final candleUnits = virtualUnits.isNotEmpty
-          ? virtualUnits
-          : asOfLevelVirtualK1Bars(
-              levels: levels,
-              barFeatures: barFeatures,
-              level: unitLevel,
-              asOf: tail,
-              includeBuilding: true,
-            );
       return _withK2Dynamic(
         unitLevel,
         levelUnitViewsFromVirtualK1Bars(
           _rebaseHeadOnParentFrame(
             _boxedCandleUnits(
-              candleUnits,
+              virtualUnits,
               bundle,
               tail,
             ),
@@ -893,15 +905,7 @@ class DisplayTrackComputer {
     final asOf = segAsOf;
     final barsForCombine =
         asOf != null ? bars.where((b) => b.idx <= asOf).toList() : bars;
-    var virtualUnits = asOf != null
-        ? asOfLevelVirtualK1Bars(
-            levels: levels,
-            barFeatures: barFeatures,
-            level: unitLevel,
-            asOf: asOf,
-            includeBuilding: true,
-          )
-        : levelBundleVirtualK1Bars(bundle);
+    var virtualUnits = _baseVirtualUnits(unitLevel, bundle);
     final asOfU = asOf ?? (bars.isEmpty ? -1 : bars.last.idx);
     final unified = preFirstUnits(kn, asOfU, virtualUnits);
     if (unified != null) {
