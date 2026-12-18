@@ -5231,6 +5231,49 @@ class _KlineHomePageState extends State<KlineHomePage>
             ),
           if (_runningToEnd || _playing) _buildLongOpBanner(top: topInset + 48),
           if (_libHalt) _buildLibHaltOverlay(),
+          // 安卓交互模式：一键跳到数据两端（桌面顶栏同款能力，壳层不同需单独放置）。
+          if (!_mlSession.isActive) _buildAndroidStepJumpButtons(topInset),
+        ],
+      ),
+    );
+  }
+
+  /// 安卓交互模式：屏幕右上角浮动的两个步进端点按钮（步退至开始 / 步进至最后）。
+  /// 与桌面顶栏的 `_restartFromBeginning` / `_runToEnd` 同一套逻辑，仅放置位置不同。
+  Widget _buildAndroidStepJumpButtons(double topInset) {
+    final disabled = !_hasSession || _busy || _marketInputLocked;
+    Widget btn(IconData icon, String tooltip, VoidCallback? onTap) => Material(
+          color: AppPalette.rgb(0xB31A1A1A),
+          shape: const CircleBorder(),
+          clipBehavior: Clip.antiAlias,
+          child: Tooltip(
+            message: tooltip,
+            child: IconButton(
+              tooltip: tooltip,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+              icon: Icon(icon, size: 20, color: AppPalette.controlInk),
+              onPressed: onTap,
+            ),
+          ),
+        );
+    return Positioned(
+      top: topInset + 8,
+      right: 8,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          btn(
+            Icons.fast_rewind,
+            '步退至开始',
+            disabled ? null : _restartFromBeginning,
+          ),
+          const SizedBox(height: 8),
+          btn(
+            Icons.fast_forward,
+            '步进至最后',
+            disabled ? null : () => unawaited(_runToEnd()),
+          ),
         ],
       ),
     );
