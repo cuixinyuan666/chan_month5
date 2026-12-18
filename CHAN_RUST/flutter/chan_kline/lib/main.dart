@@ -5148,21 +5148,21 @@ class _KlineHomePageState extends State<KlineHomePage>
   Widget _buildAndroidShell(BuildContext context) {
     final topInset = MediaQuery.paddingOf(context).top;
     // 安卓交互模式也显示顶栏图例（复用桌面 _buildCaptionLegendStrip）：
-    // 在非 ML 模式顶部留 28px 一条，图表区整体下移，避免与指标 chip 重叠。
-    final legendH = _mlSession.isActive ? 0.0 : kDesktopCaptionBarHeight;
+    // 按文字高度紧凑留 20px（不占满 28px 桌面顶栏），图表区整体下移避让。
+    final legendH = _mlSession.isActive ? 0.0 : 20.0;
     return Scaffold(
       backgroundColor: AppPalette.canvasBg,
       body: Stack(
         fit: StackFit.expand,
         children: [
-          // 顶栏图例条（多线指标图例，横向滚动；无数据时为空壳）。
+          // 顶栏图例条（多线指标图例，可左右拖拽看全；无数据时为空壳）。
           if (!_mlSession.isActive)
             Positioned(
               top: topInset,
               left: 0,
-              right: 56, // 右侧让给延展栏浮动按钮
+              right: 0,
               height: legendH,
-              child: _buildCaptionLegendStrip(),
+              child: _buildCaptionLegendStrip(enableTouch: true),
             ),
           Positioned(
             top: topInset + legendH,
@@ -5552,7 +5552,7 @@ class _KlineHomePageState extends State<KlineHomePage>
 
   /// 全局顶栏多线指标图例：全窗一份（单图 / 分窗都取「当前实际勾选集」），
   /// 数据与图上同源（[buildIndicatorLegends]）。无多线指标时整条隐藏。
-  Widget _buildCaptionLegendStrip() {
+  Widget _buildCaptionLegendStrip({bool enableTouch = false}) {
     final groups = buildIndicatorLegends(
       mains: captionLegendMains(
         splitActive: _splitActive,
@@ -5575,7 +5575,7 @@ class _KlineHomePageState extends State<KlineHomePage>
       stepRhythmByKn: _stepFreeze.stepRhythmHistoryByKn,
     );
     if (groups.isEmpty) return const SizedBox.shrink();
-    return IndicatorLegendStrip(groups: groups);
+    return IndicatorLegendStrip(groups: groups, enableTouch: enableTouch);
   }
 
   /// 标题条：左侧空白拖拽区 + 右侧 [恢复布局][设置][最小化][最大化][关闭]。

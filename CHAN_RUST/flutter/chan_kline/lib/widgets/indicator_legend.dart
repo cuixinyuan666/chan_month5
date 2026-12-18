@@ -881,9 +881,17 @@ List<IndicatorLegendGroup> buildIndicatorLegends({
 ///
 /// 用不透明命中区域吃掉滚轮/点击，避免同时冒泡给图表缩放。
 class HorizontalWheelScroll extends StatefulWidget {
-  const HorizontalWheelScroll({super.key, required this.children});
+  const HorizontalWheelScroll({
+    super.key,
+    required this.children,
+    this.enableTouch = false,
+  });
 
   final List<Widget> children;
+
+  /// true（安卓触摸）：放开拖拽手势，可左右拖动查看被截断的图例；
+  /// false（桌面）：仅鼠标滚轮滚动，保持原行为。
+  final bool enableTouch;
 
   @override
   State<HorizontalWheelScroll> createState() => _HorizontalWheelScrollState();
@@ -914,9 +922,17 @@ class _HorizontalWheelScrollState extends State<HorizontalWheelScroll> {
       behavior: HitTestBehavior.opaque,
       onPointerSignal: _onSignal,
       child: ScrollConfiguration(
-        // 顶栏条不需要拖拽滚动手势，滚轮已由 Listener 处理。
+        // 桌面顶栏条不需要拖拽手势（滚轮已由 Listener 处理）；
+        // 安卓触摸放开拖拽，才能左右拖动看完整图例。
         behavior: ScrollConfiguration.of(context).copyWith(
-          dragDevices: const <PointerDeviceKind>{},
+          dragDevices: widget.enableTouch
+              ? <PointerDeviceKind>{
+                  PointerDeviceKind.touch,
+                  PointerDeviceKind.stylus,
+                  PointerDeviceKind.invertedStylus,
+                  PointerDeviceKind.mouse,
+                }
+              : const <PointerDeviceKind>{},
           scrollbars: false,
         ),
         child: SingleChildScrollView(
@@ -1178,12 +1194,16 @@ class IndicatorLegendStrip extends StatelessWidget {
     super.key,
     required this.groups,
     this.maxWidth,
+    this.enableTouch = false,
   });
 
   final List<IndicatorLegendGroup> groups;
 
   /// 最大宽度；null 时取父约束（顶栏里由外层 Expanded/Flexible 约束）。
   final double? maxWidth;
+
+  /// 安卓触摸设备放开左右拖拽（桌面保持滚轮滚动）。
+  final bool enableTouch;
 
   @override
   Widget build(BuildContext context) {
@@ -1215,7 +1235,10 @@ class IndicatorLegendStrip extends StatelessWidget {
     }
     final strip = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 6),
-      child: HorizontalWheelScroll(children: items),
+      child: HorizontalWheelScroll(
+        children: items,
+        enableTouch: enableTouch,
+      ),
     );
     if (maxWidth == null) return strip;
     return ConstrainedBox(
