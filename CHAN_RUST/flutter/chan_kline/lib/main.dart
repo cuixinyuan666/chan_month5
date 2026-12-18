@@ -3240,12 +3240,8 @@ class _KlineHomePageState extends State<KlineHomePage>
 
   /// 切换股票时对齐各自默认加载区间。
   void _syncDateRangeForCode(String code) {
-    // Android 内置种子仅含 002003 的 2025Q1
-    if (Platform.isAndroid && code == MobileDataRoot.bundledStockCode) {
-      _beginDate = MobileDataRoot.bundledBeginDate;
-      _endDate = MobileDataRoot.bundledEndDate;
-      return;
-    }
+    // 全平台统一：不再对 Android 的 002003 套用内置种子区间，
+    // 数据与默认值已由 a_Data/.default_quote.json 统一驱动。
     // test：周期与区间都按**实际存在的数据文件**对齐。
     //
     // 2026-11-17 修（用户反馈「每次重编后画板数据像被清空」）：
@@ -5433,6 +5429,8 @@ class _KlineHomePageState extends State<KlineHomePage>
   /// 顶栏滚轮缩放方向胶囊：平时隐藏，任一窗滚轮后短暂亮出；点一下切横/竖。
   /// 各窗方向独立，胶囊跟随最后交互的那窗。[sync] 取当前模式对应的联动控制器。
   Widget _buildCaptionZoomAxisBadge(ChartSyncController? sync) {
+    // 安卓交互模式：缩放方向由手势直接切换，不显示横向/竖向方向胶囊。
+    if (_useAndroidInteraction) return const SizedBox.shrink();
     if (sync == null) return const SizedBox.shrink();
     return ListenableBuilder(
       listenable: sync,
