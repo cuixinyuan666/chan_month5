@@ -68,7 +68,8 @@
 **绘制语义（别拿 fx 解释样式）**：
 
 - 合并框虚线/实线只看它是不是**末组**：末组 = 构建中 = 虚线，前组 = 已冻结 = 实线（受「构建中/未确认虚线」开关控制）。界面不显示分型文字，`fx` 不决定虚线/实线。
-- 子窗口的 K 蜡烛必须与合并框**同源**：`_levelUnitViewsForLevel` 的子窗口分支用 `asOfLevelVirtualK1Bars(includeBuilding: true)`（按 bars 末根 asOf、`frozenIdx` 取该层已冻结段），不得退回「只画 `unitBars + activeUnit`」——否则会出现「3 个合并框 vs 1 根 K」。主图不走该分支。
+- 子窗口的 K 蜡烛必须与合并框**同源**：`DisplayTrackComputer._baseVirtualUnits` 统一给 `_computeUnitViewsForLevel` 与 `_levelDisplayCombineFrames` 提供基础虚拟单元——子窗口分支**无论是否开启十字线**（`segAsOf` 有值或 `null`）都必须用 `asOfLevelVirtualK1Bars(includeBuilding: true)`（`asOf = segAsOf ?? bars.last.idx`，即步进末态按 bars 末根重建；`frozenIdx` 取该层已冻结段），绝不得在 `segAsOf == null` 时退回引擎快照「只画 `unitBars + activeUnit`」；首分型前动态链等改写只能在这个基础列表上继续做，不能因为 `virtualUnits` 非空就跳过 as-of 重建。
+  - 全层同构：K1 / K2 / … / Kn 每一层同一口径；**十字线停在末根 vs 关闭十字线步进末态**，各层 `displayFrames` 与 `unitViewsForLevel` 必须逐项一致（2026-12-18 修复 K2 首单元 0..5 vs 引擎旧单元 0..11 导致构建虚线起点看起来落在首根 K 内部）。否则会出现「3 个合并框 vs 1 根 K」或 K 线跨度与连线端点错位。主图单图仍不走子窗口分支。
 
 ### 首分型前动态 K 与预告线（2026-11-19/20/22/24 · 全层同构 · 改前必须先问）
 
