@@ -21,7 +21,7 @@ class GestureWheel extends StatelessWidget {
     super.key,
     required this.center,
     required this.selectedIndex,
-    this.radius = 92,
+    this.radius = 130,
   });
 
   /// 圆心（相对 KlineChart 本地坐标）。
@@ -123,10 +123,10 @@ class GestureWheel extends StatelessWidget {
   Widget _buildSector(int i, Offset c, double radius) {
     final selected = selectedIndex == i;
     final angle = sectorAngles[i] * math.pi / 180;
-    final iconR = radius * 0.62;
+    final iconR = radius * 0.66;
     final x = c.dx + iconR * math.cos(angle);
     final y = c.dy + iconR * math.sin(angle);
-    final size = selected ? 46.0 : 40.0;
+    final size = selected ? 56.0 : 50.0;
     return Positioned(
       left: x - size / 2,
       top: y - size / 2,
@@ -156,7 +156,7 @@ class GestureWheel extends StatelessWidget {
         child: Center(
           child: Icon(
             sectorIcons[i],
-            size: selected ? 24 : 20,
+            size: selected ? 28 : 24,
             color: selected ? Colors.white : AppPalette.textSecondary,
           ),
         ),

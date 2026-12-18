@@ -614,12 +614,14 @@ class _KlineChartState extends State<KlineChart> {
   /// 上一次 move 的本地坐标（缩放/十字线滑动增量用）。
   Offset? _wheelLastPos;
   /// 轮盘半径（与 GestureWheel 默认一致）。
-  static const double _wheelRadius = 92;
+  static const double _wheelRadius = 130;
   /// 滑出触发半径（超过轮盘半径即执行）。
-  static const double _wheelExitRadius = 100;
+  static const double _wheelExitRadius = 145;
 
   /// 当前该显示反馈的区：长按 > 播放 > 单击一闪。
   int? get _feedbackZone {
+    // 轮盘激活期间隐藏播放/暂停等热区反馈（避免与轮盘重叠）。
+    if (_wheelActive) return null;
     if (_holdZone != null) return _holdZone;
     if (widget.isPlaying && _playTriggerZone != null) return _playTriggerZone;
     return _tapFlashZone;
