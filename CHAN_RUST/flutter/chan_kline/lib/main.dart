@@ -571,6 +571,8 @@ class _KlineHomePageState extends State<KlineHomePage>
   /// 是否走安卓交互（手势/壳层）；默认跟随系统，可手动覆盖。
   bool _useAndroidInteraction = InteractionModeStore.resolveUseAndroidLogic();
   bool? _interactionManualOverride = InteractionModeStore.manualOverride;
+  /// 安卓交互模式右上角延展栏是否展开（步退至首/步进至尾/设置）。
+  bool _androidStepBarExpanded = false;
   late final BackgroundKeepAlive _keepAlive = BackgroundKeepAlive(
     onSessionActive: () =>
         _playing ||
@@ -5238,8 +5240,9 @@ class _KlineHomePageState extends State<KlineHomePage>
     );
   }
 
-  /// 安卓交互模式：屏幕右上角浮动的两个步进端点按钮（步退至开始 / 步进至最后）。
-  /// 与桌面顶栏的 `_restartFromBeginning` / `_runToEnd` 同一套逻辑，仅放置位置不同。
+  /// 安卓交互模式：屏幕右上角的延展栏。顶部一个折叠箭头（仿主图指标样式），
+  /// 展开后在下方竖排：步退至开始 / 步进至最后 / 设置。
+  /// 与桌面顶栏 / 桌面设置入口同一套逻辑，仅放置位置不同。
   Widget _buildAndroidStepJumpButtons(double topInset) {
     final disabled = !_hasSession || _busy || _marketInputLocked;
     Widget btn(IconData icon, String tooltip, VoidCallback? onTap) => Material(
@@ -5257,24 +5260,55 @@ class _KlineHomePageState extends State<KlineHomePage>
             ),
           ),
         );
+    // 折叠开关：仿主图指标 readout 箭头（chevron + textSecondary + 半透明圆底）
+    final toggle = Material(
+      color: AppPalette.rgb(0xB31A1A1A),
+      shape: const CircleBorder(),
+      clipBehavior: Clip.antiAlias,
+      child: Tooltip(
+        message: _androidStepBarExpanded ? '收起操作栏' : '展开操作栏',
+        child: IconButton(
+          tooltip: _androidStepBarExpanded ? '收起操作栏' : '展开操作栏',
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+          icon: Icon(
+            _androidStepBarExpanded
+                ? Icons.chevron_left
+                : Icons.chevron_right,
+            size: 18,
+            color: AppPalette.textSecondary,
+          ),
+          onPressed: () =>
+              setState(() => _androidStepBarExpanded = !_androidStepBarExpanded),
+        ),
+      ),
+    );
+    final children = <Widget>[toggle];
+    if (_androidStepBarExpanded) {
+      children.addAll([
+        const SizedBox(height: 8),
+        btn(
+          Icons.fast_rewind,
+          '步退至开始',
+          disabled ? null : _restartFromBeginning,
+        ),
+        const SizedBox(height: 8),
+        btn(
+          Icons.fast_forward,
+          '步进至最后',
+          disabled ? null : () => unawaited(_runToEnd()),
+        ),
+        const SizedBox(height: 8),
+        btn(Icons.settings, '设置', _openAndroidSettings),
+      ]);
+    }
     return Positioned(
       top: topInset + 8,
       right: 8,
       child: Column(
         mainAxisSize: MainAxisSize.min,
-        children: [
-          btn(
-            Icons.fast_rewind,
-            '步退至开始',
-            disabled ? null : _restartFromBeginning,
-          ),
-          const SizedBox(height: 8),
-          btn(
-            Icons.fast_forward,
-            '步进至最后',
-            disabled ? null : () => unawaited(_runToEnd()),
-          ),
-        ],
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: children,
       ),
     );
   }
