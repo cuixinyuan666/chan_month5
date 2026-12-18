@@ -19,6 +19,8 @@ class LevelChartGrid extends StatelessWidget {
     required this.paneBuilder,
     this.badgeTextBuilder,
     this.showBadge = true,
+    this.verticalStack = false,
+    this.stackPaneHeight = 320,
   });
 
   /// 窗口数量（会收敛为合法偶数档）。
@@ -49,8 +51,16 @@ class LevelChartGrid extends StatelessWidget {
   /// 其它窗下拉选周期/层级），右上角不再有静态 K 标签。
   final bool showBadge;
 
+  /// 手机竖屏：多层纵向堆叠（1 列 N 行、每格全宽、可上下滚动），而非桌面网格。
+  /// 桌面 / 手机横屏保持 false，沿用原 [LevelWindowGrid] 网格。
+  final bool verticalStack;
+
+  /// [verticalStack] 时每格高度。
+  final double stackPaneHeight;
+
   @override
   Widget build(BuildContext context) {
+    if (verticalStack) return _buildVerticalStack(context);
     final grid = LevelWindowGrid(count);
     final rows = <Widget>[];
     var slot = 0;
@@ -92,6 +102,42 @@ class LevelChartGrid extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: rows,
+    );
+  }
+
+  /// 手机竖屏纵向堆叠：每格全宽、固定高度、可上下滚动；联动仍走 paneBuilder
+  /// 内各窗共用的 sync 控制器，与桌面分窗同一套十字线口径。
+  Widget _buildVerticalStack(BuildContext context) {
+    final levelsToShow = levels.isEmpty
+        ? List<int>.generate(normalizeLevelWindowCount(count), (i) => i)
+        : levels;
+    final panes = <Widget>[];
+    for (var slot = 0; slot < levelsToShow.length; slot++) {
+      if (slot > 0) panes.add(const _GridDivider(vertical: false));
+      final level = levelsToShow[slot];
+      final primary = level == 0;
+      final available = level == 0 || level < maxKn;
+      panes.add(
+        SizedBox(
+          height: stackPaneHeight,
+          child: _PaneChrome(
+            level: level,
+            label: badgeTextBuilder?.call(slot, level),
+            showBadge: showBadge,
+            primary: primary,
+            topRightPane: false,
+            child: available
+                ? paneBuilder(context, slot, level, primary)
+                : _EmptyLevelPlaceholder(level: level),
+          ),
+        ),
+      );
+    }
+    return SingleChildScrollView(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: panes,
+      ),
     );
   }
 }

@@ -526,9 +526,9 @@ class _KlineHomePageState extends State<KlineHomePage>
 
   /// 子窗口全屏：非空时只显示这一层，占满图表区；再点一次回到分窗网格。
   int? _splitFullscreenLevel;
-  /// 当前是否为层级分窗模式（桌面、非筹码-only、设置开启）。
+  /// 当前是否为层级分窗模式（非筹码-only、设置开启）。
+  /// 安卓交互模式也支持分窗（竖屏纵向堆叠/横屏桌面网格），故不再排除安卓。
   bool get _splitActive =>
-      !_useAndroidInteraction &&
       !_chipOnlyMode &&
       LevelWindowSettingsStore.enabled;
   Set<SubChartIndicator> _splitSubIndicators = <SubChartIndicator>{};
@@ -7063,27 +7063,35 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
   /// - 总开关打开 → 按用户选定的层级切片，每窗只画自己那层。
   /// 安卓交互与「仅筹码」模式强制走单图（这两条路径没有多窗语义）。
   Widget _buildKlineChart() {
-    final split = !_useAndroidInteraction &&
-        !_chipOnlyMode &&
-        LevelWindowSettingsStore.enabled;
+    // 安卓交互模式也支持层级分窗（设置开关驱动）；桌面仍按原逻辑。
+    final split = !_chipOnlyMode && LevelWindowSettingsStore.enabled;
     final fullscreen = split ? _splitFullscreenLevel : null;
     return RepaintBoundary(
       key: _chartRepaintKey,
-      child: split
-          ? (fullscreen != null
-              ? _buildKlinePane(level: fullscreen, primary: true, split: true)
-              : LevelChartGrid(
-                  count: LevelWindowSettingsStore.count,
-                  levels: LevelWindowSettingsStore.activeLevels,
-                  maxKn: chartMaxKn(levels: _levels, k0Lines: _k0Lines),
-                  paneBuilder: (context, slot, level, primary) =>
-                      _buildKlinePane(
-                    level: level,
-                    primary: primary,
-                    split: true,
-                  ),
-                ))
-          : _buildKlinePane(level: 0, primary: true, split: false),
+      child: Builder(
+        builder: (context) {
+          // 手机竖屏：多层纵向堆叠（全宽、可滚动）；横屏与桌面：沿用桌面网格。
+          final phonePortrait = _useAndroidInteraction &&
+              MediaQuery.of(context).orientation == Orientation.portrait;
+          return split
+              ? (fullscreen != null
+                  ? _buildKlinePane(
+                      level: fullscreen, primary: true, split: true)
+                  : LevelChartGrid(
+                      count: LevelWindowSettingsStore.count,
+                      levels: LevelWindowSettingsStore.activeLevels,
+                      maxKn: chartMaxKn(levels: _levels, k0Lines: _k0Lines),
+                      verticalStack: phonePortrait,
+                      paneBuilder: (context, slot, level, primary) =>
+                          _buildKlinePane(
+                        level: level,
+                        primary: primary,
+                        split: true,
+                      ),
+                    ))
+              : _buildKlinePane(level: 0, primary: true, split: false);
+        },
+      ),
     );
   }
 
