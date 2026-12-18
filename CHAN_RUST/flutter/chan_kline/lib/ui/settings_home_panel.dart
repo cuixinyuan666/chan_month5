@@ -63,6 +63,8 @@ class SettingsHomePanel extends StatelessWidget {
     required this.onLevelEnabled,
     required this.onLevelHelp,
     required this.onEditLevel,
+    this.splitLayoutMode = 'grid',
+    this.onSplitLayoutMode,
     required this.bspOverlay,
     required this.onBsp,
     required this.onBspHelp,
@@ -170,6 +172,9 @@ class SettingsHomePanel extends StatelessWidget {
   final ValueChanged<bool> onLevelEnabled;
   final VoidCallback onLevelHelp;
   final VoidCallback? onEditLevel;
+  /// 安卓分窗显示方式（grid/stack/card），仅移动抽屉暴露。
+  final String splitLayoutMode;
+  final ValueChanged<String>? onSplitLayoutMode;
   final bool bspOverlay;
   final ValueChanged<bool>? onBsp;
   final VoidCallback onBspHelp;
@@ -606,6 +611,21 @@ class SettingsHomePanel extends StatelessWidget {
         enabled: levelEnabled,
         onTap: onEditLevel,
       ),
+      // 安卓交互模式：分窗显示方式（宫格/竖排/卡片），仅移动抽屉暴露。
+      if (forMobileSheet && levelEnabled)
+        SettingsChoiceDropdown<String>(
+          label: '分窗显示方式',
+          value: splitLayoutMode,
+          helper: '宫格：同屏 2×N；竖排：一列均分同屏；卡片：左右滑切一层',
+          items: const [
+            DropdownMenuItem(value: 'grid', child: Text('宫格（Windows 同款）')),
+            DropdownMenuItem(value: 'stack', child: Text('竖排')),
+            DropdownMenuItem(value: 'card', child: Text('卡片翻页')),
+          ],
+          onChanged: (v) {
+            if (v != null) onSplitLayoutMode?.call(v);
+          },
+        ),
       const SettingsGroupLabel('标记'),
       SettingsSwitchRow(
         label: 'BSP对错叠加X',

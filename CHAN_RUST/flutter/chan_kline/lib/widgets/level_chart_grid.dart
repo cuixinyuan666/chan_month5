@@ -105,8 +105,8 @@ class LevelChartGrid extends StatelessWidget {
     );
   }
 
-  /// 手机竖屏纵向堆叠：每格全宽、固定高度、可上下滚动；联动仍走 paneBuilder
-  /// 内各窗共用的 sync 控制器，与桌面分窗同一套十字线口径。
+  /// 竖排布局：每格全宽、均分可用高度，全部在同一屏内可见（不滚动）。
+  /// 联动仍走 paneBuilder 内各窗共用的 sync 控制器，与桌面分窗同一套十字线口径。
   Widget _buildVerticalStack(BuildContext context) {
     final levelsToShow = levels.isEmpty
         ? List<int>.generate(normalizeLevelWindowCount(count), (i) => i)
@@ -118,8 +118,7 @@ class LevelChartGrid extends StatelessWidget {
       final primary = level == 0;
       final available = level == 0 || level < maxKn;
       panes.add(
-        SizedBox(
-          height: stackPaneHeight,
+        Expanded(
           child: _PaneChrome(
             level: level,
             label: badgeTextBuilder?.call(slot, level),
@@ -133,11 +132,9 @@ class LevelChartGrid extends StatelessWidget {
         ),
       );
     }
-    return SingleChildScrollView(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: panes,
-      ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: panes,
     );
   }
 }

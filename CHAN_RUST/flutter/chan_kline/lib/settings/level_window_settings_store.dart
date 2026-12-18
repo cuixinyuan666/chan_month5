@@ -23,6 +23,17 @@ abstract final class LevelWindowSettingsStore {
   /// 默认「开启 · 高高」，与合并前的默认组合一致。
   static PreFirstFractalUnitMode _unitMode = PreFirstFractalUnitMode.defaultMode;
 
+  /// 安卓交互模式下的分窗显示方式：宫格(grid) / 竖排(stack) / 卡片(card)。
+  /// 仅安卓设置面板暴露该选项；桌面恒走宫格，不受影响。
+  static const String layoutGrid = 'grid';
+  static const String layoutStack = 'stack';
+  static const String layoutCard = 'card';
+  static const Set<String> layoutModes = {layoutGrid, layoutStack, layoutCard};
+  static String _layoutMode = layoutGrid;
+
+  /// 分窗显示方式（三选一，落盘）。
+  static String get layoutMode => _layoutMode;
+
   static bool get enabled => _enabled;
 
   /// 四档合并口径（设置面板唯一控件读这份）。
@@ -51,6 +62,10 @@ abstract final class LevelWindowSettingsStore {
       final obj = jsonDecode(await f.readAsString());
       if (obj is! Map) return;
       _enabled = obj['enabled'] == true;
+      final rawLayout = obj['layout_mode'];
+      _layoutMode = rawLayout is String && layoutModes.contains(rawLayout)
+          ? rawLayout
+          : layoutGrid;
       // 新键优先；老设置文件只有旧两键时按它们推导（early_dynamic_unit=false → 关闭档）。
       final rawUnit = obj['pre_first_fractal_unit_mode'];
       _unitMode = rawUnit is String
@@ -91,9 +106,13 @@ abstract final class LevelWindowSettingsStore {
     PreFirstFractalUnitMode? unitMode,
     int? count,
     List<int>? slots,
+    String? layoutMode,
   }) async {
     if (enabled != null) _enabled = enabled;
     if (unitMode != null) _unitMode = unitMode;
+    if (layoutMode != null && layoutModes.contains(layoutMode)) {
+      _layoutMode = layoutMode;
+    }
     if (count != null) _count = normalizeLevelWindowCount(count);
     if (slots != null) {
       _slots = fillLevelWindowSlots(
@@ -106,6 +125,7 @@ abstract final class LevelWindowSettingsStore {
       await f.writeAsString(
         const JsonEncoder.withIndent('  ').convert(<String, dynamic>{
           'enabled': _enabled,
+          'layout_mode': _layoutMode,
           // 新键是权威；旧两键继续双写，保证旧版 App / 外部读盘脚本可回滚。
           'pre_first_fractal_unit_mode': _unitMode.storageValue,
           'early_dynamic_unit': _unitMode.earlyDynamicUnit,

@@ -573,6 +573,8 @@ class _KlineHomePageState extends State<KlineHomePage>
   bool? _interactionManualOverride = InteractionModeStore.manualOverride;
   /// 安卓交互模式右上角延展栏是否展开（步退至首/步进至尾/设置）。
   bool _androidStepBarExpanded = false;
+  /// 安卓卡片分窗的翻页控制器（左右滑切层级）。
+  PageController? _cardPageController;
   late final BackgroundKeepAlive _keepAlive = BackgroundKeepAlive(
     onSessionActive: () =>
         _playing ||
@@ -2012,6 +2014,7 @@ class _KlineHomePageState extends State<KlineHomePage>
     _tooltipBridge.dispose();
     _chartSync.dispose();
     _boardSync.dispose();
+    _cardPageController?.dispose();
     _agentApiServer?.stop();
     super.dispose();
   }
@@ -5998,6 +6001,11 @@ class _KlineHomePageState extends State<KlineHomePage>
               unawaited(_editLevelWindowLayout(sheetSetState: sheetSetState));
             }
           : null,
+      splitLayoutMode: LevelWindowSettingsStore.layoutMode,
+      onSplitLayoutMode: (mode) {
+        unawaited(LevelWindowSettingsStore.save(layoutMode: mode));
+        _panelUi(() {}, sheetSetState: sheetSetState);
+      },
       bspOverlay: _overlayBsVerdictWrong,
       onBsp: _busy
           ? null
@@ -7063,33 +7071,56 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
   /// - 总开关打开 → 按用户选定的层级切片，每窗只画自己那层。
   /// 安卓交互与「仅筹码」模式强制走单图（这两条路径没有多窗语义）。
   Widget _buildKlineChart() {
-    // 安卓交互模式也支持层级分窗（设置开关驱动）；桌面仍按原逻辑。
+    // 安卓交互模式也支持层级分窗（设置开关驱动）；桌面仍按宫格。
     final split = !_chipOnlyMode && LevelWindowSettingsStore.enabled;
     final fullscreen = split ? _splitFullscreenLevel : null;
+    final levels = LevelWindowSettingsStore.activeLevels;
+    final mode = _useAndroidInteraction
+        ? LevelWindowSettingsStore.layoutMode
+        : LevelWindowSettingsStore.layoutGrid;
+
+    Widget gridOrStack({required bool verticalStack}) => LevelChartGrid(
+          count: LevelWindowSettingsStore.count,
+          levels: levels,
+          maxKn: chartMaxKn(levels: _levels, k0Lines: _k0Lines),
+          verticalStack: verticalStack,
+          paneBuilder: (context, slot, level, primary) =>
+              _buildKlinePane(level: level, primary: primary, split: true),
+        );
+
+    Widget cardView() {
+      _cardPageController ??= PageController();
+      final pageLevels = levels.isEmpty ? <int>[0] : levels;
+      return PageView.builder(
+        controller: _cardPageController,
+        itemCount: pageLevels.length,
+        itemBuilder: (context, idx) {
+          final level = pageLevels[idx];
+          return _buildKlinePane(level: level, primary: level == 0, split: true);
+        },
+      );
+    }
+
     return RepaintBoundary(
       key: _chartRepaintKey,
       child: Builder(
         builder: (context) {
-          // 手机竖屏：多层纵向堆叠（全宽、可滚动）；横屏与桌面：沿用桌面网格。
+          if (!split) {
+            return _buildKlinePane(level: 0, primary: true, split: false);
+          }
+          if (fullscreen != null) {
+            return _buildKlinePane(
+                level: fullscreen, primary: true, split: true);
+          }
+          // 桌面 / 安卓横屏：宫格；安卓竖屏按所选模式。
           final phonePortrait = _useAndroidInteraction &&
               MediaQuery.of(context).orientation == Orientation.portrait;
-          return split
-              ? (fullscreen != null
-                  ? _buildKlinePane(
-                      level: fullscreen, primary: true, split: true)
-                  : LevelChartGrid(
-                      count: LevelWindowSettingsStore.count,
-                      levels: LevelWindowSettingsStore.activeLevels,
-                      maxKn: chartMaxKn(levels: _levels, k0Lines: _k0Lines),
-                      verticalStack: phonePortrait,
-                      paneBuilder: (context, slot, level, primary) =>
-                          _buildKlinePane(
-                        level: level,
-                        primary: primary,
-                        split: true,
-                      ),
-                    ))
-              : _buildKlinePane(level: 0, primary: true, split: false);
+          if (!phonePortrait) return gridOrStack(verticalStack: false);
+          if (mode == LevelWindowSettingsStore.layoutStack) {
+            return gridOrStack(verticalStack: true);
+          }
+          if (mode == LevelWindowSettingsStore.layoutCard) return cardView();
+          return gridOrStack(verticalStack: false);
         },
       ),
     );
