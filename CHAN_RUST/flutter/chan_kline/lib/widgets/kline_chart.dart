@@ -221,6 +221,7 @@ class KlineChart extends StatefulWidget {
     this.onWheelRestartFirst,
     this.onWheelRunToEnd,
     this.onWheelSettings,
+    this.onWheelTogglePlay,
     this.chipConfig = const ChipConfig(),
     this.tickDistConfig = const TickDistConfig(),
     this.mathIndicatorConfig = const MathIndicatorConfig(),
@@ -568,10 +569,11 @@ class KlineChart extends StatefulWidget {
   /// 右边界长按开始/结束：按住持续播放，松开即暂停（原「一次性走完」已迁到顶栏）。
   final VoidCallback? onLongPressPlayStart;
   final VoidCallback? onLongPressPlayStop;
-  /// 安卓轮盘一次性动作：退至首根 / 进至末根 / 设置。
+  /// 安卓轮盘一次性动作：退至首根 / 进至末根 / 设置 / 播放暂停。
   final VoidCallback? onWheelRestartFirst;
   final VoidCallback? onWheelRunToEnd;
   final VoidCallback? onWheelSettings;
+  final VoidCallback? onWheelTogglePlay;
 
   @override
   State<KlineChart> createState() => _KlineChartState();
@@ -628,8 +630,9 @@ class _KlineChartState extends State<KlineChart> {
   Offset? _wheelLastPos;
   /// 轮盘半径（与 GestureWheel 默认一致）。
   static const double _wheelRadius = 130;
-  /// 滑出触发半径（超过轮盘半径即执行）。
-  static const double _wheelExitRadius = 145;
+  /// 扇区触发半径：手指离开中心死区后到达此半径即触发所在扇区动作。
+  /// 旧版用 145（滑出轮盘外圈）才触发，导致「移到扇区没反应」，改为进入扇区环即触发。
+  static const double _wheelTriggerRadius = 62;
 
   /// 当前该显示反馈的区：长按 > 播放 > 单击一闪。
   int? get _feedbackZone {
@@ -3232,7 +3235,11 @@ class _KlineChartState extends State<KlineChart> {
       return;
     }
 
-    // 中间：播放中 → 立即暂停（高优先，不等双击窗口）
+    // 安卓交互模式：播放已并入长按轮盘、暂停改为图上暂停按钮，
+    // 中区点击不再触发播放/暂停（左右热区步进保持；十字线开启时上面已处理跟线）。
+    if (widget.tapFlashEnabled) return;
+
+    // 桌面：中间播放中 → 立即暂停（高优先，不等双击窗口）
     if (widget.isPlaying) {
       _middleTapTimer?.cancel();
       _lastMiddleTapAt = null;
@@ -3304,15 +3311,13 @@ class _KlineChartState extends State<KlineChart> {
       MetalSfx.tick(); // 弹出反馈
       return;
     }
-    // 安卓交互：左右长按期间持续显示对应区反馈。
-    if (widget.tapFlashEnabled &&
-        (_longPressZone == 0 || _longPressZone == 2)) {
-      if (mounted) {
-        setState(() {
-          _holdZone = _longPressZone;
-          if (_longPressZone == 2) _playTriggerZone = 2; // 长按右区触发播放
-        });
-      }
+    // 安卓交互：播放已并入轮盘，右区长按不再触发播放；仅左区保留按住步退反馈。
+    if (widget.tapFlashEnabled && _longPressZone == 2) {
+      _longPressZone = null;
+      return;
+    }
+    if (widget.tapFlashEnabled && _longPressZone == 0) {
+      if (mounted) setState(() => _holdZone = 0);
     }
     switch (_longPressZone) {
       case 0:
@@ -3321,7 +3326,7 @@ class _KlineChartState extends State<KlineChart> {
       case 1:
         widget.onLongPressReload?.call();
       default:
-        // 右边界：按住即播放，松开（onLongPressPlayStop）即暂停。
+        // 桌面右边界：按住即播放，松开即暂停（安卓已并入轮盘，上面 return）。
         widget.onLongPressPlayStart?.call();
     }
   }
@@ -3358,7 +3363,9 @@ class _KlineChartState extends State<KlineChart> {
         if (mounted) setState(() => _wheelSelected = idx);
         if (idx >= 0) MetalSfx.tick();
       }
-      if (dist >= _wheelExitRadius && idx >= 0) {
+      // 进入扇区环即触发（手指从中心往外滑，越过触发半径即执行对应功能），
+      // 不再要求滑出轮盘外圈 —— 「移到设置上就打开设置」。
+      if (dist >= _wheelTriggerRadius && idx >= 0) {
         _triggerWheelAction(WheelAction.values[idx]);
       }
       return;
@@ -3371,11 +3378,12 @@ class _KlineChartState extends State<KlineChart> {
   /// 滑出扇区：确定动作、播放确认音、隐藏轮盘、按需初始化功能。
   void _triggerWheelAction(WheelAction action) {
     MetalSfx.confirm();
-    // 一次性动作：重置 / 退至首根 / 进至末根 / 设置，执行后立即关闭轮盘。
+    // 一次性动作：重置 / 退至首根 / 进至末根 / 设置 / 播放暂停，执行后立即关闭轮盘。
     if (action == WheelAction.resetView ||
         action == WheelAction.restartFirst ||
         action == WheelAction.runToEnd ||
-        action == WheelAction.openSettings) {
+        action == WheelAction.openSettings ||
+        action == WheelAction.togglePlay) {
       switch (action) {
         case WheelAction.resetView:
           _resetViewport();
@@ -3385,6 +3393,8 @@ class _KlineChartState extends State<KlineChart> {
           widget.onWheelRunToEnd?.call();
         case WheelAction.openSettings:
           widget.onWheelSettings?.call();
+        case WheelAction.togglePlay:
+          widget.onWheelTogglePlay?.call();
         default:
           break;
       }
@@ -3459,6 +3469,7 @@ class _KlineChartState extends State<KlineChart> {
       case WheelAction.restartFirst:
       case WheelAction.runToEnd:
       case WheelAction.openSettings:
+      case WheelAction.togglePlay:
         // 一次性动作在 _triggerWheelAction 已执行，不进入操作阶段。
         break;
     }

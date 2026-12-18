@@ -1494,6 +1494,23 @@ class _KlineHomePageState extends State<KlineHomePage>
     );
   }
 
+  /// 播放中的暂停按钮（安卓交互：播放并入轮盘后，图上只留一个暂停入口）。
+  Widget _buildPlayPauseFab() {
+    return Material(
+      color: AppPalette.accent,
+      borderRadius: BorderRadius.circular(28),
+      elevation: 6,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(28),
+        onTap: _pausePlay,
+        child: const Padding(
+          padding: EdgeInsets.all(14),
+          child: Icon(Icons.pause, color: Colors.white, size: 28),
+        ),
+      ),
+    );
+  }
+
   int get _visibleCount => _stepIdx < 0 ? 0 : math.min(_stepIdx + 1, _allBars.length);
   List<KlineBar> get _visibleBars =>
       _visibleCount <= 0 ? const [] : _allBars.sublist(0, _visibleCount);
@@ -5253,6 +5270,13 @@ class _KlineHomePageState extends State<KlineHomePage>
             ),
           if (_runningToEnd || _playing)
             _buildLongOpBanner(top: legendTop + legendH + 48),
+          // 播放已并入轮盘：播放中在 K 线图区域显示暂停按钮，点按即停。
+          if (_playing && !_mlSession.isActive)
+            Positioned(
+              right: 14,
+              bottom: 18,
+              child: _buildPlayPauseFab(),
+            ),
           if (_libHalt) _buildLibHaltOverlay(),
           // 步退至首/进至末/设置已集成进长按轮盘，移除原延展栏按钮。
         ],
@@ -7235,6 +7259,10 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
           ? null
           : () => unawaited(_runToEnd()),
       onWheelSettings: _openAndroidSettings,
+      // 安卓轮盘「播放/暂停」扇区：切换播放（播放中经图上暂停按钮停）。
+      onWheelTogglePlay: !_hasSession || _marketInputLocked
+          ? null
+          : (_busy && !_playing ? null : _togglePlay),
       // 回测买卖点/高亮/聚焦只挂在主窗：其余窗只负责显示该层结构，
       // 否则同一批标记会在 N 个窗里各画一遍。
       strategySignals: primary && _backtestPanelOpen

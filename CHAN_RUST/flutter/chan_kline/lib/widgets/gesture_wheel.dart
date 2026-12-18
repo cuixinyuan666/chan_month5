@@ -9,17 +9,18 @@ import '../theme/app_palette.dart';
 enum WheelAction {
   verticalZoom, // 上：竖向缩放
   crosshairInfo, // 右上：十字线+信息窗
-  crosshairOnly, // 右下：十字线定位
-  historyMove, // 右：向后移动(Ctrl冻结)
-  resetView, // 下偏右：重置视图
-  restartFirst, // 下偏左：步退至第一根
+  crosshairOnly, // 右偏上：十字线定位
+  historyMove, // 右偏下：向后移动(Ctrl冻结)
+  togglePlay, // 右下：播放/暂停
+  resetView, // 下：重置视图
+  restartFirst, // 左下：退至首根
   horizontalZoom, // 左下：横向缩放
-  runToEnd, // 左：步进至最后一根
+  runToEnd, // 左：进至末根
   openSettings, // 左上：设置
 }
 
-/// 扇区数量（9 等分，每 40°）。
-const int kWheelSectorCount = 9;
+/// 扇区数量（10 等分，每 36°）。
+const int kWheelSectorCount = 10;
 
 /// 长按中间区弹出的金属质感轮盘：仅负责绘制与扇区几何，手势由外部驱动。
 class GestureWheel extends StatelessWidget {
@@ -38,17 +39,18 @@ class GestureWheel extends StatelessWidget {
 
   final double radius;
 
-  /// 9 扇区中心角（度，从上方 270° 顺时针每 40°）。顺序即 [WheelAction] index。
+  /// 10 扇区中心角（度，从上方 270° 顺时针每 36°）。顺序即 [WheelAction] index。
   static const List<double> sectorAngles = [
-    270, 310, 350, 30, 70, 110, 150, 190, 230,
+    270, 306, 342, 18, 54, 90, 126, 162, 198, 234,
   ];
 
-  /// 扇区文案（精简，9 扇区空间有限）。
+  /// 扇区文案（精简，10 扇区空间有限）。
   static const List<String> sectorLabels = [
     '竖向缩放',
     '十字线\n信息窗',
     '十字线',
     '向后移动',
+    '播放/\n暂停',
     '重置视图',
     '退至首根',
     '横向缩放',
@@ -60,7 +62,7 @@ class GestureWheel extends StatelessWidget {
   static int indexFromAngle(double angleDeg) {
     var a = angleDeg % 360;
     if (a < 0) a += 360;
-    // 找与哪个扇区中心角最近（圆周距离），且在 ±20° 内（9 扇区每 40°）。
+    // 找与哪个扇区中心角最近（圆周距离），且在 ±18° 内（10 扇区每 36°）。
     var best = -1;
     var bestDiff = 999.0;
     for (var i = 0; i < sectorAngles.length; i++) {
@@ -71,7 +73,7 @@ class GestureWheel extends StatelessWidget {
         best = i;
       }
     }
-    return bestDiff <= 20 ? best : -1;
+    return bestDiff <= 18 ? best : -1;
   }
 
   @override
@@ -210,12 +212,12 @@ class _WheelPainter extends CustomPainter {
       Paint()..shader = grad.createShader(Rect.fromCircle(center: c, radius: radius)),
     );
 
-    // 扇区分隔线（9 条，每 40°）
+    // 扇区分隔线（10 条，每 36°）
     final sep = Paint()
       ..color = Colors.white.withValues(alpha: 0.22)
       ..strokeWidth = 1.5;
     for (var i = 0; i < kWheelSectorCount; i++) {
-      final a = (GestureWheel.sectorAngles[i] + 20) * math.pi / 180;
+      final a = (GestureWheel.sectorAngles[i] + 18) * math.pi / 180;
       canvas.drawLine(
         c,
         c + Offset(math.cos(a), math.sin(a)) * radius,
@@ -225,14 +227,14 @@ class _WheelPainter extends CustomPainter {
 
     // 选中扇区高亮
     if (selectedIndex >= 0 && selectedIndex < kWheelSectorCount) {
-      final start = GestureWheel.sectorAngles[selectedIndex] - 20;
+      final start = GestureWheel.sectorAngles[selectedIndex] - 18;
       final sweep = Paint()
         ..color = AppPalette.accent.withValues(alpha: 0.32)
         ..style = PaintingStyle.fill;
       canvas.drawArc(
         Rect.fromCircle(center: c, radius: radius - 2),
         start * math.pi / 180,
-        40 * math.pi / 180,
+        36 * math.pi / 180,
         true,
         sweep,
       );
