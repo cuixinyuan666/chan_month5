@@ -617,7 +617,9 @@ class _KlineChartState extends State<KlineChart> {
   WheelAction? _wheelAction;
   /// 手指回到中心区 = 取消轮盘（本次长按不再触发任何扇区）。
   bool _wheelCancelled = false;
-  /// 回中心判定半径。
+  /// 手指是否已离开过中心区：必须先离开再回来才算取消（避免向外滑动起点误判）。
+  bool _wheelLeftCenter = false;
+  /// 回中心判定半径（进入/离开中心区共用）。
   static const double _wheelCancelRadius = 45;
   /// 轮盘触发时的 plot 几何（供竖向缩放/十字线用）。
   double _wheelPlotTop = 0;
@@ -3289,6 +3291,7 @@ class _KlineChartState extends State<KlineChart> {
           _wheelSelected = -1;
           _wheelAction = null;
           _wheelCancelled = false;
+          _wheelLeftCenter = false;
           _wheelLastPos = d.localPosition;
           _wheelPlotTop = _zonePlotTop;
           _wheelContentBottom = _zoneContentBottom;
@@ -3336,16 +3339,20 @@ class _KlineChartState extends State<KlineChart> {
       final dy = pos.dy - _wheelCenter.dy;
       final dist = math.sqrt(dx * dx + dy * dy);
       final angleDeg = math.atan2(dy, dx) * 180 / math.pi;
-      // 手指回到中心区 = 撤回/取消本次轮盘操作。
-      if (dist < _wheelCancelRadius) {
-        if (!_wheelCancelled) {
-          _wheelCancelled = true;
-          if (mounted) setState(() => _wheelSelected = -1);
-        }
+      // 离开中心区（>45px）：标记"已离开"，正常判扇区高亮。
+      // 回到中心区（<45px）且此前离开过：撤回/取消。
+      if (dist >= _wheelCancelRadius) {
+        _wheelLeftCenter = true;
+      } else if (_wheelLeftCenter && !_wheelCancelled) {
+        // 离开过中心后又回到中心 = 取消本次轮盘。
+        _wheelCancelled = true;
+        if (mounted) setState(() => _wheelSelected = -1);
         return;
       }
       // 已取消：本次长按不再响应任何扇区，抬手即消失。
       if (_wheelCancelled) return;
+      // 尚未离开中心（滑动起点）：忽略，不判扇区也不取消。
+      if (!_wheelLeftCenter) return;
       final idx = GestureWheel.indexFromAngle(angleDeg);
       if (idx != _wheelSelected) {
         if (mounted) setState(() => _wheelSelected = idx);
