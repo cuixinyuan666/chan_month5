@@ -4678,10 +4678,9 @@ class _KlineChartState extends State<KlineChart> {
               ),
             if (widget.interactive && _mainIndicatorReadoutExpanded)
               Positioned(
-                // 安卓交互（单图 mobileLayout 或分窗 tapFlashEnabled）：紧凑留白，
-                // 让单行横滚的指标名尽量占满格宽；分窗 mobileLayout 恒 false，
-                // 若走桌面 76/216 会把窄格子里的文字挤出 → 必须一并算进来。
-                left: (widget.mobileLayout || widget.tapFlashEnabled) ? 44 : 76,
+                // 安卓交互（单图/分窗）：左侧控制行（两个 30px 按钮 + 1px 竖线 ≈ 61px），
+                // chip 必须从其右侧 66px 起，否则 < 按钮与 K0 文字重叠。
+                left: (widget.mobileLayout || widget.tapFlashEnabled) ? 66 : 76,
                 top: overlayTop,
                 right: (widget.mobileLayout || widget.tapFlashEnabled) ? 8 : 216,
                 child: Builder(
@@ -4759,9 +4758,9 @@ class _KlineChartState extends State<KlineChart> {
                         opacity: widget.indicatorsEnabled ? 1 : 0.35,
                         child: Padding(
                           padding: EdgeInsets.only(
-                            // 避开左侧副图收纳钮（left:4 宽约 40）；紧凑 44 足够。
+                            // 避开左侧副图控制行（两个按钮 + 竖线 ≈ 61px），66 起不重叠。
                             left: (widget.mobileLayout || widget.tapFlashEnabled)
-                                ? 44
+                                ? 66
                                 : 72,
                           ),
                           child: IndicatorPickerChip(
