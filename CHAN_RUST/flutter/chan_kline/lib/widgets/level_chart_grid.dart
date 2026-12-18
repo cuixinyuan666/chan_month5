@@ -277,8 +277,9 @@ class _LevelChartGridState extends State<LevelChartGrid> {
 }
 
 /// 可拖拽把手：[vertical]=true 为竖线（沿 X 拖，改列宽），false 为横线（沿 Y 拖，改行高）。
-/// 中间胶囊是视觉，整条 12px 命中区可拖（behavior: opaque）。
-class _DragHandle extends StatelessWidget {
+/// 样式复刻主图/副图分隔把手：44×22 胶囊、圆角 11、Icons.drag_handle、
+/// 常态 Opacity 0.42、拖动中 accent 高亮（见 kline_chart.dart 的 _onSplit 把手）。
+class _DragHandle extends StatefulWidget {
   const _DragHandle({
     required this.vertical,
     required this.onPanUpdate,
@@ -290,21 +291,68 @@ class _DragHandle extends StatelessWidget {
   final GestureDragEndCallback onPanEnd;
 
   @override
+  State<_DragHandle> createState() => _DragHandleState();
+}
+
+class _DragHandleState extends State<_DragHandle> {
+  bool _dragging = false;
+
+  @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      width: vertical ? 12 : null,
-      height: vertical ? null : 12,
-      child: Center(
+    // 复刻主图/副图把手：横条 44×22，竖条旋转 90°（22×44），圆角 11。
+    const capsuleW = 44.0;
+    const capsuleH = 22.0;
+    return Center(
+      child: Opacity(
+        opacity: 0.42,
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onPanUpdate: onPanUpdate,
-          onPanEnd: onPanEnd,
-          child: Container(
-            width: vertical ? 6 : 30,
-            height: vertical ? 30 : 6,
-            decoration: BoxDecoration(
-              color: AppPalette.rgb(0x77FFFFFF),
-              borderRadius: BorderRadius.circular(3),
+          onPanUpdate: (d) {
+            if (!_dragging) setState(() => _dragging = true);
+            widget.onPanUpdate(d);
+          },
+          onPanEnd: (d) {
+            if (_dragging) setState(() => _dragging = false);
+            widget.onPanEnd(d);
+          },
+          child: MouseRegion(
+            cursor: widget.vertical
+                ? SystemMouseCursors.resizeLeftRight
+                : SystemMouseCursors.resizeUpDown,
+            child: Container(
+              width: widget.vertical ? capsuleH : capsuleW,
+              height: widget.vertical ? capsuleW : capsuleH,
+              decoration: BoxDecoration(
+                color: _dragging
+                    ? AppPalette.accent.withValues(alpha: 0.33)
+                    : AppPalette.canvasBg.withValues(alpha: 0.2),
+                border: Border.all(
+                  color: _dragging
+                      ? AppPalette.accent.withValues(alpha: 0.4)
+                      : AppPalette.border,
+                ),
+                borderRadius: BorderRadius.circular(11),
+              ),
+              child: Center(
+                child: widget.vertical
+                    ? Transform.rotate(
+                        angle: 1.5707963267948966, // 90°
+                        child: Icon(
+                          Icons.drag_handle,
+                          size: 16,
+                          color: _dragging
+                              ? AppPalette.accent
+                              : AppPalette.textMuted,
+                        ),
+                      )
+                    : Icon(
+                        Icons.drag_handle,
+                        size: 16,
+                        color: _dragging
+                            ? AppPalette.accent
+                            : AppPalette.textMuted,
+                      ),
+              ),
             ),
           ),
         ),

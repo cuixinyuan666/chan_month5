@@ -1101,7 +1101,9 @@ class _KlineChartState extends State<KlineChart> {
       _levelSubs.isNotEmpty || widget.forceSubPane;
 
   double _resolveMainPlotTop(BuildContext context) {
-    if (!widget.mobileLayout) return KlineViewport.padT;
+    // 用 tapFlashEnabled（安卓交互模式，含分窗）而非 mobileLayout：
+    // 分窗时 mobileLayout 被强制 false，但仍是安卓交互，需预留 chip 空间。
+    if (!widget.tapFlashEnabled) return KlineViewport.padT;
     final safeTop = MediaQuery.paddingOf(context).top;
     final chipExtra = _mainIndicatorReadoutExpanded ? _mainChipBarHeight : 0.0;
     return safeTop +
@@ -4440,7 +4442,9 @@ class _KlineChartState extends State<KlineChart> {
             );
 
         final chartSize = Size(w, mainH + volH);
-        final overlayTop = widget.mobileLayout
+        // 与 _resolveMainPlotTop 同一口径：安卓交互（含分窗）取安全区，
+        // 否则分窗 mobileLayout=false 会让 chip 贴顶、与绘图区预留错位。
+        final overlayTop = (widget.mobileLayout || widget.tapFlashEnabled)
             ? MediaQuery.paddingOf(context).top
             : 0.0;
         final tree = Stack(
@@ -4674,10 +4678,12 @@ class _KlineChartState extends State<KlineChart> {
               ),
             if (widget.interactive && _mainIndicatorReadoutExpanded)
               Positioned(
-                left: widget.mobileLayout ? 72 : 76,
+                // 安卓交互（单图 mobileLayout 或分窗 tapFlashEnabled）：紧凑留白，
+                // 让单行横滚的指标名尽量占满格宽；分窗 mobileLayout 恒 false，
+                // 若走桌面 76/216 会把窄格子里的文字挤出 → 必须一并算进来。
+                left: (widget.mobileLayout || widget.tapFlashEnabled) ? 44 : 76,
                 top: overlayTop,
-                // 右侧 76px 让给图例钮（指标勾得很多时不撞车）
-                right: widget.mobileLayout ? 128 : 216,
+                right: (widget.mobileLayout || widget.tapFlashEnabled) ? 8 : 216,
                 child: Builder(
                   key: _mainChipBarKey,
                   builder: (_) {
@@ -4689,8 +4695,8 @@ class _KlineChartState extends State<KlineChart> {
                         opacity: widget.indicatorsEnabled ? 1 : 0.35,
                         child: IndicatorPickerChip(
                           entries: _mainChipEntries(),
-                          maxWidth: widget.mobileLayout
-                              ? math.max(80.0, w - 80)
+                          maxWidth: (widget.mobileLayout || widget.tapFlashEnabled)
+                              ? math.max(80.0, w - 52)
                               : math.max(120.0, w - 220),
                           maxHeight: KlineViewport.mainIndicatorChipMaxBand,
                           horizontalScroll: widget.tapFlashEnabled,
@@ -4740,7 +4746,8 @@ class _KlineChartState extends State<KlineChart> {
                         overlayTop + 4,
                         mainH - KlineViewport.subIndicatorEntryBand,
                       ),
-                right: 30,
+                // 安卓交互（含分窗）右缘收紧到 8，尽量占满格宽；桌面保留 30。
+                right: (widget.mobileLayout || widget.tapFlashEnabled) ? 8 : 30,
                 child: Builder(
                   key: _subChipBarKey,
                   builder: (_) {
@@ -4752,12 +4759,15 @@ class _KlineChartState extends State<KlineChart> {
                         opacity: widget.indicatorsEnabled ? 1 : 0.35,
                         child: Padding(
                           padding: EdgeInsets.only(
-                            left: widget.mobileLayout ? 68 : 72,
+                            // 避开左侧副图收纳钮（left:4 宽约 40）；紧凑 44 足够。
+                            left: (widget.mobileLayout || widget.tapFlashEnabled)
+                                ? 44
+                                : 72,
                           ),
                           child: IndicatorPickerChip(
                             entries: _subChipEntries(),
-                            maxWidth: widget.mobileLayout
-                                ? math.max(80.0, w - 80)
+                            maxWidth: (widget.mobileLayout || widget.tapFlashEnabled)
+                                ? math.max(80.0, w - 56)
                                 : math.max(120.0, w - 220),
                             maxHeight: KlineViewport.subIndicatorChipMaxBand,
                             horizontalScroll: widget.tapFlashEnabled,
