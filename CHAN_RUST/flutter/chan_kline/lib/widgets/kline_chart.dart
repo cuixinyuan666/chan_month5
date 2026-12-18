@@ -1101,14 +1101,12 @@ class _KlineChartState extends State<KlineChart> {
       _levelSubs.isNotEmpty || widget.forceSubPane;
 
   double _resolveMainPlotTop(BuildContext context) {
-    // 用 tapFlashEnabled（安卓交互模式，含分窗）而非 mobileLayout：
-    // 分窗时 mobileLayout 被强制 false，但仍是安卓交互，需预留 chip 空间。
+    // 桌面：原有顶留白。
     if (!widget.tapFlashEnabled) return KlineViewport.padT;
-    final safeTop = MediaQuery.paddingOf(context).top;
+    // 安卓交互（含分窗）：外层 _buildAndroidShell 已把图表区贴到顶栏 Legend 下沿，
+    // 此处不再叠加安全区，避免指标名称行与 Legend 之间出现大空隙；仅预留 chip 行高度。
     final chipExtra = _mainIndicatorReadoutExpanded ? _mainChipBarHeight : 0.0;
-    return safeTop +
-        KlineViewport.mainIndicatorToggleBand +
-        chipExtra;
+    return KlineViewport.mainIndicatorToggleBand + chipExtra;
   }
 
   /// 选择集增删后同步静音集：新勾选项默认打开绘制（不再自动 muted）。
@@ -4442,11 +4440,9 @@ class _KlineChartState extends State<KlineChart> {
             );
 
         final chartSize = Size(w, mainH + volH);
-        // 与 _resolveMainPlotTop 同一口径：安卓交互（含分窗）取安全区，
-        // 否则分窗 mobileLayout=false 会让 chip 贴顶、与绘图区预留错位。
-        final overlayTop = (widget.mobileLayout || widget.tapFlashEnabled)
-            ? MediaQuery.paddingOf(context).top
-            : 0.0;
+        // 与 _resolveMainPlotTop 同一口径：安卓交互（含分窗）不再叠加安全区，
+        // 外层图表区已贴顶栏 Legend 下沿，指标名行紧贴 Legend 不留空隙。
+        final overlayTop = 0.0;
         final tree = Stack(
           clipBehavior: Clip.hardEdge,
           children: [
