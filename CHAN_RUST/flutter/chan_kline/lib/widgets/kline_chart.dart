@@ -3064,11 +3064,14 @@ class _KlineChartState extends State<KlineChart> {
   }
 
   /// 左/中/右三等分热区
+  // 安卓交互模式：左/右步进点击区各占 1/6（桌面仍 1/3），中间播放/暂停区放大。
+  double get _zoneEdgeFrac => widget.tapFlashEnabled ? 1 / 6 : 1 / 3;
+
   int _hotZone(Offset local) {
     final w = math.max(1.0, _chartSize.width);
     final t = local.dx / w;
-    if (t < 1 / 3) return 0;
-    if (t < 2 / 3) return 1;
+    if (t < _zoneEdgeFrac) return 0;
+    if (t < 1 - _zoneEdgeFrac) return 1;
     return 2;
   }
 
@@ -4683,7 +4686,7 @@ class _KlineChartState extends State<KlineChart> {
                               ? math.max(80.0, w - 80)
                               : math.max(120.0, w - 220),
                           maxHeight: KlineViewport.mainIndicatorChipMaxBand,
-                          horizontalScroll: widget.mobileLayout,
+                          horizontalScroll: widget.tapFlashEnabled,
                           showEmptyPlaceholder: widget.displayLevel == null,
                         ),
                       ),
@@ -4750,7 +4753,7 @@ class _KlineChartState extends State<KlineChart> {
                                 ? math.max(80.0, w - 80)
                                 : math.max(120.0, w - 220),
                             maxHeight: KlineViewport.subIndicatorChipMaxBand,
-                            horizontalScroll: widget.mobileLayout,
+                            horizontalScroll: widget.tapFlashEnabled,
                             showEmptyPlaceholder: widget.displayLevel == null,
                           ),
                         ),
@@ -4783,7 +4786,9 @@ class _KlineChartState extends State<KlineChart> {
                   child: Row(
                     children: List.generate(3, (z) {
                       final active = _feedbackZone == z;
+                      // flex 与 _hotZone 一致：安卓 1:4:1（中区放大）。
                       return Expanded(
+                        flex: widget.tapFlashEnabled && z == 1 ? 4 : 1,
                         child: AnimatedContainer(
                           duration: const Duration(milliseconds: 90),
                           color: active

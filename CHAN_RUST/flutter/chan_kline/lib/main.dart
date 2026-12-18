@@ -194,7 +194,8 @@ Future<void> main() async {
     return;
   }
   if (Platform.isAndroid) {
-    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    // 完全全屏：隐藏状态栏（时间/电量）与导航栏，仅从边缘滑动临时唤出。
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     SystemChrome.setSystemUIOverlayStyle(
       SystemUiOverlayStyle(
         statusBarColor: AppPalette.rgb(0x00000000),
