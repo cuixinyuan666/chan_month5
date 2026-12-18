@@ -4631,7 +4631,8 @@ class _KlineChartState extends State<KlineChart> {
               ),
             // 滚轮缩放方向标志：分窗/画板由顶栏胶囊承载（见 main.dart），
             // 单图（sync=null）在内部右上角兜底显示；滚轮时亮出、2.4 秒后回落。
-            if (widget.interactive && widget.sync == null)
+            // 安卓交互模式：缩放方向由手势直接切换，不显示此胶囊。
+            if (widget.interactive && widget.sync == null && !widget.mobileLayout)
               Positioned(
                 right: widget.mobileLayout ? 88 : 176,
                 top: overlayTop,
