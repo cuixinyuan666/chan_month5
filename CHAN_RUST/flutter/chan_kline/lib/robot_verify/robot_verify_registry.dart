@@ -4,6 +4,7 @@ import 'suites/baidu_embed_20261218.dart';
 import 'suites/eastmoney_20261218.dart';
 import 'suites/holder_num_20261218.dart';
 import 'suites/tv_rating_20261218.dart';
+import 'suites/subwindow_step_candle_20261218.dart';
 import 'suites/baidu_panel_20261217.dart';
 import 'suites/margin_20261217.dart';
 import 'suites/billboard_20261217.dart';
@@ -149,6 +150,11 @@ Future<List<RobotVerifyPhase>> runRobotVerifySuitePhases({
       );
     case kTvRating20261218SuiteId:
       return runTvRating20261218Phases(
+        klineRoot: klineRoot,
+        skipFlutterTest: skipFlutterTest,
+      );
+    case kSubwindowStepCandle20261218SuiteId:
+      return runSubwindowStepCandle20261218Phases(
         klineRoot: klineRoot,
         skipFlutterTest: skipFlutterTest,
       );

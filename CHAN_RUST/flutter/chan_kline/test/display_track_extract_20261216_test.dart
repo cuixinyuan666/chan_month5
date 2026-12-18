@@ -42,12 +42,13 @@ int _fnv1a32(List<int> bytes) {
 }
 
 /// 用公共入口 DisplayTrackComputer 重放「默认 002269 日线 70 步 × 单图/分窗 × 5 层」，
-/// 与抽取前（旧 painter 私有逻辑）落盘快照逐字节等价（2026-12-17 重新定基）：
-/// 首分型前分型对比统一改按合并框边界、去掉真包络，
-/// 默认 002269 首分型由 BOTTOM@5[3..4] 变为 TOP@3[0..2] → 后续触点随口径变化；
-/// FNV-1a 32 = 2747396583（bytes = 318667）。（旧真包络基线：2322327508 / 304356）
+/// 落盘快照做逐字节回归锁。
+/// - 2026-12-17 步骤 A 定基：FNV-1a 32 = 2747396583（bytes = 318667）。
+/// - 2026-12-18 子窗口步进蜡烛修复后重新定基：子窗口 `segAsOf==null` 与十字线停在
+///   末根同源走 `asOfLevelVirtualK1Bars`（K2 首单元 0..5，不再误用引擎 0..11），
+///   仅分窗快照变化；FNV-1a 32 = 753777119（bytes = 318708）。
 void main() {
-  test('步骤 A：公共展示轨入口默认数据全量快照与旧逻辑逐字节一致', () async {
+  test('步骤 A：公共展示轨入口默认数据全量快照（2026-12-18 子窗口步进修复后定基）', () async {
     ChanBridge.instance.ensureInitialized();
     final repo = RobotVerifyPaths.resolveRepoRoot(
       klineRoot: Directory.current.path,
@@ -99,7 +100,7 @@ void main() {
     }
     expect(records.length, 700);
     final bytes = utf8.encode(jsonEncode(records));
-    expect(bytes.length, 318667);
-    expect(_fnv1a32(bytes), 2747396583);
+    expect(bytes.length, 318708);
+    expect(_fnv1a32(bytes), 753777119);
   });
 }
