@@ -7287,6 +7287,8 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
       onStrategySignalTap: primary ? _onChartStrategySignalTap : null,
       // 分窗固定走桌面布局：安卓交互壳层（顶部手势/浮动按钮）只应出现在单图。
       mobileLayout: split ? false : _useAndroidInteraction,
+      // 点击热区闪光与布局无关：安卓交互模式下单图/分窗都闪。
+      tapFlashEnabled: _useAndroidInteraction,
       // tooltip 停靠面板只有一块，但每个窗都要能往里写：
       // 鼠标跨到哪个窗，信息就换成那个窗所在层级的内容。
       tooltipBridge: _tooltipBridge,

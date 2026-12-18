@@ -241,6 +241,7 @@ class KlineChart extends StatefulWidget {
     this.focusBarEpoch = 0,
     this.onStrategySignalTap,
     this.mobileLayout = false,
+    this.tapFlashEnabled = false,
     this.tooltipBridge,
     this.dockTooltipPanel = false,
     this.interactive = true,
@@ -428,6 +429,8 @@ class KlineChart extends StatefulWidget {
   final ValueChanged<SignalEvent>? onStrategySignalTap;
   /// 手机布局：指标 chip 全宽、不预留桌面窗控区
   final bool mobileLayout;
+  /// 点击热区闪光是否开启（安卓交互模式，含分窗；与布局无关）。
+  final bool tapFlashEnabled;
 
   /// 十字线 tooltip 桥：向父布局广播「是否显示 + 当前行」，供停靠为左侧子窗口。
   /// 为 null 时 tooltip 仍按原悬浮态绘制（移动端/未停靠）。
@@ -3051,7 +3054,7 @@ class _KlineChartState extends State<KlineChart> {
 
   /// 安卓交互：整块 1/3 竖条一闪而过（触发实际动作时调用），随后恢复。
   void _flashZone(int zone) {
-    if (!widget.mobileLayout) return;
+    if (!widget.tapFlashEnabled) return;
     _tapFlashTimer?.cancel();
     setState(() => _tapFlashZone = zone);
     _tapFlashTimer = Timer(const Duration(milliseconds: 120), () {
@@ -4734,7 +4737,7 @@ class _KlineChartState extends State<KlineChart> {
               ),
             _buildIndicatorPickerOverlay(),
             // 安卓交互：点击热区一闪而过（不拦截手势）。与 _hotZone 同为三等分。
-            if (widget.mobileLayout && _tapFlashZone != null)
+            if (widget.tapFlashEnabled && _tapFlashZone != null)
               Positioned.fill(
                 child: IgnorePointer(
                   child: Row(
