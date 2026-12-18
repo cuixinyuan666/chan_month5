@@ -21,6 +21,7 @@ class LevelChartGrid extends StatelessWidget {
     this.showBadge = true,
     this.verticalStack = false,
     this.stackPaneHeight = 320,
+    this.k0Boost = 0,
   });
 
   /// 窗口数量（会收敛为合法偶数档）。
@@ -58,6 +59,15 @@ class LevelChartGrid extends StatelessWidget {
   /// [verticalStack] 时每格高度。
   final double stackPaneHeight;
 
+  /// K0 占比档位：0 均等 / 1 K0约1/2 / 2 K0约2/3（安卓分窗循环调节）。
+  final int k0Boost;
+
+  /// 首窗(K0)的 flex 权重，其余窗为 1。
+  int _slotFlex(int slot) {
+    if (slot != 0 || k0Boost <= 0) return 1;
+    return k0Boost == 1 ? 3 : 6;
+  }
+
   @override
   Widget build(BuildContext context) {
     if (verticalStack) return _buildVerticalStack(context);
@@ -76,6 +86,8 @@ class LevelChartGrid extends StatelessWidget {
         final topRightPane = r == 0 && c == grid.cols - 1;
         cells.add(
           Expanded(
+            // 宫格：同一行内 K0 那格按 k0Boost 放大。
+            flex: r == 0 ? _slotFlex(slot) : 1,
             child: _PaneChrome(
               level: level,
               label: badgeTextBuilder?.call(slot, level),
@@ -92,6 +104,8 @@ class LevelChartGrid extends StatelessWidget {
       }
       rows.add(
         Expanded(
+          // 宫格：含 K0 的第一行整体按 k0Boost 放大。
+          flex: r == 0 ? (k0Boost == 0 ? 1 : (k0Boost == 1 ? 3 : 6)) : 1,
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: cells,
@@ -119,6 +133,7 @@ class LevelChartGrid extends StatelessWidget {
       final available = level == 0 || level < maxKn;
       panes.add(
         Expanded(
+          flex: _slotFlex(slot),
           child: _PaneChrome(
             level: level,
             label: badgeTextBuilder?.call(slot, level),

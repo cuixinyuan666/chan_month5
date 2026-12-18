@@ -34,6 +34,11 @@ abstract final class LevelWindowSettingsStore {
   /// 分窗显示方式（三选一，落盘）。
   static String get layoutMode => _layoutMode;
 
+  // 安卓分窗：K0 占比档位（0=均等 / 1=K0约1/2 / 2=K0约2/3），循环切换。
+  static int _k0Boost = 0;
+  static int get k0Boost => _k0Boost;
+  static int nextK0Boost() => (_k0Boost + 1) % 3;
+
   static bool get enabled => _enabled;
 
   /// 四档合并口径（设置面板唯一控件读这份）。
@@ -66,6 +71,10 @@ abstract final class LevelWindowSettingsStore {
       _layoutMode = rawLayout is String && layoutModes.contains(rawLayout)
           ? rawLayout
           : layoutGrid;
+      final rawBoost = obj['k0_boost'];
+      _k0Boost = rawBoost is int && rawBoost >= 0 && rawBoost <= 2
+          ? rawBoost
+          : 0;
       // 新键优先；老设置文件只有旧两键时按它们推导（early_dynamic_unit=false → 关闭档）。
       final rawUnit = obj['pre_first_fractal_unit_mode'];
       _unitMode = rawUnit is String
@@ -107,11 +116,15 @@ abstract final class LevelWindowSettingsStore {
     int? count,
     List<int>? slots,
     String? layoutMode,
+    int? k0Boost,
   }) async {
     if (enabled != null) _enabled = enabled;
     if (unitMode != null) _unitMode = unitMode;
     if (layoutMode != null && layoutModes.contains(layoutMode)) {
       _layoutMode = layoutMode;
+    }
+    if (k0Boost != null && k0Boost >= 0 && k0Boost <= 2) {
+      _k0Boost = k0Boost;
     }
     if (count != null) _count = normalizeLevelWindowCount(count);
     if (slots != null) {
@@ -126,6 +139,7 @@ abstract final class LevelWindowSettingsStore {
         const JsonEncoder.withIndent('  ').convert(<String, dynamic>{
           'enabled': _enabled,
           'layout_mode': _layoutMode,
+          'k0_boost': _k0Boost,
           // 新键是权威；旧两键继续双写，保证旧版 App / 外部读盘脚本可回滚。
           'pre_first_fractal_unit_mode': _unitMode.storageValue,
           'early_dynamic_unit': _unitMode.earlyDynamicUnit,

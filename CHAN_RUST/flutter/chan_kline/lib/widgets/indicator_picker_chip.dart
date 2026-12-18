@@ -113,6 +113,8 @@ class _IndicatorPickerChipState extends State<IndicatorPickerChip> {
       scrollDirection: Axis.horizontal,
       child: Row(
         mainAxisSize: MainAxisSize.min,
+        // 各指标名称上对齐，避免带/不带读数时基线参差。
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           for (var i = 0; i < entries.length; i++) ...[
             if (i > 0) _separator(entries[i], entries[i - 1]),
@@ -125,7 +127,7 @@ class _IndicatorPickerChipState extends State<IndicatorPickerChip> {
 
   Widget _wrapList(List<IndicatorChipEntry> entries) {
     return Wrap(
-      crossAxisAlignment: WrapCrossAlignment.center,
+      crossAxisAlignment: WrapCrossAlignment.start,
       spacing: 0,
       runSpacing: 2,
       children: [

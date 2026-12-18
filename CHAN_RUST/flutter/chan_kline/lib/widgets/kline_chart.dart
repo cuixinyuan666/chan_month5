@@ -3134,7 +3134,8 @@ class _KlineChartState extends State<KlineChart> {
       final now = DateTime.now();
       final last = _lastMiddleTapAt;
       final lastPos = _lastMiddleTapPos;
-      if (last != null &&
+      if (!widget.tapFlashEnabled &&
+          last != null &&
           lastPos != null &&
           now.difference(last).inMilliseconds <= _doubleTapMs &&
           (local - lastPos).distance < 48) {
@@ -3191,7 +3192,8 @@ class _KlineChartState extends State<KlineChart> {
     final now = DateTime.now();
     final last = _lastMiddleTapAt;
     final lastPos = _lastMiddleTapPos;
-    if (last != null &&
+    if (!widget.tapFlashEnabled &&
+        last != null &&
         lastPos != null &&
         now.difference(last).inMilliseconds <= _doubleTapMs &&
         (local - lastPos).distance < 48) {
@@ -3223,6 +3225,11 @@ class _KlineChartState extends State<KlineChart> {
     if (_crosshairEnabled) return;
     if (widget.bars.isEmpty && _hotZone(d.localPosition) != 1) return;
     _longPressZone = _hotZone(d.localPosition);
+    // 安卓交互模式：中区长按动作取消（原重新加载），为后续新逻辑腾位；桌面保留。
+    if (widget.tapFlashEnabled && _longPressZone == 1) {
+      _longPressZone = null;
+      return;
+    }
     // 安卓交互：左右长按期间持续显示对应区反馈。
     if (widget.tapFlashEnabled &&
         (_longPressZone == 0 || _longPressZone == 2)) {
