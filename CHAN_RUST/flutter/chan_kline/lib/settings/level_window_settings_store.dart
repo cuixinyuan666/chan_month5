@@ -34,10 +34,32 @@ abstract final class LevelWindowSettingsStore {
   /// 分窗显示方式（三选一，落盘）。
   static String get layoutMode => _layoutMode;
 
-  // 安卓分窗：K0 占比档位（0=均等 / 1=K0约1/2 / 2=K0约2/3），循环切换。
-  static int _k0Boost = 0;
-  static int get k0Boost => _k0Boost;
-  static int nextK0Boost() => (_k0Boost + 1) % 3;
+  // 安卓分窗：可拖拽分隔条的各窗 flex 比例（连续值，落盘）。
+  // - stackFlex：竖排 N 格的高度权重
+  // - rowFlex：宫格上下两行的高度权重（长度 2）
+  // - colFlexTop / colFlexBottom：宫格上排/下排各列的宽度权重（每行独立）
+  // 默认值全 1（均等）；长度不符或含非法值时回落到均等，避免坏态。
+  static List<double> _stackFlex = <double>[];
+  static List<double> _rowFlex = <double>[1, 1];
+  static List<double> _colFlexTop = <double>[];
+  static List<double> _colFlexBottom = <double>[];
+
+  static const double minPaneFlex = 0.3;
+
+  /// 按期望长度返回一份安全副本：长度不符/含非法值 → 全 1。
+  static List<double> _fitFlex(List<double> raw, int length) {
+    if (length <= 0) return <double>[];
+    if (raw.length == length &&
+        raw.every((v) => v.isFinite && v >= minPaneFlex)) {
+      return List<double>.from(raw);
+    }
+    return List<double>.filled(length, 1.0);
+  }
+
+  static List<double> stackFlex(int n) => _fitFlex(_stackFlex, n);
+  static List<double> rowFlex() => _fitFlex(_rowFlex, 2);
+  static List<double> colFlexTop(int c) => _fitFlex(_colFlexTop, c);
+  static List<double> colFlexBottom(int c) => _fitFlex(_colFlexBottom, c);
 
   static bool get enabled => _enabled;
 
@@ -71,10 +93,10 @@ abstract final class LevelWindowSettingsStore {
       _layoutMode = rawLayout is String && layoutModes.contains(rawLayout)
           ? rawLayout
           : layoutGrid;
-      final rawBoost = obj['k0_boost'];
-      _k0Boost = rawBoost is int && rawBoost >= 0 && rawBoost <= 2
-          ? rawBoost
-          : 0;
+      _stackFlex = _parseFlex(obj['stack_flex']);
+      _rowFlex = _parseFlex(obj['row_flex']);
+      _colFlexTop = _parseFlex(obj['col_flex_top']);
+      _colFlexBottom = _parseFlex(obj['col_flex_bottom']);
       // 新键优先；老设置文件只有旧两键时按它们推导（early_dynamic_unit=false → 关闭档）。
       final rawUnit = obj['pre_first_fractal_unit_mode'];
       _unitMode = rawUnit is String
@@ -116,15 +138,11 @@ abstract final class LevelWindowSettingsStore {
     int? count,
     List<int>? slots,
     String? layoutMode,
-    int? k0Boost,
   }) async {
     if (enabled != null) _enabled = enabled;
     if (unitMode != null) _unitMode = unitMode;
     if (layoutMode != null && layoutModes.contains(layoutMode)) {
       _layoutMode = layoutMode;
-    }
-    if (k0Boost != null && k0Boost >= 0 && k0Boost <= 2) {
-      _k0Boost = k0Boost;
     }
     if (count != null) _count = normalizeLevelWindowCount(count);
     if (slots != null) {
@@ -139,7 +157,10 @@ abstract final class LevelWindowSettingsStore {
         const JsonEncoder.withIndent('  ').convert(<String, dynamic>{
           'enabled': _enabled,
           'layout_mode': _layoutMode,
-          'k0_boost': _k0Boost,
+          'stack_flex': _stackFlex,
+          'row_flex': _rowFlex,
+          'col_flex_top': _colFlexTop,
+          'col_flex_bottom': _colFlexBottom,
           // 新键是权威；旧两键继续双写，保证旧版 App / 外部读盘脚本可回滚。
           'pre_first_fractal_unit_mode': _unitMode.storageValue,
           'early_dynamic_unit': _unitMode.earlyDynamicUnit,
@@ -149,6 +170,35 @@ abstract final class LevelWindowSettingsStore {
         }),
       );
     } catch (_) {}
+  }
+
+  /// 从落盘 json 解析一组 flex：只接受 >= minPaneFlex 的有限数，否则整组作废。
+  static List<double> _parseFlex(Object? raw) {
+    if (raw is! List) return <double>[];
+    final out = <double>[];
+    for (final e in raw) {
+      final v = e is num ? e.toDouble() : double.nan;
+      if (!v.isFinite || v < minPaneFlex) return <double>[];
+      out.add(v);
+    }
+    return out;
+  }
+
+  /// 保存一组 flex（拖拽松手时调用）。长度会在 _fitFlex 里校验。
+  static Future<void> saveFlex({
+    List<double>? stackFlex,
+    List<double>? rowFlex,
+    List<double>? colFlexTop,
+    List<double>? colFlexBottom,
+  }) async {
+    if (stackFlex != null) _stackFlex = List<double>.from(stackFlex);
+    if (rowFlex != null) _rowFlex = List<double>.from(rowFlex);
+    if (colFlexTop != null) _colFlexTop = List<double>.from(colFlexTop);
+    if (colFlexBottom != null) {
+      _colFlexBottom = List<double>.from(colFlexBottom);
+    }
+    // 复用 save 走同一份落盘逻辑（不传其它字段 → 保持原值）。
+    await save();
   }
 
   static Future<File> _file() async {

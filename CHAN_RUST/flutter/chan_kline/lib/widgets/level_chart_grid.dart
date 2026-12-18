@@ -1,16 +1,20 @@
 import 'package:flutter/material.dart';
 
 import '../chart/level_window_layout.dart';
+import '../settings/level_window_settings_store.dart';
 import 'package:chan_kline/theme/app_palette.dart';
+
+/// Expanded.flex 只收整数：把 double 权重放大 100 倍保留两位精度，且至少为 1。
+int _flexToInt(double v) => v.isFinite && v > 0 ? (v * 100).round().clamp(1, 1 << 30) : 1;
 
 /// 层级分窗网格：只负责切格子、分隔线与角标，不碰任何绘制/计算逻辑。
 ///
 /// - 布局严格按 [LevelWindowGrid]：2 窗左右；4/6/8/10 窗上 N/2 下 N/2；
 /// - 每格一个层级，顺序为「左→右、上→下」，与 `LevelWindowSettingsStore.activeLevels` 对齐；
-/// - 第二版起**每格都可操作**（各自步进/缩放/平移/十字线），不再屏蔽指针；
-/// - 含 K0 的格子额外标记「K0」，并独占全局键盘（方向键只注册一份）；
-/// - 该层尚未生成时显示占位（不新建层级、不预测数据）。
-class LevelChartGrid extends StatelessWidget {
+/// - 每格都可操作（各自步进/缩放/平移/十字线），不再屏蔽指针；
+/// - [resizable] 为真（安卓交互模式）时，分隔线变成可拖拽把手，连续调节各窗大小；
+///   为假（桌面/画板）时保持原样：均分、1px 死线，且不受安卓拖拽比例影响。
+class LevelChartGrid extends StatefulWidget {
   const LevelChartGrid({
     super.key,
     required this.count,
@@ -21,7 +25,8 @@ class LevelChartGrid extends StatelessWidget {
     this.showBadge = true,
     this.verticalStack = false,
     this.stackPaneHeight = 320,
-    this.k0Boost = 0,
+    this.resizable = false,
+    this.onFlexPersist,
   });
 
   /// 窗口数量（会收敛为合法偶数档）。
@@ -34,9 +39,6 @@ class LevelChartGrid extends StatelessWidget {
   final int maxKn;
 
   /// 建单个窗：`(context, 槽位, 层级, 是否主窗)`。
-  ///
-  /// 主窗 = 含 K0 的那格（唯一注册全局键盘的窗）；其余窗同样可交互，
-  /// 只是不抢键盘，避免按一次方向键步进 N 根。
   final Widget Function(
     BuildContext context,
     int slot,
@@ -47,55 +49,169 @@ class LevelChartGrid extends StatelessWidget {
   /// 角标文本。带 [slot] 是因为同一层级可挂不同周期（如 K0 的 1m / 5m）。
   final String Function(int slot, int level)? badgeTextBuilder;
 
-  /// 是否在每格右上角渲染角标。默认 true（主图分窗、分笔画板保持原样）。
-  /// K线画板传 false：它的窗口标识改由各窗左上角自己渲染（操作窗固定文本、
-  /// 其它窗下拉选周期/层级），右上角不再有静态 K 标签。
+  /// 是否在每格右上角渲染角标。
   final bool showBadge;
 
-  /// 手机竖屏：多层纵向堆叠（1 列 N 行、每格全宽、可上下滚动），而非桌面网格。
-  /// 桌面 / 手机横屏保持 false，沿用原 [LevelWindowGrid] 网格。
+  /// 手机竖屏：多层纵向堆叠（1 列 N 行），而非桌面网格。
   final bool verticalStack;
 
-  /// [verticalStack] 时每格高度。
+  /// [verticalStack] 时每格高度（保留兼容；当前均分可用高度，实际未用）。
   final double stackPaneHeight;
 
-  /// K0 占比档位：0 均等 / 1 K0约1/2 / 2 K0约2/3（安卓分窗循环调节）。
-  final int k0Boost;
+  /// 是否启用可拖拽分隔条（仅安卓交互模式传 true）。
+  /// 桌面/画板保持 false：均分、无把手、不受安卓拖拽比例影响。
+  final bool resizable;
 
-  /// 首窗(K0)的 flex 权重，其余窗为 1。
-  int _slotFlex(int slot) {
-    if (slot != 0 || k0Boost <= 0) return 1;
-    return k0Boost == 1 ? 3 : 6;
+  /// 拖拽松手后落盘四组 flex。
+  final void Function({
+    required List<double> stackFlex,
+    required List<double> rowFlex,
+    required List<double> colFlexTop,
+    required List<double> colFlexBottom,
+  })? onFlexPersist;
+
+  @override
+  State<LevelChartGrid> createState() => _LevelChartGridState();
+}
+
+class _LevelChartGridState extends State<LevelChartGrid> {
+  late List<double> _stackFlex;
+  late List<double> _rowFlex;
+  late List<double> _colTop;
+  late List<double> _colBottom;
+
+  double _lastWidth = 0;
+  double _lastHeight = 0;
+
+  int get _n => widget.levels.isEmpty
+      ? normalizeLevelWindowCount(widget.count)
+      : widget.levels.length;
+
+  @override
+  void initState() {
+    super.initState();
+    _resetFlex();
+  }
+
+  @override
+  void didUpdateWidget(covariant LevelChartGrid oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // 窗口数/布局方式变了 → flex 长度可能不匹配，重新对齐（安卓读 store，桌面全 1）。
+    if (oldWidget.count != widget.count ||
+        oldWidget.verticalStack != widget.verticalStack ||
+        oldWidget.levels.length != widget.levels.length) {
+      _resetFlex();
+    }
+  }
+
+  void _resetFlex() {
+    final grid = LevelWindowGrid(widget.count);
+    if (widget.resizable) {
+      _stackFlex = LevelWindowSettingsStore.stackFlex(_n);
+      _rowFlex = LevelWindowSettingsStore.rowFlex();
+      _colTop = LevelWindowSettingsStore.colFlexTop(grid.cols);
+      _colBottom = LevelWindowSettingsStore.colFlexBottom(grid.cols);
+    } else {
+      // 桌面/画板：恒均等，绝不读安卓拖拽比例。
+      _stackFlex = List<double>.filled(_n, 1.0);
+      _rowFlex = [1, 1];
+      _colTop = List<double>.filled(grid.cols, 1.0);
+      _colBottom = List<double>.filled(grid.cols, 1.0);
+    }
+  }
+
+  List<double> _list(int group) => switch (group) {
+        0 => _rowFlex,
+        1 => _colTop,
+        2 => _colBottom,
+        _ => _stackFlex,
+      };
+
+  /// 拖动把手：改 [group] 组里 idx 与 idx+1 两项，保持两者之和不变。
+  /// axis 0=沿 X（改列宽，用容器宽），1=沿 Y（改行高/竖排格高，用容器高）。
+  void _applyDelta(int axis, int group, int idx, double delta) {
+    final list = _list(group);
+    if (idx < 0 || idx + 1 >= list.length) return;
+    final total = list[idx] + list[idx + 1];
+    final flexSum = list.fold<double>(0.0, (a, b) => a + b);
+    final axisSize = axis == 0 ? _lastWidth : _lastHeight;
+    if (flexSum <= 0 || axisSize <= 0) return;
+    final pxPerFlex = axisSize / flexSum;
+    setState(() {
+      var a = list[idx] + delta / pxPerFlex;
+      a = a.clamp(LevelWindowSettingsStore.minPaneFlex,
+          total - LevelWindowSettingsStore.minPaneFlex);
+      list[idx] = a;
+      list[idx + 1] = total - a;
+    });
+  }
+
+  void _persist() {
+    if (!widget.resizable) return;
+    widget.onFlexPersist?.call(
+      stackFlex: _stackFlex,
+      rowFlex: _rowFlex,
+      colFlexTop: _colTop,
+      colFlexBottom: _colBottom,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    if (verticalStack) return _buildVerticalStack(context);
-    final grid = LevelWindowGrid(count);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        _lastWidth = constraints.maxWidth;
+        _lastHeight = constraints.maxHeight;
+        return widget.verticalStack
+            ? _buildVerticalStack(context)
+            : _buildGrid(context);
+      },
+    );
+  }
+
+  /// 宫格：2 行 × N/2 列。上下行之间一条横向把手；每行内左右列之间纵向把手。
+  Widget _buildGrid(BuildContext context) {
+    final grid = LevelWindowGrid(widget.count);
     final rows = <Widget>[];
     var slot = 0;
     for (var r = 0; r < grid.rows; r++) {
-      if (r > 0) rows.add(const _GridDivider(vertical: false));
+      if (r > 0) {
+        rows.add(widget.resizable
+            ? _DragHandle(
+                vertical: false,
+                onPanUpdate: (d) => _applyDelta(1, 0, r - 1, d.delta.dy),
+                onPanEnd: (_) => _persist(),
+              )
+            : const _GridDivider(vertical: false));
+      }
       final cells = <Widget>[];
+      final colFlex = r == 0 ? _colTop : _colBottom;
+      final colGroup = r == 0 ? 1 : 2;
       for (var c = 0; c < grid.cols; c++) {
-        if (c > 0) cells.add(const _GridDivider(vertical: true));
-        final level = slot < levels.length ? levels[slot] : slot;
+        if (c > 0) {
+          cells.add(widget.resizable
+              ? _DragHandle(
+                  vertical: true,
+                  onPanUpdate: (d) => _applyDelta(0, colGroup, c - 1, d.delta.dx),
+                  onPanEnd: (_) => _persist(),
+                )
+              : const _GridDivider(vertical: true));
+        }
+        final level = slot < widget.levels.length ? widget.levels[slot] : slot;
         final primary = level == 0;
-        final available = level == 0 || level < maxKn;
-        // 右上角那一格会顶到标题栏的设置/关闭钮，标签要让开。
+        final available = level == 0 || level < widget.maxKn;
         final topRightPane = r == 0 && c == grid.cols - 1;
         cells.add(
           Expanded(
-            // 宫格：同一行内 K0 那格按 k0Boost 放大。
-            flex: r == 0 ? _slotFlex(slot) : 1,
+            flex: _flexToInt(c < colFlex.length ? colFlex[c] : 1.0),
             child: _PaneChrome(
               level: level,
-              label: badgeTextBuilder?.call(slot, level),
-              showBadge: showBadge,
+              label: widget.badgeTextBuilder?.call(slot, level),
+              showBadge: widget.showBadge,
               primary: primary,
               topRightPane: topRightPane,
               child: available
-                  ? paneBuilder(context, slot, level, primary)
+                  ? widget.paneBuilder(context, slot, level, primary)
                   : _EmptyLevelPlaceholder(level: level),
             ),
           ),
@@ -104,8 +220,7 @@ class LevelChartGrid extends StatelessWidget {
       }
       rows.add(
         Expanded(
-          // 宫格：含 K0 的第一行整体按 k0Boost 放大。
-          flex: r == 0 ? (k0Boost == 0 ? 1 : (k0Boost == 1 ? 3 : 6)) : 1,
+          flex: _flexToInt(r < _rowFlex.length ? _rowFlex[r] : 1.0),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: cells,
@@ -119,29 +234,36 @@ class LevelChartGrid extends StatelessWidget {
     );
   }
 
-  /// 竖排布局：每格全宽、均分可用高度，全部在同一屏内可见（不滚动）。
-  /// 联动仍走 paneBuilder 内各窗共用的 sync 控制器，与桌面分窗同一套十字线口径。
+  /// 竖排：每格全宽、均分可用高度，全部在同一屏内可见。相邻格之间可拖把手。
   Widget _buildVerticalStack(BuildContext context) {
-    final levelsToShow = levels.isEmpty
-        ? List<int>.generate(normalizeLevelWindowCount(count), (i) => i)
-        : levels;
+    final levelsToShow = widget.levels.isEmpty
+        ? List<int>.generate(normalizeLevelWindowCount(widget.count), (i) => i)
+        : widget.levels;
     final panes = <Widget>[];
     for (var slot = 0; slot < levelsToShow.length; slot++) {
-      if (slot > 0) panes.add(const _GridDivider(vertical: false));
+      if (slot > 0) {
+        panes.add(widget.resizable
+            ? _DragHandle(
+                vertical: false,
+                onPanUpdate: (d) => _applyDelta(1, 3, slot - 1, d.delta.dy),
+                onPanEnd: (_) => _persist(),
+              )
+            : const _GridDivider(vertical: false));
+      }
       final level = levelsToShow[slot];
       final primary = level == 0;
-      final available = level == 0 || level < maxKn;
+      final available = level == 0 || level < widget.maxKn;
       panes.add(
         Expanded(
-          flex: _slotFlex(slot),
+          flex: _flexToInt(slot < _stackFlex.length ? _stackFlex[slot] : 1.0),
           child: _PaneChrome(
             level: level,
-            label: badgeTextBuilder?.call(slot, level),
-            showBadge: showBadge,
+            label: widget.badgeTextBuilder?.call(slot, level),
+            showBadge: widget.showBadge,
             primary: primary,
             topRightPane: false,
             child: available
-                ? paneBuilder(context, slot, level, primary)
+                ? widget.paneBuilder(context, slot, level, primary)
                 : _EmptyLevelPlaceholder(level: level),
           ),
         ),
@@ -154,7 +276,44 @@ class LevelChartGrid extends StatelessWidget {
   }
 }
 
-/// 1px 分隔线（横/竖）。
+/// 可拖拽把手：[vertical]=true 为竖线（沿 X 拖，改列宽），false 为横线（沿 Y 拖，改行高）。
+/// 中间胶囊是视觉，整条 12px 命中区可拖（behavior: opaque）。
+class _DragHandle extends StatelessWidget {
+  const _DragHandle({
+    required this.vertical,
+    required this.onPanUpdate,
+    required this.onPanEnd,
+  });
+
+  final bool vertical;
+  final GestureDragUpdateCallback onPanUpdate;
+  final GestureDragEndCallback onPanEnd;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: vertical ? 12 : null,
+      height: vertical ? null : 12,
+      child: Center(
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onPanUpdate: onPanUpdate,
+          onPanEnd: onPanEnd,
+          child: Container(
+            width: vertical ? 6 : 30,
+            height: vertical ? 30 : 6,
+            decoration: BoxDecoration(
+              color: AppPalette.rgb(0x77FFFFFF),
+              borderRadius: BorderRadius.circular(3),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 1px 分隔线（横/竖）——桌面/画板用。
 class _GridDivider extends StatelessWidget {
   const _GridDivider({required this.vertical});
 
@@ -171,13 +330,6 @@ class _GridDivider extends StatelessWidget {
 }
 
 /// 单窗角标：只标层级号，K0 用亮色区分（它是键盘归属窗）。
-///
-/// 角标只占顶部 24px（`KlineViewport.padT = 28` 之上），不压价格标签；
-/// 用 [IgnorePointer] 包住，绝不抢鼠标。
-///
-/// 右上角那一格（两窗布局的右侧窗、四窗及以上的右上角窗）的标签
-/// 曾按标题栏窗控宽度左移避让；2026-11-11 标题条工具条化（独立成一行、
-/// 图表整体下移）后不再压图表，标签与其它窗格一致贴格子右缘 6px。
 class _PaneChrome extends StatelessWidget {
   const _PaneChrome({
     required this.level,
@@ -197,8 +349,6 @@ class _PaneChrome extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // 工具条化后标题条独立成一行，图表整体下移，窗控不再压图表：
-    // 所有窗格（含右上角）的 K 标签统一贴格子右缘 6px，视觉一致。
     final right = levelBadgeRightInset(
       topRightPane: topRightPane,
       captionControlsWidth: 0,
@@ -217,7 +367,6 @@ class _PaneChrome extends StatelessWidget {
               child: IgnorePointer(
                 child: DecoratedBox(
                   decoration: BoxDecoration(
-                    // 底色跟主题走，浅色主题下不再是一块纯黑。
                     color: AppPalette.overlayBg,
                     borderRadius: BorderRadius.circular(4),
                     border: Border.all(

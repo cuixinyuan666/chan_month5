@@ -5302,22 +5302,6 @@ class _KlineHomePageState extends State<KlineHomePage>
           '步进至最后',
           disabled ? null : () => unawaited(_runToEnd()),
         ),
-        // 分窗打开时：循环调节 K0 占比（均等→1/2→2/3）。
-        if (LevelWindowSettingsStore.enabled)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: btn(
-              Icons.dashboard_customize,
-              '窗口比例：${
-                ['均等', 'K0半屏', 'K0大屏'][LevelWindowSettingsStore.k0Boost]
-              }（点击切换）',
-              () {
-                final next = LevelWindowSettingsStore.nextK0Boost();
-                unawaited(LevelWindowSettingsStore.save(k0Boost: next));
-                setState(() {});
-              },
-            ),
-          ),
         const SizedBox(height: 8),
         btn(Icons.settings, '设置', _openAndroidSettings),
       ]);
@@ -7101,7 +7085,20 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
           levels: levels,
           maxKn: chartMaxKn(levels: _levels, k0Lines: _k0Lines),
           verticalStack: verticalStack,
-          k0Boost: LevelWindowSettingsStore.k0Boost,
+          // 仅安卓交互模式启用可拖拽分隔条；桌面恒 false（均分、不受拖拽影响）。
+          resizable: _useAndroidInteraction,
+          onFlexPersist: ({
+            required stackFlex,
+            required rowFlex,
+            required colFlexTop,
+            required colFlexBottom,
+          }) =>
+              unawaited(LevelWindowSettingsStore.saveFlex(
+            stackFlex: stackFlex,
+            rowFlex: rowFlex,
+            colFlexTop: colFlexTop,
+            colFlexBottom: colFlexBottom,
+          )),
           paneBuilder: (context, slot, level, primary) =>
               _buildKlinePane(level: level, primary: primary, split: true),
         );
