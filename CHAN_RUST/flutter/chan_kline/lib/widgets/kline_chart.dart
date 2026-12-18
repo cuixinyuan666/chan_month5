@@ -590,10 +590,26 @@ class _KlineChartState extends State<KlineChart> {
 
   /// 副图整块是否被「小眼睛」收起（只影响本窗，不落盘）。
   bool _subPaneHidden = false;
-  /// 安卓交互模式点击热区闪光：0 左 / 1 中 / 2 右，null=不闪。
-  /// 触发实际动作时整块 1/3 竖条一闪而过，随即恢复。
-  int? _tapFlashZone;
+  /// 安卓交互模式点击热区反馈：0 左 / 1 中 / 2 右，null=不显示。
+  /// 单击一闪（120ms）；长按按住持续；播放中按触发区持续。
+  int? _tapFlashZone; // 单击一闪的区
   Timer? _tapFlashTimer;
+  int? _holdZone; // 长按按住的区（0/2），松手清除
+  int? _playTriggerZone; // 触发播放的区（1 中区单击 / 2 长按右区），播放中持续显示
+
+  /// 当前该显示反馈的区：长按 > 播放 > 单击一闪。
+  int? get _feedbackZone {
+    if (_holdZone != null) return _holdZone;
+    if (widget.isPlaying && _playTriggerZone != null) return _playTriggerZone;
+    return _tapFlashZone;
+  }
+
+  /// 反馈区对应的图标方向：左=步退 ◀ / 右=步进 ▶ / 中=播放▶ 暂停⏸。
+  IconData _feedbackIcon(int zone) {
+    if (zone == 0) return Icons.keyboard_arrow_left;
+    if (zone == 2) return Icons.keyboard_arrow_right;
+    return widget.isPlaying ? Icons.pause : Icons.play_arrow;
+  }
   /// 双击三态：开十字线 → 关 tooltip → 全关
   CrosshairMode _crosshairMode = CrosshairMode.off;
   double? _crosshairX;
@@ -1477,6 +1493,10 @@ class _KlineChartState extends State<KlineChart> {
   @override
   void didUpdateWidget(covariant KlineChart oldWidget) {
     super.didUpdateWidget(oldWidget);
+    // 播放自然结束（到末尾/被外部停）：清掉持续显示的触发区。
+    if (oldWidget.isPlaying && !widget.isPlaying && _playTriggerZone != null) {
+      _playTriggerZone = null;
+    }
     // 键盘归属/联动控制器换手：监听要跟着搬。
     if (oldWidget.ownsKeyboard != widget.ownsKeyboard ||
         oldWidget.sync != widget.sync) {
@@ -3156,7 +3176,10 @@ class _KlineChartState extends State<KlineChart> {
       _middleTapTimer?.cancel();
       _lastMiddleTapAt = null;
       _lastMiddleTapPos = null;
-      _flashZone(1);
+      if (mounted && _playTriggerZone != null) {
+        setState(() => _playTriggerZone = null); // 暂停：停止持续显示
+      }
+      _flashZone(1); // 暂停一闪（⏸）
       widget.onTapPlay?.call();
       return;
     }
@@ -3181,7 +3204,10 @@ class _KlineChartState extends State<KlineChart> {
     _middleTapTimer = Timer(const Duration(milliseconds: _doubleTapMs), () {
       _lastMiddleTapAt = null;
       _lastMiddleTapPos = null;
-      if (mounted) _flashZone(1);
+      if (mounted) {
+        _playTriggerZone = 1; // 中区触发播放：播放中持续显示中区
+        _flashZone(1);
+      }
       widget.onTapPlay?.call();
     });
   }
@@ -3194,6 +3220,16 @@ class _KlineChartState extends State<KlineChart> {
     if (_crosshairEnabled) return;
     if (widget.bars.isEmpty && _hotZone(d.localPosition) != 1) return;
     _longPressZone = _hotZone(d.localPosition);
+    // 安卓交互：左右长按期间持续显示对应区反馈。
+    if (widget.tapFlashEnabled &&
+        (_longPressZone == 0 || _longPressZone == 2)) {
+      if (mounted) {
+        setState(() {
+          _holdZone = _longPressZone;
+          if (_longPressZone == 2) _playTriggerZone = 2; // 长按右区触发播放
+        });
+      }
+    }
     switch (_longPressZone) {
       case 0:
         // 左边界：按住连续步退，松开（onLongPressResetStop）即停。
@@ -3209,6 +3245,9 @@ class _KlineChartState extends State<KlineChart> {
   void _onZoneLongPressEnd(LongPressEndDetails d) {
     final zone = _longPressZone;
     _longPressZone = null;
+    if (widget.tapFlashEnabled && _holdZone != null) {
+      if (mounted) setState(() => _holdZone = null);
+    }
     if (zone == 0) widget.onLongPressResetStop?.call();
     if (zone == 2) widget.onLongPressPlayStop?.call();
   }
@@ -4736,19 +4775,35 @@ class _KlineChartState extends State<KlineChart> {
                 ),
               ),
             _buildIndicatorPickerOverlay(),
-            // 安卓交互：点击热区一闪而过（不拦截手势）。与 _hotZone 同为三等分。
-            if (widget.tapFlashEnabled && _tapFlashZone != null)
+            // 安卓交互：热区反馈（竖条 + 方向图标，不拦截手势）。与 _hotZone 同为三等分。
+            // 单击一闪而过；长按/播放期间持续显示；图标：◀ 步退 / ▶ 步进 / ▶⏸ 播放。
+            if (widget.tapFlashEnabled && _feedbackZone != null)
               Positioned.fill(
                 child: IgnorePointer(
                   child: Row(
                     children: List.generate(3, (z) {
-                      final active = _tapFlashZone == z;
+                      final active = _feedbackZone == z;
                       return Expanded(
                         child: AnimatedContainer(
                           duration: const Duration(milliseconds: 90),
                           color: active
                               ? AppPalette.rgb(0x33FFFFFF)
                               : const Color(0x00000000),
+                          child: active
+                              ? Center(
+                                  child: Icon(
+                                    _feedbackIcon(z),
+                                    size: 44,
+                                    color: AppPalette.rgb(0xCCFFFFFF),
+                                    shadows: const [
+                                      Shadow(
+                                        color: Color(0x99000000),
+                                        blurRadius: 6,
+                                      ),
+                                    ],
+                                  ),
+                                )
+                              : null,
                         ),
                       );
                     }),
