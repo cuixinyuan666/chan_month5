@@ -3327,9 +3327,11 @@ class _KlineChartState extends State<KlineChart> {
     // 十字线激活时：桌面仍屏蔽长按（步退/重载/播放）；安卓允许中区继续弹轮盘，
     // 便于在十字线态继续切缩放/设置，或用“关闭十字线”扇区退出。
     if (_crosshairEnabled && !wheelZone) return;
-    if (widget.bars.isEmpty) {
-      // 轮盘依赖有效 K 线；桌面中区空数据仍保留原重新加载长按。
-      if (wheelZone || zone != 1) return;
+    if (widget.bars.isEmpty && !wheelZone) {
+      // 无 K 线时：安卓轮盘仍可弹出（不可用扇区由 _wheelDisabledIndices 置灰，
+      // 设置等不依赖 K 线的功能照常可用）；桌面中区空数据仅保留原重新加载长按。
+      // 旧版把 wheelZone 也一并 return，导致无 K 线时完全弹不出轮盘。
+      if (zone != 1) return;
     }
     _longPressZone = zone;
     // 安卓交互模式：中区长按 → 弹出手势轮盘（桌面仍走原重新加载）。
@@ -4611,7 +4613,11 @@ class _KlineChartState extends State<KlineChart> {
 
   @override
   Widget build(BuildContext context) {
-    if (widget.bars.isEmpty && widget.onCandleDraw == null) {
+    // 无 K 线时：桌面显示占位文本；安卓交互模式仍构建完整图表（含手势），
+    // 以便长按弹出轮盘调用设置等不依赖 K 线的功能（依赖 K 线的扇区自动置灰）。
+    if (widget.bars.isEmpty &&
+        widget.onCandleDraw == null &&
+        !widget.tapFlashEnabled) {
       return const Center(child: Text('暂无 K 线（请加载后逐K播放）'));
     }
     _scheduleCrosshairBroadcast();

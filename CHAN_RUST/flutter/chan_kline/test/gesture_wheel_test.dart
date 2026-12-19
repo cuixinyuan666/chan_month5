@@ -23,8 +23,10 @@ Widget _chart({
   Key? key,
   bool tapFlashEnabled = true,
   VoidCallback? onWheelSettings,
+  bool emptyBars = false,
 }) {
-  final bars = [for (var i = 0; i < 12; i++) _bar(i, 10 + i * 0.1)];
+  final bars =
+      emptyBars ? <KlineBar>[] : [for (var i = 0; i < 12; i++) _bar(i, 10 + i * 0.1)];
   return KlineChart(
     key: key,
     bars: bars,
@@ -150,6 +152,53 @@ void main() {
     wheel = tester.widget<GestureWheel>(find.byType(GestureWheel));
     expect(wheel.selectedIndex, 5);
 
+    await gesture.up();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('无 K 线时仍弹出轮盘，设置可用、依赖K线的扇区置灰', (tester) async {
+    const key = ValueKey('chart-empty');
+    var settingsTapped = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 400,
+            height: 700,
+            child: _chart(
+              key: key,
+              emptyBars: true,
+              onWheelSettings: () => settingsTapped = true,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    final center = tester.getCenter(find.byKey(key));
+
+    // 无 K 线：长按中区仍应弹出轮盘。
+    final gesture = await _longPress(tester, center);
+    expect(find.byType(GestureWheel), findsOneWidget);
+    final wheel = tester.widget<GestureWheel>(find.byType(GestureWheel));
+    // 设置扇区可用（未置灰）；缩放/十字线等依赖 K 线的扇区置灰。
+    expect(
+      wheel.disabledIndices.contains(WheelAction.openSettings.index),
+      isFalse,
+    );
+    expect(
+      wheel.disabledIndices.contains(WheelAction.verticalZoom.index),
+      isTrue,
+    );
+    expect(
+      wheel.disabledIndices.contains(WheelAction.crosshairOnly.index),
+      isTrue,
+    );
+
+    // 滑到设置扇区（234°）越过确认环，应触发设置回调。
+    await gesture.moveBy(const Offset(-110, -85));
+    await tester.pump();
+    expect(settingsTapped, isTrue);
     await gesture.up();
     await tester.pumpAndSettle();
   });

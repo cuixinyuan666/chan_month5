@@ -62,6 +62,7 @@ import 'ui/peer_sync_dialog.dart';
 import 'ui/settings_home_panel.dart';
 import 'ui/telegram_settings_dialog.dart';
 import 'ui/ticks_full_upload_panel.dart';
+import 'models/stock_name_map.dart';
 import 'models/zs_frame.dart';
 import 'models/buy1_frame.dart';
 import 'models/sell1_frame.dart';
@@ -5170,14 +5171,17 @@ class _KlineHomePageState extends State<KlineHomePage>
       body: Stack(
         fit: StackFit.expand,
         children: [
-          // 顶栏图例条：距屏幕顶 4px，文字完整可见。
+          // 顶栏：图例优先。有图例时显示图例条（距屏幕顶 4px，文字完整可见）；
+          // 无图例时显示「股票中文名 + 代码 + 周期」信息条，图例一出现即让位隐藏。
           if (!_mlSession.isActive)
             Positioned(
               top: legendTop,
               left: 0,
               right: 0,
               height: legendH,
-              child: _buildCaptionLegendStrip(enableTouch: true),
+              child: _hasCaptionLegend
+                  ? _buildCaptionLegendStrip(enableTouch: true)
+                  : _buildAndroidCaptionInfo(),
             ),
           // 图表区紧贴 Legend 下沿（legendTop + legendH），
           // 主图指标名称行紧贴图例条，不留空隙。
@@ -5502,7 +5506,15 @@ class _KlineHomePageState extends State<KlineHomePage>
   /// 全局顶栏多线指标图例：全窗一份（单图 / 分窗都取「当前实际勾选集」），
   /// 数据与图上同源（[buildIndicatorLegends]）。无多线指标时整条隐藏。
   Widget _buildCaptionLegendStrip({bool enableTouch = false}) {
-    final groups = buildIndicatorLegends(
+    final groups = _captionLegendGroups();
+    if (groups.isEmpty) return const SizedBox.shrink();
+    return IndicatorLegendStrip(groups: groups, enableTouch: enableTouch);
+  }
+
+  /// 顶栏图例分组（全窗一份，单图/分窗都取当前实际勾选集）。
+  /// 供 [_buildCaptionLegendStrip] 与安卓顶栏判断「是否有图例」共用。
+  List<IndicatorLegendGroup> _captionLegendGroups() {
+    return buildIndicatorLegends(
       mains: captionLegendMains(
         splitActive: _splitActive,
         singleMains: _mainIndicators,
@@ -5523,8 +5535,61 @@ class _KlineHomePageState extends State<KlineHomePage>
       mathConfig: _mathIndicatorConfig,
       stepRhythmByKn: _stepFreeze.stepRhythmHistoryByKn,
     );
-    if (groups.isEmpty) return const SizedBox.shrink();
-    return IndicatorLegendStrip(groups: groups, enableTouch: enableTouch);
+  }
+
+  /// 顶栏是否存在图例内容（有则图例优先展示，股票信息条让位隐藏）。
+  bool get _hasCaptionLegend => _captionLegendGroups().isNotEmpty;
+
+  /// 安卓顶栏信息条：股票中文名 + 代码 + 周期。
+  /// 有图例时由调用方隐藏（图例优先），无图例时显示。
+  Widget _buildAndroidCaptionInfo() {
+    final code = _selectedCode;
+    if (code == null) return const SizedBox.shrink();
+    final name = StockNameMap.nameOf(code);
+    // 起止时间含年份，格式 YYYY/MM/DD~YYYY/MM/DD。
+    String two(int n) => n.toString().padLeft(2, '0');
+    final begin =
+        '${_beginDate.year}/${two(_beginDate.month)}/${two(_beginDate.day)}';
+    final end = '${_endDate.year}/${two(_endDate.month)}/${two(_endDate.day)}';
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      child: Row(
+        children: [
+          if (name != null) ...[
+            Text(
+              name,
+              style: TextStyle(
+                color: AppPalette.textPrimary,
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(width: 6),
+          ],
+          Text(
+            code,
+            style: TextStyle(
+              color: AppPalette.textSecondary,
+              fontSize: 11,
+              fontFamily: 'Consolas',
+            ),
+          ),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              '$begin~$end',
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: AppPalette.accent,
+                fontSize: 10,
+                fontFamily: 'Consolas',
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   /// 标题条：左侧空白拖拽区 + 右侧 [恢复布局][设置][最小化][最大化][关闭]。
