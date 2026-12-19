@@ -16,6 +16,7 @@ import 'data/telegram_data_source.dart';
 import 'data/telegram_tick_source.dart';
 import 'data/chip_base_cache_store.dart';
 import 'data/float_share_store.dart';
+import 'data/stock_name_service.dart';
 import 'ui/mobile/android_shell.dart';
 import 'compute/chip_profile_compute.dart';
 import 'compute/display_track_compute.dart';
@@ -62,7 +63,6 @@ import 'ui/peer_sync_dialog.dart';
 import 'ui/settings_home_panel.dart';
 import 'ui/telegram_settings_dialog.dart';
 import 'ui/ticks_full_upload_panel.dart';
-import 'models/stock_name_map.dart';
 import 'models/zs_frame.dart';
 import 'models/buy1_frame.dart';
 import 'models/sell1_frame.dart';
@@ -467,6 +467,10 @@ class _KlineHomePageState extends State<KlineHomePage>
   /// 注意周期键必须与 _periods 表一致：日线是 '1d'，不是 'day'。
   String _period = '1d';
   String _dataRoot = '';
+  /// 股票代码 → 中文名（实时查询结果 + 本地缓存兜底）。
+  final Map<String, String> _stockNames = <String, String>{};
+  final Set<String> _stockNameLoading = <String>{};
+  Future<void> _stockNameWriteChain = Future<void>.value();
 
   /// test 股「默认数据」（2026-11-26 用户明确）：K线画板与分笔画板各用各的文件，
   /// 主图 test 股加载哪一份由它决定。`minute`=custom.1m.csv / `tick`=custom.ohlc.csv /
@@ -3703,11 +3707,13 @@ class _KlineHomePageState extends State<KlineHomePage>
       // 2026-12-12：默认数据 = 上次成功加载的 股票+周期+区间，落盘在 a_Data。
       final defQuote = await DefaultQuoteStore.load(root);
       if (defQuote != null) allCodes.add(defQuote.code);
+      final cachedNames = await StockNameService.loadCache(root);
       final shownCodes = allCodes.toList()..sort();
       setState(() {
         _dataRoot = root;
         _codes = shownCodes;
         _defaultQuote = defQuote;
+        _stockNames.addAll(cachedNames);
         if (defQuote != null) {
           // 优先按默认数据恢复全部行情配置。
           _selectedCode = defQuote.code;
@@ -3858,12 +3864,48 @@ class _KlineHomePageState extends State<KlineHomePage>
     return bars;
   }
 
+  /// 顶栏展示用中文名：实时/本地缓存优先，找不到回退内置映射。
+  String? _stockNameOf(String? rawCode) {
+    final normalized = StockNameService.normalizeCode(rawCode);
+    if (normalized != null) {
+      final live = _stockNames[normalized];
+      if (live != null && live.isNotEmpty) return live;
+    }
+    return StockNameService.fallbackName(rawCode);
+  }
+
+  /// 按当前代码实时查一次中文名并更新缓存；失败静默，不阻塞 K 线加载。
+  Future<void> _refreshStockName(String rawCode) async {
+    final code = StockNameService.normalizeCode(rawCode);
+    if (code == null || !_stockNameLoading.add(code)) return;
+    try {
+      final name = await StockNameService.fetchName(code);
+      if (name == null || name.isEmpty || !mounted) return;
+      if (_stockNames[code] == name) return;
+      setState(() => _stockNames[code] = name);
+      _scheduleStockNamePersist();
+    } finally {
+      _stockNameLoading.remove(code);
+    }
+  }
+
+  void _scheduleStockNamePersist() {
+    if (_dataRoot.isEmpty) return;
+    final root = _dataRoot;
+    final snapshot = Map<String, String>.from(_stockNames);
+    _stockNameWriteChain = _stockNameWriteChain.then(
+      (_) => StockNameService.saveCache(root, snapshot),
+    );
+  }
+
   Future<void> _loadKlines() async {
     final code = _selectedCode;
     if (code == null) {
       setState(() => _error = '请先选择股票代码');
       return;
     }
+    // 名称实时查询与 K 线加载并行；查不到时回退缓存/内置表。
+    unawaited(_refreshStockName(code));
     _stopPlay();
     setState(() {
       _loadingChart = true;
@@ -5545,7 +5587,7 @@ class _KlineHomePageState extends State<KlineHomePage>
   Widget _buildAndroidCaptionInfo() {
     final code = _selectedCode;
     if (code == null) return const SizedBox.shrink();
-    final name = StockNameMap.nameOf(code);
+    final name = _stockNameOf(code);
     // 起止时间含年份，格式 YYYY/MM/DD~YYYY/MM/DD。
     String two(int n) => n.toString().padLeft(2, '0');
     final begin =
