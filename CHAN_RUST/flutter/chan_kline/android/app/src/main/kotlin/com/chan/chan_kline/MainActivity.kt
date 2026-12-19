@@ -118,12 +118,20 @@ class MainActivity : FlutterActivity() {
             Triple(8.93, 0.16, 26.0),
             Triple(13.3, 0.08, 34.0)
         )
+        // 调频（FM）分量：仿 Chowning 钟音算法，用一个快速衰减、非整数比例的
+        // 调制器给每个泛音的相位注入非线性边带——这是"金属质感"的关键，
+        // 单纯叠加泛音只是浑厚，FM 边带才带来敲击金属特有的"哗啦"高频毛刺。
+        val modRatio = 3.43
+        val modIndexPeak = 2.6
+        val modDecay = 22.0
         val rng = Random(System.nanoTime())
         for (i in 0 until total) {
             val t = i.toDouble() / sampleRate
             var s = 0.0
+            val modIndex = modIndexPeak * exp(-modDecay * t)
+            val fmPhase = modIndex * sin(2.0 * PI * freq * modRatio * t)
             for ((ratio, amp, decay) in partials) {
-                s += amp * exp(-decay * t) * sin(2.0 * PI * freq * ratio * t)
+                s += amp * exp(-decay * t) * sin(2.0 * PI * freq * ratio * t + fmPhase)
             }
             // 起音噪声瞬态：前 10ms 白噪声快速衰减，模拟金属被敲击的"嚓"
             if (t < 0.010) {
@@ -132,8 +140,8 @@ class MainActivity : FlutterActivity() {
             }
             // 极短淡入防爆音
             val attack = minOf(1.0, t / 0.0015)
-            // 归一化（泛音叠加可能 >1），留 0.9 余量
-            val norm = s / 3.0
+            // 归一化（泛音叠加 + FM 边带能量更高，可能 >1），留足余量防削波
+            val norm = s / 3.3
             data[i] = (norm * gain * attack * 32767).toInt().coerceIn(-32768, 32767).toShort()
         }
         return data
