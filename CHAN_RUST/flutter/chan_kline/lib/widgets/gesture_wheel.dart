@@ -219,10 +219,11 @@ class GestureWheel extends StatelessWidget {
     );
   }
 
-  /// 扇区中心角 → 可读的弧切向旋转角（度）：令标签沿轮盘弧度排布，
-  /// 并折回 (-90°, 90°] 区间，避免下半圈文字被转得上下颠倒。
-  static double _arcTiltDeg(double sectorAngleDeg) {
-    var t = sectorAngleDeg + 90;
+  /// 扇区中心角 → 可读的放射状旋转角（度）：令标签文字方向自轮盘中心向外
+  /// 辐射排布（基线与半径方向重合），并折回 (-90°, 90°] 区间，
+  /// 避免左半圈文字被转得上下颠倒。
+  static double _radialTiltDeg(double sectorAngleDeg) {
+    var t = sectorAngleDeg;
     t = ((t + 180) % 360) - 180;
     if (t > 90 || t < -90) {
       t += 180;
@@ -252,16 +253,13 @@ class GestureWheel extends StatelessWidget {
               disabled ? 0.04 : 0.22,
             )!
             .withValues(alpha: disabled ? 0.62 : 0.95);
-    // 未选中时用类别色描边（同类同色一眼可辨）；选中时白边 + 类别色底。
-    final borderColor = disabled
-        ? AppPalette.border.withValues(alpha: 0.45)
-        : (selected ? Colors.white : catColor);
     final textColor = disabled
         ? AppPalette.textPrimary.withValues(alpha: 0.32)
         : Colors.white;
-    // 标签整体绕自身中心倾斜，令基线贴合轮盘圆弧切线（沿弧度排布）：
-    // 顶/底扇区保持水平，两侧扇区自然立起，且始终可读、不会上下颠倒。
-    final tiltDeg = _arcTiltDeg(sectorAngles[i]);
+    // 标签整体绕自身中心倾斜，令文字方向自轮盘中心向外辐射排布：
+    // 基线与半径方向重合，且始终可读、不会上下颠倒。取消外边框，
+    // 只靠类别色底 + 选中时的发光阴影做区分，视觉更干净。
+    final tiltDeg = _radialTiltDeg(sectorAngles[i]);
     return Positioned(
       left: x - w / 2,
       top: y - h / 2,
@@ -273,10 +271,6 @@ class GestureWheel extends StatelessWidget {
           height: h,
           decoration: BoxDecoration(
             color: bgColor,
-            border: Border.all(
-              color: borderColor,
-              width: selected ? 2.4 : 1.6,
-            ),
             borderRadius: BorderRadius.circular(h / 2),
             boxShadow: selected && !disabled
                 ? [
