@@ -48,12 +48,12 @@ const Map<WheelAction, WheelCategory> kWheelActionCategory = {
   WheelAction.openSettings: WheelCategory.view,
 };
 
-/// 类别主题色（明快霓虹色系：蓝/橙红/玫红/金黄，避开灰与紫）。
+/// 类别主题色（鲜亮青春色系：薄荷青/蜜桃橙/樱花粉/柠檬黄，糖果感、高饱和不刺眼）。
 Color wheelCategoryColor(WheelCategory c) => switch (c) {
-  WheelCategory.zoom => const Color(0xFF29B6FF), // 亮天蓝 —— 缩放
-  WheelCategory.traverse => const Color(0xFFFF6D3A), // 亮橙红 —— 走时
-  WheelCategory.crosshair => const Color(0xFFFF4081), // 亮玫红 —— 十字线
-  WheelCategory.view => const Color(0xFFFFD426), // 亮金黄 —— 视图配置
+  WheelCategory.zoom => const Color(0xFF2FE6D8), // 薄荷青 —— 缩放
+  WheelCategory.traverse => const Color(0xFFFF9452), // 蜜桃橙 —— 走时
+  WheelCategory.crosshair => const Color(0xFFFF6FA3), // 樱花粉 —— 十字线
+  WheelCategory.view => const Color(0xFFFFE066), // 柠檬黄 —— 视图配置
 };
 
 /// 长按中间区弹出的金属质感轮盘：仅负责绘制与扇区几何，手势由外部驱动。
@@ -219,6 +219,18 @@ class GestureWheel extends StatelessWidget {
     );
   }
 
+  /// 扇区中心角 → 可读的弧切向旋转角（度）：令标签沿轮盘弧度排布，
+  /// 并折回 (-90°, 90°] 区间，避免下半圈文字被转得上下颠倒。
+  static double _arcTiltDeg(double sectorAngleDeg) {
+    var t = sectorAngleDeg + 90;
+    t = ((t + 180) % 360) - 180;
+    if (t > 90 || t < -90) {
+      t += 180;
+      t = ((t + 180) % 360) - 180;
+    }
+    return t;
+  }
+
   Widget _buildSector(int i, Offset c, double radius) {
     final selected = selectedIndex == i;
     final disabled = disabledIndices.contains(i);
@@ -235,7 +247,7 @@ class GestureWheel extends StatelessWidget {
               ? Colors.white.withValues(alpha: 0.16)
               : catColor.withValues(alpha: 0.96))
         : Color.lerp(
-              const Color(0xFF0B1A3A), // 深宝石蓝底，衬明快盘面
+              const Color(0xFF2B1946), // 深糖紫底，衬鲜亮青春盘面
               catColor,
               disabled ? 0.04 : 0.22,
             )!
@@ -247,39 +259,45 @@ class GestureWheel extends StatelessWidget {
     final textColor = disabled
         ? AppPalette.textPrimary.withValues(alpha: 0.32)
         : Colors.white;
+    // 标签整体绕自身中心倾斜，令基线贴合轮盘圆弧切线（沿弧度排布）：
+    // 顶/底扇区保持水平，两侧扇区自然立起，且始终可读、不会上下颠倒。
+    final tiltDeg = _arcTiltDeg(sectorAngles[i]);
     return Positioned(
       left: x - w / 2,
       top: y - h / 2,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 110),
-        width: w,
-        height: h,
-        decoration: BoxDecoration(
-          color: bgColor,
-          border: Border.all(
-            color: borderColor,
-            width: selected ? 2.4 : 1.6,
+      child: Transform.rotate(
+        angle: tiltDeg * math.pi / 180,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 110),
+          width: w,
+          height: h,
+          decoration: BoxDecoration(
+            color: bgColor,
+            border: Border.all(
+              color: borderColor,
+              width: selected ? 2.4 : 1.6,
+            ),
+            borderRadius: BorderRadius.circular(h / 2),
+            boxShadow: selected && !disabled
+                ? [
+                    BoxShadow(
+                      color: catColor.withValues(alpha: 0.65),
+                      blurRadius: 12,
+                      spreadRadius: 2,
+                    ),
+                  ]
+                : null,
           ),
-          borderRadius: BorderRadius.circular(7),
-          boxShadow: selected && !disabled
-              ? [
-                  BoxShadow(
-                    color: catColor.withValues(alpha: 0.65),
-                    blurRadius: 12,
-                    spreadRadius: 2,
-                  ),
-                ]
-              : null,
-        ),
-        child: Center(
-          child: Text(
-            _labelFor(i),
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: selected ? 11 : 10,
-              height: 1.0,
-              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-              color: textColor,
+          child: Center(
+            child: Text(
+              _labelFor(i),
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: selected ? 11 : 10,
+                height: 1.0,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                color: textColor,
+              ),
             ),
           ),
         ),
@@ -319,14 +337,14 @@ class _WheelPainter extends CustomPainter {
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10),
     );
 
-    // 盘面：明快的青蓝径向渐变（中心亮青 → 边缘宝石蓝），无灰无紫。
+    // 盘面：鲜亮青春的糖果色径向渐变（中心云朵粉白 → 果汁蓝 → 薰衣草紫边缘）。
     final grad = RadialGradient(
       center: const Alignment(-0.35, -0.45),
       radius: 0.92,
       colors: [
-        AppPalette.rgb(0xFF1DE9C8), // 中心：亮青绿
-        AppPalette.rgb(0xFF0EA5E9), // 中段：明蓝
-        AppPalette.rgb(0xFF1557B0), // 边缘：宝石蓝
+        AppPalette.rgb(0xFFFFF0FA), // 中心：云朵粉白，提亮整盘
+        AppPalette.rgb(0xFF8FE3FF), // 中段：果汁蓝
+        AppPalette.rgb(0xFF7C6CF2), // 边缘：薰衣草紫，收住青春感
       ],
       stops: const [0.0, 0.5, 1.0],
     );
