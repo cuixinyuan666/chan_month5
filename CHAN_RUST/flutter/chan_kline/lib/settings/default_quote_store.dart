@@ -117,6 +117,11 @@ class DefaultQuote {
       begin.isNotEmpty &&
       end.isNotEmpty;
 
+  /// 旧版默认区间（2024 全年）快照识别：用于启动时迁移历史默认配置。
+  bool get isLegacy2024DefaultRange =>
+      begin.startsWith('2024/01/01 09:30') &&
+      (end.startsWith('2024/12/31 15:00') || !fullHistory);
+
   /// 旧记录可能残留 Windows `\\?\` 长路径前缀：读入即去掉。
   static String _cleanCachePath(String p) {
     if (Platform.isWindows && p.startsWith(r'\\?\')) return p.substring(4);

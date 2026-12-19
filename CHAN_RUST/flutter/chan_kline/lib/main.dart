@@ -1551,8 +1551,13 @@ class _KlineHomePageState extends State<KlineHomePage>
     ),
   };
 
-  static final _standardBeginDate = DateTime(2024, 1, 1, 9, 30, 0);
-  static final _standardEndDate = DateTime(2024, 12, 31, 15, 0, 0);
+  /// 原生直拉默认区间：从足够早的日期拉到今天，不再写死 2024 全年
+  /// （旧默认 2024/01/01~2024/12/31 会让所有股票的原生 K 线都被裁到 2024）。
+  static final _standardBeginDate = DateTime(1990, 1, 1, 9, 30, 0);
+  static DateTime get _standardEndDate {
+    final now = DateTime.now();
+    return DateTime(now.year, now.month, now.day, 15, 0, 0);
+  }
 
   @override
   void initState() {
@@ -3722,13 +3727,20 @@ class _KlineHomePageState extends State<KlineHomePage>
           } else {
             _syncDateRangeForCode(defQuote.code);
           }
-          final begin = _tryParseBarTime(defQuote.begin);
-          final end = _tryParseBarTime(defQuote.end);
-          if (begin != null && end != null && !end.isBefore(begin)) {
-            _beginDate = begin;
-            _endDate = end;
-          } else {
+          final legacyRange = defQuote.isLegacy2024DefaultRange;
+          if (legacyRange) {
+            // 旧版默认把起止区间写死为 2024 全年，启动时迁移为当前宽区间，
+            // 避免所有原生直拉都被 2024 区间裁断。
             _syncDateRangeForCode(defQuote.code);
+          } else {
+            final begin = _tryParseBarTime(defQuote.begin);
+            final end = _tryParseBarTime(defQuote.end);
+            if (begin != null && end != null && !end.isBefore(begin)) {
+              _beginDate = begin;
+              _endDate = end;
+            } else {
+              _syncDateRangeForCode(defQuote.code);
+            }
           }
           _marketSettings = _marketSettings.copyWith(
             mode: defQuote.mode == 'native'
@@ -3736,7 +3748,7 @@ class _KlineHomePageState extends State<KlineHomePage>
                 : QuoteFetchMode.tick,
             firstNTicks: defQuote.firstNTicks,
             firstNBars: defQuote.firstNBars,
-            fullHistory: defQuote.fullHistory,
+            fullHistory: legacyRange ? true : defQuote.fullHistory,
           );
         } else {
           _selectedCode = _preferredCode(codes);
@@ -3794,7 +3806,7 @@ class _KlineHomePageState extends State<KlineHomePage>
       mode: _marketSettings.mode == QuoteFetchMode.native ? 'native' : 'tick',
       firstNTicks: _marketSettings.firstNTicks,
       firstNBars: _marketSettings.firstNBars,
-      fullHistory: _effectiveFullHistory,
+      fullHistory: _marketSettings.fullHistory,
       cachePath: cachePath,
       updatedAt: DateTime.now().toIso8601String(),
     );

@@ -42,6 +42,33 @@ void main() {
     expect(q.isUsable, isFalse);
   });
 
+  test('旧版 2024 全年默认区间能被识别迁移', () {
+    const legacyOff = DefaultQuote(
+      code: '002269',
+      period: '1d',
+      begin: '2024/01/01 09:30:00',
+      end: '2024/12/31 15:00:00',
+      fullHistory: false,
+    );
+    const legacyOn = DefaultQuote(
+      code: '002269',
+      period: '1d',
+      begin: '2024/01/01 09:30:00',
+      end: '2024/12/31 15:00:00',
+      fullHistory: true,
+    );
+    const custom = DefaultQuote(
+      code: '002269',
+      period: '1d',
+      begin: '2025/01/02 09:30:00',
+      end: '2025/12/31 15:00:00',
+      fullHistory: false,
+    );
+    expect(legacyOff.isLegacy2024DefaultRange, isTrue);
+    expect(legacyOn.isLegacy2024DefaultRange, isTrue);
+    expect(custom.isLegacy2024DefaultRange, isFalse);
+  });
+
   test('save → load → clear 全链路（临时 dataRoot）', () async {
     final root = await Directory.systemTemp.createTemp('default_quote_');
     try {
