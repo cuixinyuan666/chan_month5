@@ -806,6 +806,9 @@ class _KlineChartState extends State<KlineChart> {
   int? _frozenAsOf;
   /// 冻结那一刻十字线吸附的 bar 下标：副图 chip 读数与面板读数都锚在它上面。
   int? _frozenBarIdx;
+  /// 轮盘「向后移动」松手时留下的冻结起点竖线（bars 下标）。
+  /// 只画一根与十字线竖线同样式的竖线；关闭/切换十字线模式或重新选择动作时清除。
+  int? _crosshairAnchorBarIdx;
   /// Ctrl+拖动：只移线不平移视口（冻结期间整图不许动）。
   bool _crosshairCtrlDrag = false;
 
@@ -1241,6 +1244,9 @@ class _KlineChartState extends State<KlineChart> {
         matchMode: widget.crosshairMatchMode,
         barTimeMs: _crosshairTimeMsNow(),
         tooltip: false,
+        dataFrozen: _crosshairFrozen,
+        frozenTimeMs: _frozenBarTimeMs(),
+        anchorTimeMs: _crosshairAnchorTimeMsNow(),
       );
     }
     _publishTooltipToBridge();
@@ -1340,12 +1346,20 @@ class _KlineChartState extends State<KlineChart> {
       // 十字信息面板由当前鼠标所在窗按本窗当前十字线根动态重算。
       dataFrozen: _crosshairFrozen,
       frozenTimeMs: _frozenBarTimeMs(),
+      anchorTimeMs: _crosshairAnchorTimeMsNow(),
     );
   }
 
   /// 冻结那根 K 的时间戳：被动窗按时刻对齐各自的图表 as-of（信息面板仍随线重算）。
   int? _frozenBarTimeMs() {
     final i = _frozenBarIdx;
+    if (i == null || widget.bars.isEmpty) return null;
+    return widget.bars[i.clamp(0, widget.bars.length - 1)].timeMs;
+  }
+
+  /// 轮盘冻结起点锚线那根 K 的时间戳：供其它联动窗画同一根锚点竖线。
+  int? _crosshairAnchorTimeMsNow() {
+    final i = _crosshairAnchorBarIdx;
     if (i == null || widget.bars.isEmpty) return null;
     return widget.bars[i.clamp(0, widget.bars.length - 1)].timeMs;
   }
@@ -1385,11 +1399,16 @@ class _KlineChartState extends State<KlineChart> {
       _crosshairX = null;
       _crosshairY = null;
       _crosshairBarIdx = null;
+      _crosshairAnchorBarIdx = null;
       return;
     }
-    // Ctrl 冻结图表绘制：先按联动广播对齐本窗冻结点（只冻图表 as-of），
+    // Ctrl/轮盘冻结图表绘制：先按联动广播对齐本窗冻结点（只冻图表 as-of），
     // 再走下面实时更新十字线位置；十字信息窗仍按当前根动态重算。
     _applySyncedDataFreeze();
+    final anchorMs = s.crosshairAnchorTimeMs;
+    _crosshairAnchorBarIdx = anchorMs == null
+        ? null
+        : barIndexAtTimeMs(widget.bars, anchorMs);
     // 跨窗同步主窗冻结点，各窗图表保持按下 Ctrl 时的画面；
     // 十字信息窗口由当前鼠标所在窗按本窗当前十字线根动态补算（不拍行快照）。
     final plotH = math.max(1.0, contentBottom - plotTop);
@@ -1432,11 +1451,12 @@ class _KlineChartState extends State<KlineChart> {
     if (s == null) return;
     final frozenTimeMs = s.crosshairFrozenTimeMs;
     if (!s.crosshairDataFrozen || frozenTimeMs == null) {
-      if (_crosshairFrozen) {
+      if (_crosshairFrozen || _crosshairAnchorBarIdx != null) {
         _crosshairFrozen = false;
         _crosshairWheelFreeze = false;
         _frozenBarIdx = null;
         _frozenAsOf = null;
+        _crosshairAnchorBarIdx = null;
         _crosshairCtrlDrag = false;
       }
       return;
@@ -1536,6 +1556,7 @@ class _KlineChartState extends State<KlineChart> {
     _crosshairWheelFreeze = false;
     _frozenBarIdx = null;
     _frozenAsOf = null;
+    _crosshairAnchorBarIdx = null;
     _crosshairCtrlDrag = false;
   }
 
@@ -1663,6 +1684,17 @@ class _KlineChartState extends State<KlineChart> {
     }
 
     if (lenChanged || seriesChanged) {
+      // 数据换了/根数变了：轮盘留下的冻结锚线作废，避免锚到错位的 K。
+      final hadWheelAnchor =
+          _crosshairAnchorBarIdx != null || _crosshairWheelFreeze;
+      _crosshairAnchorBarIdx = null;
+      if (_crosshairWheelFreeze) {
+        _crosshairFrozen = false;
+        _crosshairWheelFreeze = false;
+        _frozenBarIdx = null;
+        _frozenAsOf = null;
+      }
+      if (hadWheelAnchor) _scheduleCrosshairBroadcast();
       // 贴右步进 / autoFollowLatest：bars 变长后十字线吸附新最右端（步进当下性）
       if (widget.autoFollowLatest &&
           _crosshairEnabled &&
@@ -2023,13 +2055,16 @@ class _KlineChartState extends State<KlineChart> {
   void _endCrosshairFreeze({bool rebuild = true}) {
     if (!_crosshairFrozen &&
         !_crosshairWheelFreeze &&
-        _frozenAsOf == null) {
+        _frozenAsOf == null &&
+        _crosshairAnchorBarIdx == null) {
       return;
     }
     _crosshairFrozen = false;
     _crosshairWheelFreeze = false;
     _frozenBarIdx = null;
     _frozenAsOf = null;
+    // 关闭/切换十字线模式或重新发起十字线动作：冻结起点竖线一并作废。
+    _crosshairAnchorBarIdx = null;
     _crosshairCtrlDrag = false;
     if (rebuild) {
       _publishTooltipToBridge();
@@ -3504,7 +3539,9 @@ class _KlineChartState extends State<KlineChart> {
       // 不可用扇区保持高亮但不执行、不播确认音。
       if (nowInConfirm) {
         final action = WheelAction.values[idx];
-        if (_wheelActionEnabled(action)) _triggerWheelAction(action);
+        if (_wheelActionEnabled(action)) {
+          _triggerWheelAction(action, triggerPos: pos);
+        }
       }
       return;
     }
@@ -3514,7 +3551,8 @@ class _KlineChartState extends State<KlineChart> {
   }
 
   /// 滑出扇区：确定动作、播放确认音、隐藏轮盘、按需初始化功能。
-  void _triggerWheelAction(WheelAction action) {
+  /// [triggerPos] 为越过确认环那一刻的手指本地坐标（向后移动选起点用）。
+  void _triggerWheelAction(WheelAction action, {Offset? triggerPos}) {
     if (!_wheelActionEnabled(action)) return;
     MetalSfx.confirm();
     // 十字线已开启时，“十字线”扇区文案变为“关闭十字线”，直接退出十字线态。
@@ -3558,28 +3596,54 @@ class _KlineChartState extends State<KlineChart> {
         action == WheelAction.crosshairInfo ||
         action == WheelAction.historyMove) {
       _activateWheelCrosshair(
-        // 向后移动保持当前十字信息窗开关（若原本带信息窗则继续显示，便于读历史）。
+        // 向后移动固定开启十字信息窗，便于拖动选起点时同步读历史。
         withTooltip: action == WheelAction.crosshairInfo ||
-            (action == WheelAction.historyMove && _crosshairShowTooltip),
-        freeze: action == WheelAction.historyMove,
+            action == WheelAction.historyMove,
+        // 向后移动在选起点阶段实时跟随手指（图表按当前根实时重算），
+        // 等松手才锁定冻结起点并留下竖线。
+        freeze: false,
+        startPos: triggerPos,
       );
     }
   }
 
-  /// 激活十字线（轮盘触发）：linesOnly / withTooltip / 冻结读历史。
-  void _activateWheelCrosshair({required bool withTooltip, required bool freeze}) {
+  /// 激活十字线（轮盘触发）：linesOnly / withTooltip / 实时跟随。
+  /// [startPos] 为起始手指坐标；null 时用轮盘中心。
+  void _activateWheelCrosshair({
+    required bool withTooltip,
+    required bool freeze,
+    Offset? startPos,
+  }) {
     _clearTickIdleYinYang(rebuild: false);
     _endCrosshairFreeze(rebuild: false);
+    final pos = startPos ?? _wheelCenter;
     setState(() {
       _iAmCrosshairOwner = true;
       _crosshairMode = withTooltip
           ? CrosshairMode.withTooltip
           : CrosshairMode.linesOnly;
-      _crosshairX = _wheelCenter.dx;
-      _crosshairY = _wheelCenter.dy;
-      _updateCrosshairAt(_wheelCenter, _wheelPlotTop, _wheelContentBottom);
+      _crosshairX = pos.dx;
+      _crosshairY = pos.dy;
+      _updateCrosshairAt(pos, _wheelPlotTop, _wheelContentBottom);
     });
     if (freeze) _beginCrosshairFreezeForWheel(rebuild: true);
+  }
+
+  /// 轮盘“向后移动”松手锁定：冻结端点停在松手所在根，保留起点竖线。
+  /// 此后十字线还可继续移动并更新信息窗，但图表 as-of 不再跟动。
+  void _lockWheelHistoryAnchor({bool rebuild = true}) {
+    if (!_crosshairEnabled) return;
+    final idx = _crosshairBarIdx;
+    if (idx == null || widget.bars.isEmpty) return;
+    final clamped = idx.clamp(0, widget.bars.length - 1);
+    _crosshairWheelFreeze = true;
+    _crosshairFrozen = true;
+    _crosshairAnchorBarIdx = clamped;
+    _frozenBarIdx = clamped;
+    _frozenAsOf = widget.bars[clamped].idx;
+    _publishTooltipToBridge();
+    _scheduleCrosshairBroadcast();
+    if (rebuild) _scheduleRedraw();
   }
 
   /// 操作阶段：按动作把手指增量应用到缩放/十字线。
@@ -3630,6 +3694,10 @@ class _KlineChartState extends State<KlineChart> {
   void _onZoneLongPressEnd(LongPressEndDetails d) {
     // 轮盘抬手：结束本次操作；十字线类保持开启（用户确认），缩放模式退出。
     if (_wheelActive) {
+      // 向后移动：松手这根就是后退起点，锁定冻结并留下起点竖线。
+      if (_wheelAction == WheelAction.historyMove) {
+        _lockWheelHistoryAnchor(rebuild: false);
+      }
       _closeWheelUi();
       _longPressZone = null;
       return;
@@ -3645,7 +3713,12 @@ class _KlineChartState extends State<KlineChart> {
 
   /// 长按被系统取消/路由接管时的统一清理（幂等：zone 置空后不重复触发 stop）。
   void _cancelLongPressState() {
-    if (_wheelActive) _closeWheelUi();
+    if (_wheelActive) {
+      if (_wheelAction == WheelAction.historyMove) {
+        _lockWheelHistoryAnchor(rebuild: false);
+      }
+      _closeWheelUi();
+    }
     final zone = _longPressZone;
     _longPressZone = null;
     if (mounted && _holdZone != null) {
@@ -4794,6 +4867,7 @@ class _KlineChartState extends State<KlineChart> {
               crosshairX: _crosshairX,
               crosshairY: _crosshairY,
               crosshairBarIdx: _crosshairBarIdx,
+              crosshairAnchorBarIdx: _crosshairAnchorBarIdx,
               truncationCheck: widget.truncationCheck,
               showBuildingDash: widget.showBuildingDash,
               earlyDynamicUnit: widget.earlyDynamicUnit,
@@ -5384,6 +5458,7 @@ class _KlineCompositePainter extends CustomPainter {
     required this.crosshairX,
     required this.crosshairY,
     required this.crosshairBarIdx,
+    this.crosshairAnchorBarIdx,
     this.truncationCheck = true,
     this.showBuildingDash = true,
     this.earlyDynamicUnit = true,
@@ -5475,6 +5550,8 @@ class _KlineCompositePainter extends CustomPainter {
   final double? crosshairX;
   final double? crosshairY;
   final int? crosshairBarIdx;
+  /// 轮盘「向后移动」松手留下的冻结起点竖线（bars 下标）；null=不画。
+  final int? crosshairAnchorBarIdx;
   /// 截断机制开关：关则不画 Kn截断副图
   final bool truncationCheck;
   /// 构建中/未确认元素虚线开关：开=末组合并框虚线 + K0/K1/KN 构建中连线虚线；关=全部实线（不区分构建中）
@@ -5602,6 +5679,7 @@ class _KlineCompositePainter extends CustomPainter {
 
     if (layer == _ChartPaintLayer.crosshair) {
       if (crosshairEnabled && crosshairX != null && crosshairY != null) {
+        _drawCrosshairAnchor(canvas, size, contentBottom, plotTop);
         _drawCrosshair(canvas, size, contentBottom, plotTop, priceRange);
       }
       return;
@@ -13657,6 +13735,25 @@ class _KlineCompositePainter extends CustomPainter {
     }
   }
 
+  /// 轮盘「向后移动」冻结起点：只画一根与十字线竖线同样式的竖线，
+  /// 不带横线和价格标签；活动十字线照常在其之上绘制。
+  void _drawCrosshairAnchor(
+    Canvas canvas,
+    Size size,
+    double contentBottom,
+    double plotTop,
+  ) {
+    final idx = crosshairAnchorBarIdx;
+    if (idx == null || idx < 0) return;
+    final safeRight = math.max(KlineViewport.padL, size.width - KlineViewport.padR);
+    final x = viewport.barCenterX(idx, size.width);
+    if (!x.isFinite || x < KlineViewport.padL || x > safeRight) return;
+    final paint = Paint()
+      ..color = AppPalette.textPrimary
+      ..strokeWidth = 1.2;
+    canvas.drawLine(Offset(x, plotTop), Offset(x, contentBottom), paint);
+  }
+
   void _drawCrosshair(Canvas canvas, Size size, double contentBottom, double plotTop, PriceRange pr) {
     // 绘图区高度不足时避免 clamp 下界>上界
     final safeRight = math.max(KlineViewport.padL, size.width - KlineViewport.padR);
@@ -13882,12 +13979,36 @@ class _KlineCompositePainter extends CustomPainter {
             oldDelegate.crosshairX != crosshairX ||
             oldDelegate.crosshairY != crosshairY ||
             oldDelegate.crosshairBarIdx != crosshairBarIdx ||
+            oldDelegate.crosshairAnchorBarIdx != crosshairAnchorBarIdx ||
             oldDelegate.segAsOf != segAsOf ||
             oldDelegate.subIndicators != subIndicators ||
             oldDelegate.chipConfig != chipConfig ||
             oldDelegate.bars != bars;
     }
   }
+}
+
+/// 测试/机器人验证用：读取轮盘冻结起点、冻结 as-of 与当前活动十字线的状态。
+({int? anchorBarIdx, int? frozenAsOf, int? frozenBarIdx, int? crosshairBarIdx,
+  bool wheelFreeze, bool frozen}) debugCrosshairWheelStateOf(State state) {
+  if (state is! _KlineChartState) {
+    return (
+      anchorBarIdx: null,
+      frozenAsOf: null,
+      frozenBarIdx: null,
+      crosshairBarIdx: null,
+      wheelFreeze: false,
+      frozen: false,
+    );
+  }
+  return (
+    anchorBarIdx: state._crosshairAnchorBarIdx,
+    frozenAsOf: state._frozenAsOf,
+    frozenBarIdx: state._frozenBarIdx,
+    crosshairBarIdx: state._crosshairBarIdx,
+    wheelFreeze: state._crosshairWheelFreeze,
+    frozen: state._crosshairFrozen,
+  );
 }
 
 /// 机器人验证/测试用：跑真实 painter 的展示轨计算，返回某窗口实际画出的
