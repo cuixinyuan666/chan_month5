@@ -61,10 +61,12 @@ Future<void> showAndroidSettingsSheet({
                   ),
                   Divider(height: 1, color: AppPalette.rgb(0x33FFFFFF)),
                   Expanded(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
-                      child: builder(sheetCtx, setSheetState),
-                    ),
+                    // 内容区交给调用方自行管理滚动：移动端设置导航是
+                    // 「主列表 / 详情页」两级结构，详情页需要自己的
+                    // 固定返回栏 + 内部滚动区，这里只给出确定高度，
+                    // 不能再套一层 SingleChildScrollView（会让内部的
+                    // Expanded 失去高度约束）。
+                    child: builder(sheetCtx, setSheetState),
                   ),
                 ],
               ),

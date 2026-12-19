@@ -7,6 +7,7 @@ import 'package:chan_kline/theme/app_palette.dart';
 import 'package:chan_kline/theme/theme_chooser.dart';
 import 'package:chan_kline/theme/theme_settings_store.dart';
 
+import 'mobile/mobile_settings_nav.dart';
 import 'settings_panel_widgets.dart';
 import 'ticks_full_upload_panel.dart';
 
@@ -285,10 +286,7 @@ class SettingsHomePanel extends StatelessWidget {
       if (statRunning) '计优中',
       if (mlActive) '学习中',
     ];
-    return SettingsDesk(
-      index: deskIndex,
-      onChanged: onDeskIndex,
-      sections: [
+    final sections = [
         SettingsDeskSection(
           title: '行情',
           railLabel: '行情',
@@ -334,7 +332,20 @@ class SettingsHomePanel extends StatelessWidget {
           searchTerms: '界面与操作 维护与同步 主题 暖色 亮度 交互 同步 排查 复制',
           children: _benchChildren(),
         ),
-      ],
+    ];
+    if (forMobileSheet) {
+      // 移动端整体重构：主列表 + 抽屉详情页两级导航，贴合安卓系统设置 App
+      // 的操作习惯，而不是桌面那种常驻分区台的局部换皮。
+      return MobileSettingsDrillDown(
+        index: deskIndex,
+        onChanged: onDeskIndex,
+        sections: sections,
+      );
+    }
+    return SettingsDesk(
+      index: deskIndex,
+      onChanged: onDeskIndex,
+      sections: sections,
     );
   }
 
