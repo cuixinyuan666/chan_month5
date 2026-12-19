@@ -97,7 +97,7 @@ void main() {
     // 十字线开启时长按中区仍能弹出轮盘，且该扇区文案变为“关闭十字线”。
     gesture = await _longPress(tester, center);
     expect(find.byType(GestureWheel), findsOneWidget);
-    expect(find.text('关闭\n十字线'), findsOneWidget);
+    expect(find.text('关十字线'), findsOneWidget);
 
     // 再滑到该扇区（越过确认环）：关闭十字线，轮盘收起。
     await gesture.moveBy(const Offset(136, -44));
@@ -110,7 +110,7 @@ void main() {
     gesture = await _longPress(tester, center);
     expect(find.byType(GestureWheel), findsOneWidget);
     expect(find.text('十字线'), findsOneWidget);
-    expect(find.text('关闭\n十字线'), findsNothing);
+    expect(find.text('关十字线'), findsNothing);
     await gesture.up();
     await tester.pumpAndSettle();
     expect(find.byType(GestureWheel), findsNothing);

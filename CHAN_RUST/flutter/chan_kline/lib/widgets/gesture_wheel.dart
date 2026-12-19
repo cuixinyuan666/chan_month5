@@ -120,15 +120,17 @@ class GestureWheel extends StatelessWidget {
   ];
 
   /// 扇区文案（精简，10 扇区空间有限）。顺序必须对应 [WheelAction] 声明顺序。
+  /// 统一单行、不带换行符：多行文字旋转后视觉杂乱、不像沿半径辐射，
+  /// 单行才能让每个标签都清晰地朝外放射排布。
   static const List<String> sectorLabels = [
     '竖向缩放', // 0 顶
     '退至首根', // 1
     '十字线', // 2
     '向后移动', // 3
-    '播放/\n暂停', // 4
+    '播放暂停', // 4
     '横向缩放', // 5 底
     '进至末根', // 6
-    '十字线\n信息窗', // 7
+    '十字信息', // 7
     '重置视图', // 8
     '设置', // 9
   ];
@@ -152,7 +154,7 @@ class GestureWheel extends StatelessWidget {
 
   String _labelFor(int i) {
     if (crosshairEnabled && i == WheelAction.crosshairOnly.index) {
-      return '关闭\n十字线';
+      return '关十字线';
     }
     return sectorLabels[i];
   }
@@ -219,19 +221,6 @@ class GestureWheel extends StatelessWidget {
     );
   }
 
-  /// 扇区中心角 → 可读的放射状旋转角（度）：令标签文字方向自轮盘中心向外
-  /// 辐射排布（基线与半径方向重合），并折回 (-90°, 90°] 区间，
-  /// 避免左半圈文字被转得上下颠倒。
-  static double _radialTiltDeg(double sectorAngleDeg) {
-    var t = sectorAngleDeg;
-    t = ((t + 180) % 360) - 180;
-    if (t > 90 || t < -90) {
-      t += 180;
-      t = ((t + 180) % 360) - 180;
-    }
-    return t;
-  }
-
   Widget _buildSector(int i, Offset c, double radius) {
     final selected = selectedIndex == i;
     final disabled = disabledIndices.contains(i);
@@ -246,13 +235,9 @@ class GestureWheel extends StatelessWidget {
     final bgColor = selected
         ? (disabled
               ? Colors.white.withValues(alpha: 0.16)
-              : catColor.withValues(alpha: 0.96))
-        : Color.lerp(
-              const Color(0xFF2B1946), // 深糖紫底，衬鲜亮青春盘面
-              catColor,
-              disabled ? 0.04 : 0.22,
-            )!
-            .withValues(alpha: disabled ? 0.62 : 0.95);
+              : catColor.withValues(alpha: 0.98))
+        // 深盘面上用类别色的糖果色半透明底，白字清晰、同类一眼可辨。
+        : catColor.withValues(alpha: disabled ? 0.18 : 0.55);
     final textColor = disabled
         ? AppPalette.textPrimary.withValues(alpha: 0.32)
         : Colors.white;
@@ -298,6 +283,19 @@ class GestureWheel extends StatelessWidget {
       ),
     );
   }
+
+  /// 扇区中心角 → 可读的放射状旋转角（度）：令标签文字方向自轮盘中心向外
+  /// 辐射排布（基线与半径方向重合），并折回 (-90°, 90°] 区间，
+  /// 避免左半圈文字被转得上下颠倒。
+  static double _radialTiltDeg(double sectorAngleDeg) {
+    var t = sectorAngleDeg;
+    t = ((t + 180) % 360) - 180;
+    if (t > 90 || t < -90) {
+      t += 180;
+      t = ((t + 180) % 360) - 180;
+    }
+    return t;
+  }
 }
 
 /// 金属质感盘面：径向渐变 + 扇区分隔 + 高光边 + 外阴影。
@@ -331,14 +329,15 @@ class _WheelPainter extends CustomPainter {
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10),
     );
 
-    // 盘面：鲜亮青春的糖果色径向渐变（中心云朵粉白 → 果汁蓝 → 薰衣草紫边缘）。
+    // 盘面：深色霓虹径向渐变（中心深蓝紫 → 靛蓝 → 深墨蓝边缘）。
+    // 深色底衬托鲜亮糖果色标签与类别淡底，对比更强、层次更清晰、更耐看。
     final grad = RadialGradient(
       center: const Alignment(-0.35, -0.45),
       radius: 0.92,
       colors: [
-        AppPalette.rgb(0xFFFFF0FA), // 中心：云朵粉白，提亮整盘
-        AppPalette.rgb(0xFF8FE3FF), // 中段：果汁蓝
-        AppPalette.rgb(0xFF7C6CF2), // 边缘：薰衣草紫，收住青春感
+        AppPalette.rgb(0xFF33245E), // 中心：深蓝紫
+        AppPalette.rgb(0xFF1F2B5E), // 中段：靛蓝
+        AppPalette.rgb(0xFF111833), // 边缘：深墨蓝
       ],
       stops: const [0.0, 0.5, 1.0],
     );
@@ -369,16 +368,8 @@ class _WheelPainter extends CustomPainter {
       );
     }
 
-    // 扇区分隔线（10 条，每 36°）
-    final sep = Paint()
-      ..color = Colors.white.withValues(alpha: 0.38)
-      ..strokeWidth = 1.6;
-    for (var i = 0; i < kWheelSectorCount; i++) {
-      final a = (GestureWheel.sectorAngles[i] + 18) * math.pi / 180;
-      canvas.drawLine(c, c + Offset(math.cos(a), math.sin(a)) * radius, sep);
-    }
-
-    // 选中扇区已在上面的类别色淡底里以更高透明度(0.42)强调，这里不再叠加 accent 色。
+    // 不画任何扇区分隔线：旋转后的标签胶囊内缘会压到线上，看起来就是
+    // 每个选项文字下面拖着一条「下划线」。分区完全由类别色淡底承担，彻底去掉横线。
 
     // ── 确认区（同心环带）：小圆(盘面边缘 radius) 与 外圈大圆(outerR) 之间 ──
     // 这是「确认区域」：手指滑入环带时环带整体变绿作为反馈，越过内边界即确认执行。

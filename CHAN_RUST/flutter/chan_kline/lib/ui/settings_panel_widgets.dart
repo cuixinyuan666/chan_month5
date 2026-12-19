@@ -372,30 +372,23 @@ class SettingsGroupLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Container(
-          width: 3,
-          height: 12,
-          decoration: BoxDecoration(
-            color: AppPalette.accent,
-            borderRadius: BorderRadius.circular(2),
-          ),
+    // Material 3 风格分组标签：柔和强调色胶囊底 + 主色文字，替代旧的细竖条。
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: AppPalette.accent.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        text,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          color: AppPalette.accent,
         ),
-        const SizedBox(width: 6),
-        Expanded(
-          child: Text(
-            text,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              color: AppPalette.textSecondary,
-            ),
-          ),
-        ),
-      ],
+      ),
     );
   }
 }
@@ -457,10 +450,25 @@ class SettingsSwitchRow extends StatelessWidget {
             onPressed: onHelp!,
             tooltip: helpTooltip ?? '说明',
           ),
-        Switch(
-          value: value,
-          onChanged: onChanged,
-          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        // Material 3 主题色开关：用主题强调色替代系统默认色，更现代、与 App 一致。
+        SwitchTheme(
+          data: SwitchThemeData(
+            thumbColor: WidgetStateProperty.resolveWith((states) {
+              if (states.contains(WidgetState.selected)) return AppPalette.accent;
+              return AppPalette.textSecondary.withValues(alpha: 0.7);
+            }),
+            trackColor: WidgetStateProperty.resolveWith((states) {
+              if (states.contains(WidgetState.selected)) {
+                return AppPalette.accent.withValues(alpha: 0.5);
+              }
+              return AppPalette.border;
+            }),
+          ),
+          child: Switch(
+            value: value,
+            onChanged: onChanged,
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
         ),
       ],
     );
