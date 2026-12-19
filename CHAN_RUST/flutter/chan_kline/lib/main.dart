@@ -3270,6 +3270,32 @@ class _KlineHomePageState extends State<KlineHomePage>
   }
 
   /// 切换股票时对齐各自默认加载区间。
+  /// 读取该股票的上市日期（YYYYMMDD，来自通达信日线全历史首根，
+  /// Rust 在全量/前N笔加载时落盘到 <dataRoot>/.tdx_protocol_cache/<code>/_list_date.txt）。
+  /// 返回 null 表示无缓存（如 test 股、尚未联网取过），调用方回退到 1990。
+  DateTime? _listingDateFor(String code) {
+    if (code == 'test' || _dataRoot.isEmpty) return null;
+    try {
+      final f = File(
+        '$_dataRoot${Platform.pathSeparator}.tdx_protocol_cache'
+        '${Platform.pathSeparator}$code${Platform.pathSeparator}_list_date.txt',
+      );
+      if (!f.existsSync()) return null;
+      final raw = f.readAsStringSync().trim();
+      if (raw.length != 8) return null;
+      final y = int.tryParse(raw.substring(0, 4));
+      final m = int.tryParse(raw.substring(4, 6));
+      final d = int.tryParse(raw.substring(6, 8));
+      if (y == null || m == null || d == null) return null;
+      if (y < 1990 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) {
+        return null;
+      }
+      return DateTime(y, m, d, 9, 30, 0);
+    } catch (_) {
+      return null;
+    }
+  }
+
   void _syncDateRangeForCode(String code) {
     // 全平台统一：不再对 Android 的 002003 套用内置种子区间，
     // 数据与默认值已由 a_Data/.default_quote.json 统一驱动。
@@ -3319,7 +3345,10 @@ class _KlineHomePageState extends State<KlineHomePage>
       _beginDate = range.$1;
       _endDate = range.$2;
     } else {
-      _beginDate = _standardBeginDate;
+      // 默认起始日优先取该股票上市日（全量加载时 Rust 已落盘缓存），
+      // 无缓存（未联网取过/test）才回退到 1990。顶栏起止时间随之显示真实上市日。
+      final listing = _listingDateFor(code);
+      _beginDate = listing ?? _standardBeginDate;
       _endDate = _standardEndDate;
     }
   }
@@ -4050,6 +4079,12 @@ class _KlineHomePageState extends State<KlineHomePage>
       final pendingMute = quality.shouldPrompt(tickDistEnabled: tickDistOn);
       setState(() {
         _allBars = bars;
+        // 全量加载成功后，用实际拿到的最早一根 K 的日期刷新起始日 —— 全量下
+        // 这就是该股票的真实上市日。修复：加载前缓存可能还没有上市日、顶栏仍显示 1990。
+        if (_effectiveFullHistory && bars.isNotEmpty) {
+          final firstBarTime = _tryParseBarTime(bars.first.timeText);
+          if (firstBarTime != null) _beginDate = firstBarTime;
+        }
         // 2026-12-08：任一次成功加载都解除「配置待加载」锁，主图恢复操作
         _marketDirty = false;
         _stepIdx = bars.isEmpty ? -1 : 0;
@@ -5368,6 +5403,8 @@ class _KlineHomePageState extends State<KlineHomePage>
           _syncDateRangeForCode(v);
           _marketDirty = true;
         });
+        // 选中代码后立即查中文名，顶栏尽快显示名称。
+        unawaited(_refreshStockName(v));
       },
     );
   }
@@ -5406,6 +5443,9 @@ class _KlineHomePageState extends State<KlineHomePage>
       _marketDirty = true;
     }, sheetSetState: sheetSetState);
     _msgHistory.append('手输代码 $text');
+    // 手输/切换代码后立即查中文名，不必等点「加载数据」——
+    // 解决输入代码后顶栏只显示代码、没有中文名的问题。
+    unawaited(_refreshStockName(text));
   }
 
   Future<void> _setQuoteNative(bool native, {StateSetter? sheetSetState}) async {
