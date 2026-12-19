@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import 'package:chan_kline/theme/app_palette.dart';
 
+import 'tech_controls.dart';
 import '../settings_panel_widgets.dart'
     show SettingsDeskSection, SettingsGroupLabel, SettingsPanelTheme;
 
@@ -69,15 +70,9 @@ class _MobileSettingsDrillDownState extends State<MobileSettingsDrillDown> {
     return result;
   }
 
-  /// 分类图标底色轮换色板：按序号区分色块，列表一眼可扫；按位置轮换而非
-  /// 绑死标题文案，分类增删也不会错位——呼应轮盘的鲜亮青春配色基调。
-  static const List<Color> _tints = [
-    Color(0xFF2FE6D8), // 薄荷青
-    Color(0xFF6C8CFF), // 鸢尾蓝
-    Color(0xFFFF9452), // 蜜桃橙
-    Color(0xFFFF6FA3), // 樱花粉
-    Color(0xFFFFCB4D), // 暖金黄
-  ];
+  /// 科技风配色收敛：只用青蓝渐变两端色交替，其余全走中性灰阶，
+  /// 不再五色糖果轮换。
+  static const List<Color> _tints = [TechPalette.cyan, TechPalette.blue];
 
   @override
   void initState() {
@@ -154,23 +149,17 @@ class _MobileSettingsDrillDownState extends State<MobileSettingsDrillDown> {
     ];
   }
 
-  /// 卡片底色：浅色用半透明次级底，深色在暗面上叠一层略亮的玻璃感。
-  Color get _cardFill =>
-      AppPalette.surfaceAlt.withValues(alpha: AppPalette.isDark ? 0.32 : 0.52);
+  Color get _hairline => TechPalette.hairline;
 
-  Color get _hairline =>
-      AppPalette.border.withValues(alpha: AppPalette.isDark ? 0.55 : 0.72);
-
-  /// 让亮色色板在浅色主题下也能看清图标：向主文字色轻微收一点明度。
   Color _iconTint(Color tint) =>
       Color.lerp(
         tint,
         AppPalette.textPrimary,
-        AppPalette.isDark ? 0.08 : 0.26,
+        AppPalette.isDark ? 0.05 : 0.30,
       ) ??
       tint;
 
-  /// 列表卡片：大圆角 + 细描边，浅色主题再加一点轻阴影拉开层次。
+  /// 玻璃卡片：半透明渐变底 + 顶部高光边 + 深色微弱外发光。
   Widget _surfaceCard({
     required Widget child,
     EdgeInsetsGeometry? margin,
@@ -180,20 +169,7 @@ class _MobileSettingsDrillDownState extends State<MobileSettingsDrillDown> {
     return Container(
       margin: margin,
       padding: padding,
-      decoration: BoxDecoration(
-        color: _cardFill,
-        borderRadius: BorderRadius.circular(radius),
-        border: Border.all(color: _hairline),
-        boxShadow: AppPalette.isDark
-            ? null
-            : [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.035),
-                  blurRadius: 14,
-                  offset: const Offset(0, 4),
-                ),
-              ],
-      ),
+      decoration: TechPalette.glassCard(radius: radius),
       clipBehavior: Clip.antiAlias,
       child: Material(color: Colors.transparent, child: child),
     );
@@ -215,29 +191,24 @@ class _MobileSettingsDrillDownState extends State<MobileSettingsDrillDown> {
             tint.withValues(alpha: AppPalette.isDark ? 0.12 : 0.12),
           ],
         ),
-        border: Border.all(color: tint.withValues(alpha: 0.28)),
+        border: Border.all(color: tint.withValues(alpha: 0.45)),
+        boxShadow: [
+          BoxShadow(
+            color: tint.withValues(alpha: AppPalette.isDark ? 0.30 : 0.16),
+            blurRadius: 10,
+          ),
+        ],
       ),
       child: Icon(icon, size: size * 0.46, color: ink),
     );
   }
 
-  /// 行尾箭头：小圆底，避免裸箭头在卡片右侧显得单薄。
+  /// 行尾细线箭头。
   Widget _chevron() {
-    return Container(
-      width: 28,
-      height: 28,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: AppPalette.surface.withValues(
-          alpha: AppPalette.isDark ? 0.35 : 0.75,
-        ),
-        border: Border.all(color: _hairline),
-      ),
-      child: Icon(
-        Icons.chevron_right_rounded,
-        size: 18,
-        color: AppPalette.textSecondary,
-      ),
+    return Icon(
+      Icons.arrow_forward_ios_rounded,
+      size: 15,
+      color: TechPalette.accentText.withValues(alpha: 0.85),
     );
   }
 
@@ -255,8 +226,8 @@ class _MobileSettingsDrillDownState extends State<MobileSettingsDrillDown> {
         if (!didPop && !atRoot) _back();
       },
       child: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 180),
-        switchInCurve: Curves.easeOutCubic,
+        duration: const Duration(milliseconds: 320),
+        switchInCurve: Curves.easeOutBack,
         switchOutCurve: Curves.easeInCubic,
         transitionBuilder: (child, animation) => FadeTransition(
           opacity: animation,
@@ -349,7 +320,7 @@ class _MobileSettingsDrillDownState extends State<MobileSettingsDrillDown> {
               ),
               focusedBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(18),
-                borderSide: BorderSide(color: AppPalette.accent, width: 1.6),
+                borderSide: const BorderSide(color: TechPalette.cyan, width: 1.6),
               ),
             ),
           ),
@@ -415,7 +386,10 @@ class _MobileSettingsDrillDownState extends State<MobileSettingsDrillDown> {
                     final i = hits[row];
                     final section = widget.sections[i];
                     final tint = _tints[i % _tints.length];
-                    return _surfaceCard(
+                    return TechStaggerIn(
+                      index: row,
+                      child: TechPressScale(
+                        child: _surfaceCard(
                       margin: const EdgeInsets.only(bottom: 10),
                       child: InkWell(
                         key: Key('mobile-settings-row-${section.title}'),
@@ -440,8 +414,8 @@ class _MobileSettingsDrillDownState extends State<MobileSettingsDrillDown> {
                                         overflow: TextOverflow.ellipsis,
                                         style: TextStyle(
                                           fontSize: 16,
-                                          fontWeight: FontWeight.w700,
-                                          letterSpacing: 0.1,
+                                          fontWeight: FontWeight.w800,
+                                          letterSpacing: 0.3,
                                           color: AppPalette.textPrimary,
                                         ),
                                       ),
@@ -464,6 +438,8 @@ class _MobileSettingsDrillDownState extends State<MobileSettingsDrillDown> {
                               ],
                             ),
                           ),
+                        ),
+                      ),
                         ),
                       ),
                     );
@@ -560,7 +536,7 @@ class _MobileSettingsDrillDownState extends State<MobileSettingsDrillDown> {
           title: section.title,
           subtitle: '${groups.length} 个分组',
         ),
-        Container(height: 1, color: AppPalette.border.withValues(alpha: 0.5)),
+        TechPalette.fadeDivider(),
         if (groups.isEmpty)
           Expanded(
             child: Center(
@@ -611,7 +587,10 @@ class _MobileSettingsDrillDownState extends State<MobileSettingsDrillDown> {
               itemCount: groups.length,
               itemBuilder: (_, g) {
                 final group = groups[g];
-                return _surfaceCard(
+                return TechStaggerIn(
+                  index: g,
+                  child: TechPressScale(
+                    child: _surfaceCard(
                   margin: const EdgeInsets.only(bottom: 10),
                   child: InkWell(
                     key: Key('mobile-settings-group-${section.title}-$g'),
@@ -643,6 +622,7 @@ class _MobileSettingsDrillDownState extends State<MobileSettingsDrillDown> {
                                   Text(
                                     '${group.items.length} 项设置',
                                     style: TextStyle(
+                                      fontFamily: TechPalette.mono,
                                       fontSize: 12,
                                       color: AppPalette.textSecondary,
                                     ),
@@ -655,6 +635,8 @@ class _MobileSettingsDrillDownState extends State<MobileSettingsDrillDown> {
                           ],
                         ),
                       ),
+                    ),
+                  ),
                     ),
                   ),
                 );
@@ -681,7 +663,7 @@ class _MobileSettingsDrillDownState extends State<MobileSettingsDrillDown> {
           title: group.title,
           subtitle: '${section.title} · ${group.items.length} 项',
         ),
-        Container(height: 1, color: AppPalette.border.withValues(alpha: 0.5)),
+        TechPalette.fadeDivider(),
         Expanded(
           child: SingleChildScrollView(
             key: Key('mobile-settings-sub-scroll-$g'),

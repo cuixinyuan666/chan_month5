@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:chan_kline/theme/app_palette.dart';
+import 'package:chan_kline/ui/mobile/tech_controls.dart';
 
 /// 设置面板统一间距与按钮样式。
 ///
@@ -240,8 +241,15 @@ class SettingsChoiceDropdown<T> extends StatelessWidget {
   final VoidCallback? onHelp;
   final String? helpTooltip;
 
+  static String _itemTitle(DropdownMenuItem<dynamic> item) {
+    final child = item.child;
+    if (child is Text && child.data != null) return child.data!;
+    return '${item.value}';
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (SettingsPanelTheme.androidNative) return _buildTech(context);
     // 帮助入口不再单独占一列（原来左侧 48px 的 IconButton 会把输入框挤到
     // 232px，长标签/长说明在窄面板里被截断）。改为输入框内的 suffixIcon，
     // 输入框保持整宽，问号也不会盖住控件的可点区域。
@@ -269,6 +277,106 @@ class SettingsChoiceDropdown<T> extends StatelessWidget {
       onChanged: onChanged,
     );
     return field;
+  }
+
+  /// 安卓科技风：点行弹底部玻璃抽屉选择器（选中辉光，>8 项带搜索）。
+  Widget _buildTech(BuildContext context) {
+    final options = <({T value, String title})>[
+      for (final item in items)
+        if (item.value != null)
+          (value: item.value as T, title: _itemTitle(item)),
+    ];
+    final matches = options.where((o) => o.value == value).toList();
+    final current = matches.isEmpty ? null : matches.first;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TechPressScale(
+          enabled: onChanged != null,
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              key: Key('tech-dropdown-$label'),
+              borderRadius: BorderRadius.circular(16),
+              onTap: onChanged == null
+                  ? null
+                  : () async {
+                      HapticFeedback.selectionClick();
+                      final picked = await showTechChoiceSheet<T>(
+                        context: context,
+                        title: label,
+                        value: value,
+                        options: options,
+                      );
+                      if (picked != null) onChanged!(picked);
+                    },
+              child: Container(
+                constraints: const BoxConstraints(minHeight: 58),
+                padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
+                decoration: TechPalette.glassCard(radius: 16),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 1.2,
+                              color: AppPalette.textSecondary,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            current?.title ?? '$value',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.w700,
+                              color: AppPalette.textPrimary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (onHelp != null)
+                      settingsHelpIcon(
+                        onPressed: onHelp!,
+                        tooltip: helpTooltip ?? '说明',
+                      ),
+                    Icon(
+                      Icons.unfold_more_rounded,
+                      size: 20,
+                      color: TechPalette.accentText,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        if (helper != null) ...[
+          const SizedBox(height: 6),
+          Text(
+            helper!,
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 12,
+              height: 1.3,
+              color: AppPalette.textSecondary,
+            ),
+          ),
+        ],
+      ],
+    );
   }
 }
 
@@ -461,7 +569,10 @@ class SettingsGroupLabel extends StatelessWidget {
         style: TextStyle(
           fontSize: 11,
           fontWeight: FontWeight.w700,
-          color: AppPalette.accent,
+          letterSpacing: SettingsPanelTheme.androidNative ? 1.4 : 0,
+          color: SettingsPanelTheme.androidNative
+              ? TechPalette.accentText
+              : AppPalette.accent,
         ),
       ),
     );
@@ -525,6 +636,9 @@ class SettingsSwitchRow extends StatelessWidget {
             onPressed: onHelp!,
             tooltip: helpTooltip ?? '说明',
           ),
+        if (SettingsPanelTheme.androidNative)
+          TechSwitch(value: value, onChanged: onChanged)
+        else
         // Material 3 主题色开关：用主题强调色替代系统默认色，更现代、与 App 一致。
         SwitchTheme(
           data: SwitchThemeData(
@@ -666,7 +780,17 @@ class SettingsChoiceCards<T> extends StatelessWidget {
           ),
         ],
         SizedBox(height: SettingsPanelTheme.androidNative ? 10 : 6),
-        if (layout == SettingsChoiceLayout.grid)
+        if (SettingsPanelTheme.androidNative &&
+            options.length >= 2 &&
+            options.length <= 4)
+          TechSegmented<T>(
+            value: value,
+            options: [
+              for (final o in options) (value: o.value, title: o.title),
+            ],
+            onChanged: onChanged,
+          )
+        else if (layout == SettingsChoiceLayout.grid)
           LayoutBuilder(
             builder: (context, c) {
               final cellW = c.maxWidth < 80 ? c.maxWidth : (c.maxWidth - 6) / 2;
@@ -698,7 +822,9 @@ class SettingsChoiceCards<T> extends StatelessWidget {
       message: option.tooltip ?? option.title,
       child: Material(
         color: selected
-            ? AppPalette.accent.withValues(alpha: android ? 0.14 : 0.16)
+            ? (android
+                ? TechPalette.cyan.withValues(alpha: 0.16)
+                : AppPalette.accent.withValues(alpha: 0.16))
             : (android
                 ? AppPalette.surface.withValues(
                     alpha: AppPalette.isDark ? 0.30 : 0.78,
@@ -710,7 +836,7 @@ class SettingsChoiceCards<T> extends StatelessWidget {
           borderRadius: BorderRadius.circular(radius),
           side: BorderSide(
             color: selected
-                ? AppPalette.accent
+                ? (android ? TechPalette.cyan : AppPalette.accent)
                 : AppPalette.border.withValues(alpha: android ? 0.7 : 1),
             width: selected ? 1.5 : 1,
           ),
@@ -734,7 +860,9 @@ class SettingsChoiceCards<T> extends StatelessWidget {
                 Icon(
                   selected ? Icons.check_circle_rounded : Icons.circle_outlined,
                   size: android ? 16 : 14,
-                  color: selected ? AppPalette.accent : AppPalette.textSecondary,
+                  color: selected
+                      ? (android ? TechPalette.glow : AppPalette.accent)
+                      : AppPalette.textSecondary,
                 ),
                 const SizedBox(width: 7),
                 Expanded(

@@ -125,6 +125,11 @@ const Map<String, RobotVerifySuiteMeta> kRobotVerifySuiteMetas = {
     id: 'tv_rating_20261218',
     continuousStepFreeze: false,
   ),
+  // 2026-12-20 安卓设置科技风（青蓝渐变/玻璃卡/底部选择器/滚轮时间/分段/辉光开关，桌面不变）
+  'tech_settings_20261220': RobotVerifySuiteMeta(
+    id: 'tech_settings_20261220',
+    continuousStepFreeze: false,
+  ),
   // 2026-12-18 子窗口步进末态 K 蜡烛与十字线末根同源修复（全层 0..5 不再误用引擎 0..11）
   'subwindow_step_candle_20261218': RobotVerifySuiteMeta(
     id: 'subwindow_step_candle_20261218',
