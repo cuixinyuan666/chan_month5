@@ -2,6 +2,7 @@
 ///
 /// 适配本轮改动：设置外壳去五色糖果轮换、青蓝渐变+灰阶、玻璃卡；
 /// 共性组件安卓分支（底部玻璃选择器/滚轮时间/分段控制器/辉光开关），
+/// v2 动态层：极光流光背景/液态分段/流体开关/3D滚轮/弹性抽屉。
 /// 桌面分支保持原组件。widget 行为由 tech_settings_controls_test 覆盖，
 /// in-process 断言科技风 token 与分流开关默认值。
 import 'package:flutter/material.dart';
@@ -46,9 +47,22 @@ Future<RobotVerifyPhase> runTechSettingsInProcessPhase() async {
     glass.gradient != null && glass.border != null && glass.boxShadow != null,
     const {},
   );
+  check('mono_font_token', TechPalette.mono == 'monospace', const {});
   check(
-    'mono_font_token',
-    TechPalette.mono == 'monospace',
+    'aurora_slow_period',
+    TechMotion.auroraPeriod >= const Duration(seconds: 8),
+    {'auroraPeriodMs': TechMotion.auroraPeriod.inMilliseconds},
+  );
+  check(
+    'interaction_motion_bounded',
+    TechMotion.entrance <= const Duration(milliseconds: 450) &&
+        TechMotion.sheetEntrance <= const Duration(milliseconds: 450),
+    const {},
+  );
+  check(
+    'spring_underdamped_for_liquid',
+    TechMotion.spring.damping * TechMotion.spring.damping <
+        4 * TechMotion.spring.mass * TechMotion.spring.stiffness,
     const {},
   );
   // 分流开关默认关 = 桌面原组件；安卓抽屉打开时由 SettingsHomePanel 置 true。

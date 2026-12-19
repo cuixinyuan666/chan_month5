@@ -16,6 +16,12 @@ void main() {
     var index = 0;
     await tester.pumpWidget(
       MaterialApp(
+        // 减少动态：极光背景静止，pumpAndSettle 不被无限动画拖住，
+        // 同时覆盖系统减少动态路径。
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(disableAnimations: true),
+          child: child!,
+        ),
         home: Scaffold(
           body: StatefulBuilder(
             builder: (context, setState) => MobileSettingsDrillDown(
@@ -79,7 +85,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-
+    expect(find.byKey(const Key('tech-aurora')), findsOneWidget);
     expect(find.byKey(const Key('mobile-settings-row-行情')), findsOneWidget);
     expect(find.byKey(const Key('mobile-settings-row-结构')), findsOneWidget);
 
@@ -95,10 +101,7 @@ void main() {
 
     await tester.tap(find.byKey(const Key('mobile-settings-row-行情')));
     await tester.pumpAndSettle();
-    expect(
-      find.byKey(const Key('mobile-settings-group-行情-0')),
-      findsOneWidget,
-    );
+    expect(find.byKey(const Key('mobile-settings-group-行情-0')), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('mobile-settings-group-行情-0')));
     await tester.pumpAndSettle();
@@ -110,7 +113,10 @@ void main() {
 
     await tester.tap(find.byKey(const Key('mobile-settings-back')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('mobile-settings-group-scroll')), findsOneWidget);
+    expect(
+      find.byKey(const Key('mobile-settings-group-scroll')),
+      findsOneWidget,
+    );
 
     await tester.tap(find.byKey(const Key('mobile-settings-back')));
     await tester.pumpAndSettle();

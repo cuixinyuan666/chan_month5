@@ -1,3 +1,5 @@
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -160,18 +162,32 @@ class _MobileSettingsDrillDownState extends State<MobileSettingsDrillDown> {
       tint;
 
   /// 玻璃卡片：半透明渐变底 + 顶部高光边 + 深色微弱外发光。
+  /// 列表卡（数量少）叠真毛玻璃模糊透出极光；大面积详情卡只用半透明
+  /// 降级，避免整屏 BackdropFilter 掉帧。
   Widget _surfaceCard({
     required Widget child,
     EdgeInsetsGeometry? margin,
     EdgeInsetsGeometry? padding,
     double radius = 20,
+    bool glassBlur = false,
   }) {
-    return Container(
-      margin: margin,
+    final card = Container(
       padding: padding,
       decoration: TechPalette.glassCard(radius: radius),
       clipBehavior: Clip.antiAlias,
       child: Material(color: Colors.transparent, child: child),
+    );
+    return Container(
+      margin: margin,
+      child: glassBlur
+          ? ClipRRect(
+              borderRadius: BorderRadius.circular(radius),
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                child: card,
+              ),
+            )
+          : card,
     );
   }
 
@@ -225,37 +241,42 @@ class _MobileSettingsDrillDownState extends State<MobileSettingsDrillDown> {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop && !atRoot) _back();
       },
-      child: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 320),
-        switchInCurve: Curves.easeOutBack,
-        switchOutCurve: Curves.easeInCubic,
-        transitionBuilder: (child, animation) => FadeTransition(
-          opacity: animation,
-          child: SlideTransition(
-            position: Tween<Offset>(
-              begin: Offset(
-                child.key == const ValueKey('list') ? -0.04 : 0.04,
-                0,
+      child: Stack(
+        children: [
+          const Positioned.fill(child: TechAuroraBackground()),
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 320),
+            switchInCurve: Curves.easeOutBack,
+            switchOutCurve: Curves.easeInCubic,
+            transitionBuilder: (child, animation) => FadeTransition(
+              opacity: animation,
+              child: SlideTransition(
+                position: Tween<Offset>(
+                  begin: Offset(
+                    child.key == const ValueKey('list') ? -0.04 : 0.04,
+                    0,
+                  ),
+                  end: Offset.zero,
+                ).animate(animation),
+                child: child,
               ),
-              end: Offset.zero,
-            ).animate(animation),
-            child: child,
+            ),
+            child: atRoot
+                ? KeyedSubtree(
+                    key: const ValueKey('list'),
+                    child: _buildList(context),
+                  )
+                : (subIndex != null
+                      ? KeyedSubtree(
+                          key: ValueKey('sub-$drillIndex-$subIndex'),
+                          child: _buildSubDetail(context, drillIndex, subIndex),
+                        )
+                      : KeyedSubtree(
+                          key: ValueKey('detail-$drillIndex'),
+                          child: _buildDetail(context, drillIndex),
+                        )),
           ),
-        ),
-        child: atRoot
-            ? KeyedSubtree(
-                key: const ValueKey('list'),
-                child: _buildList(context),
-              )
-            : (subIndex != null
-                  ? KeyedSubtree(
-                      key: ValueKey('sub-$drillIndex-$subIndex'),
-                      child: _buildSubDetail(context, drillIndex, subIndex),
-                    )
-                  : KeyedSubtree(
-                      key: ValueKey('detail-$drillIndex'),
-                      child: _buildDetail(context, drillIndex),
-                    )),
+        ],
       ),
     );
   }
@@ -320,7 +341,10 @@ class _MobileSettingsDrillDownState extends State<MobileSettingsDrillDown> {
               ),
               focusedBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(18),
-                borderSide: const BorderSide(color: TechPalette.cyan, width: 1.6),
+                borderSide: const BorderSide(
+                  color: TechPalette.cyan,
+                  width: 1.6,
+                ),
               ),
             ),
           ),
@@ -390,56 +414,66 @@ class _MobileSettingsDrillDownState extends State<MobileSettingsDrillDown> {
                       index: row,
                       child: TechPressScale(
                         child: _surfaceCard(
-                      margin: const EdgeInsets.only(bottom: 10),
-                      child: InkWell(
-                        key: Key('mobile-settings-row-${section.title}'),
-                        onTap: () => _drillInto(i),
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(minHeight: 74),
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-                            child: Row(
-                              children: [
-                                _iconTile(section.icon, tint),
-                                const SizedBox(width: 14),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Text(
-                                        section.title,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 16,
-                                          fontWeight: FontWeight.w800,
-                                          letterSpacing: 0.3,
-                                          color: AppPalette.textPrimary,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 3),
-                                      Text(
-                                        section.summary,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          height: 1.25,
-                                          color: AppPalette.textSecondary,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
+                          glassBlur: true,
+                          margin: const EdgeInsets.only(bottom: 10),
+                          child: InkWell(
+                            splashColor: TechPalette.cyan.withValues(
+                              alpha: 0.20,
+                            ),
+                            highlightColor: Colors.transparent,
+                            key: Key('mobile-settings-row-${section.title}'),
+                            onTap: () => _drillInto(i),
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(minHeight: 74),
+                              child: Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  14,
+                                  12,
+                                  14,
+                                  12,
                                 ),
-                                const SizedBox(width: 10),
-                                _chevron(),
-                              ],
+                                child: Row(
+                                  children: [
+                                    _iconTile(section.icon, tint),
+                                    const SizedBox(width: 14),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Text(
+                                            section.title,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 16,
+                                              fontWeight: FontWeight.w800,
+                                              letterSpacing: 0.3,
+                                              color: AppPalette.textPrimary,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 3),
+                                          Text(
+                                            section.summary,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              height: 1.25,
+                                              color: AppPalette.textSecondary,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    _chevron(),
+                                  ],
+                                ),
+                              ),
                             ),
                           ),
-                        ),
-                      ),
                         ),
                       ),
                     );
@@ -591,52 +625,56 @@ class _MobileSettingsDrillDownState extends State<MobileSettingsDrillDown> {
                   index: g,
                   child: TechPressScale(
                     child: _surfaceCard(
-                  margin: const EdgeInsets.only(bottom: 10),
-                  child: InkWell(
-                    key: Key('mobile-settings-group-${section.title}-$g'),
-                    onTap: () => _drillSub(g),
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(minHeight: 66),
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-                        child: Row(
-                          children: [
-                            _iconTile(Icons.tune_rounded, tint, size: 40),
-                            const SizedBox(width: 14),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    group.title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 15.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: AppPalette.textPrimary,
-                                    ),
+                      glassBlur: true,
+                      margin: const EdgeInsets.only(bottom: 10),
+                      child: InkWell(
+                        splashColor: TechPalette.cyan.withValues(alpha: 0.20),
+                        highlightColor: Colors.transparent,
+                        key: Key('mobile-settings-group-${section.title}-$g'),
+                        onTap: () => _drillSub(g),
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 66),
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+                            child: Row(
+                              children: [
+                                _iconTile(Icons.tune_rounded, tint, size: 40),
+                                const SizedBox(width: 14),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        group.title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 15.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: AppPalette.textPrimary,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        '${group.items.length} 项设置',
+                                        style: TextStyle(
+                                          fontFamily: TechPalette.mono,
+                                          fontSize: 12,
+                                          color: AppPalette.textSecondary,
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                  const SizedBox(height: 3),
-                                  Text(
-                                    '${group.items.length} 项设置',
-                                    style: TextStyle(
-                                      fontFamily: TechPalette.mono,
-                                      fontSize: 12,
-                                      color: AppPalette.textSecondary,
-                                    ),
-                                  ),
-                                ],
-                              ),
+                                ),
+                                const SizedBox(width: 10),
+                                _chevron(),
+                              ],
                             ),
-                            const SizedBox(width: 10),
-                            _chevron(),
-                          ],
+                          ),
                         ),
                       ),
-                    ),
-                  ),
                     ),
                   ),
                 );
