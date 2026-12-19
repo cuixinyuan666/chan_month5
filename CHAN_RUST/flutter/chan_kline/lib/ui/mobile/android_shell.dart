@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:chan_kline/theme/app_palette.dart';
 
 /// Android 设置：全宽底部抽屉（替代桌面侧边面板）。
+///
+/// 按 Material 3 原生底部弹出表规范：28dp 大圆角、顶部居中抓取条（grabber），
+/// 关闭按钮满足 48dp 最小触摸目标。
 Future<void> showAndroidSettingsSheet({
   required BuildContext context,
   required Widget Function(BuildContext context, StateSetter setSheetState)
@@ -13,7 +16,7 @@ Future<void> showAndroidSettingsSheet({
     isScrollControlled: true,
     backgroundColor: AppPalette.surface,
     shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
+      borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
     ),
     builder: (ctx) {
       final maxH = MediaQuery.sizeOf(ctx).height * 0.88;
@@ -25,24 +28,33 @@ Future<void> showAndroidSettingsSheet({
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  // Android 原生抓取条：提示可下滑关闭，M3 底部表标准元素。
+                  const Padding(
+                    padding: EdgeInsets.only(top: 8, bottom: 2),
+                    child: Center(child: _AndroidSheetGrabber()),
+                  ),
                   SizedBox(
-                    height: 44,
+                    height: 48,
                     child: Row(
                       children: [
-                        const SizedBox(width: 12),
+                        const SizedBox(width: 16),
                         Expanded(
                           child: Text(
                             '设置',
                             style: TextStyle(
-                              fontSize: 15,
+                              fontSize: 16,
                               fontWeight: FontWeight.w600,
                               color: AppPalette.textPrimary,
                             ),
                           ),
                         ),
-                        IconButton(
-                          onPressed: () => Navigator.pop(sheetCtx),
-                          icon: Icon(Icons.close, color: AppPalette.textSecondary),
+                        SizedBox(
+                          width: 48,
+                          height: 48,
+                          child: IconButton(
+                            onPressed: () => Navigator.pop(sheetCtx),
+                            icon: Icon(Icons.close, color: AppPalette.textSecondary),
+                          ),
                         ),
                       ],
                     ),
@@ -62,6 +74,24 @@ Future<void> showAndroidSettingsSheet({
       );
     },
   ).whenComplete(() => onClosed?.call());
+}
+
+/// Material 3 底部表的抓取条（grabber）：4dp 高、32dp 宽的圆角条，
+/// 让安卓用户一眼认出这是系统风格的可下滑弹出表。
+class _AndroidSheetGrabber extends StatelessWidget {
+  const _AndroidSheetGrabber();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 32,
+      height: 4,
+      decoration: BoxDecoration(
+        color: AppPalette.textSecondary.withValues(alpha: 0.4),
+        borderRadius: BorderRadius.circular(2),
+      ),
+    );
+  }
 }
 
 /// Android 股票列表底部抽屉。

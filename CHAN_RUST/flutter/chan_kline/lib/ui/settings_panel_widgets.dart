@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:chan_kline/theme/app_palette.dart';
 
 /// 设置面板统一间距与按钮样式。
@@ -16,22 +17,38 @@ abstract final class SettingsPanelTheme {
     contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 10),
   );
 
+  /// 是否按 Android 原生 UI 规范渲染设置面板（Material 3 列表项/涟漪/药丸指示）。
+  /// 由 [SettingsHomePanel.build] 按 forMobileSheet 写入；跟 AppPalette 的
+  /// 主题单例是同一种做法——全局静态开关，不必逐层在控件签名上透传。
+  static bool androidNative = false;
+
+  /// Android / Material 3 建议的最小触摸目标边长。
+  static const androidTouchTarget = 48.0;
+
   static ButtonStyle outlinedStyle() => OutlinedButton.styleFrom(
-        minimumSize: const Size.fromHeight(buttonHeight),
+        minimumSize: Size.fromHeight(
+          androidNative ? androidTouchTarget : buttonHeight,
+        ),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         padding: const EdgeInsets.symmetric(horizontal: 12),
         foregroundColor: AppPalette.textPrimary,
         side: BorderSide(color: AppPalette.border),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        shape: androidNative
+            ? const StadiumBorder()
+            : RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
       );
 
   static ButtonStyle filledStyle() => FilledButton.styleFrom(
-        minimumSize: const Size.fromHeight(buttonHeight),
+        minimumSize: Size.fromHeight(
+          androidNative ? androidTouchTarget : buttonHeight,
+        ),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         padding: const EdgeInsets.symmetric(horizontal: 12),
         backgroundColor: AppPalette.accent,
         foregroundColor: AppPalette.rgb(0xFFFFFFFF),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        shape: androidNative
+            ? const StadiumBorder()
+            : RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
       );
 }
 
@@ -404,7 +421,7 @@ class SettingsSwitchRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
+    final row = Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         Expanded(
@@ -446,6 +463,29 @@ class SettingsSwitchRow extends StatelessWidget {
           materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
         ),
       ],
+    );
+    if (!SettingsPanelTheme.androidNative) return row;
+    // Android 原生规范：整行可点触发开关（含触感反馈），满足 48dp 触摸目标。
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: onChanged == null
+            ? null
+            : () {
+                HapticFeedback.selectionClick();
+                onChanged!(!value);
+              },
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            minHeight: SettingsPanelTheme.androidTouchTarget,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: row,
+          ),
+        ),
+      ),
     );
   }
 }
@@ -553,24 +593,34 @@ class SettingsChoiceCards<T> extends StatelessWidget {
   Widget _cell(SettingsChoiceOption<T> option) {
     final selected = option.value == value;
     final enabled = onChanged != null;
+    final android = SettingsPanelTheme.androidNative;
+    final radius = android ? 999.0 : 8.0;
     return Tooltip(
       message: option.tooltip ?? option.title,
       child: Material(
         color: selected
-            ? AppPalette.accent.withValues(alpha: 0.16)
+            ? AppPalette.accent.withValues(alpha: android ? 0.22 : 0.16)
             : AppPalette.surfaceAlt.withValues(alpha: AppPalette.isDark ? 0.45 : 1),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(radius),
           side: BorderSide(
             color: selected ? AppPalette.accent : AppPalette.border,
             width: selected ? 1.4 : 1,
           ),
         ),
         child: InkWell(
-          borderRadius: BorderRadius.circular(8),
-          onTap: enabled ? () => onChanged!(option.value) : null,
+          borderRadius: BorderRadius.circular(radius),
+          onTap: enabled
+              ? () {
+                  if (android) HapticFeedback.selectionClick();
+                  onChanged!(option.value);
+                }
+              : null,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+            padding: EdgeInsets.symmetric(
+              horizontal: 8,
+              vertical: android ? 14 : 9,
+            ),
             child: Row(
               children: [
                 Icon(
@@ -622,35 +672,67 @@ class SettingsLinkRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final on = enabled ? onTap : null;
-    return Material(
-      color: AppPalette.surfaceAlt.withValues(alpha: AppPalette.isDark ? 0.4 : 1),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(8),
-        side: BorderSide(color: AppPalette.border),
+    final android = SettingsPanelTheme.androidNative;
+    final tile = ListTile(
+      dense: !android,
+      minVerticalPadding: android ? 14 : null,
+      enabled: on != null,
+      contentPadding: EdgeInsets.symmetric(horizontal: android ? 12 : 10),
+      leading: android
+          ? CircleAvatar(
+              radius: 16,
+              backgroundColor: AppPalette.accent.withValues(alpha: 0.14),
+              child: Icon(icon, size: 18, color: AppPalette.accent),
+            )
+          : Icon(icon, size: 18, color: AppPalette.accent),
+      title: Text(
+        title,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(fontSize: 13, color: AppPalette.textPrimary),
       ),
-      child: ListTile(
-        dense: true,
-        enabled: on != null,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 10),
-        leading: Icon(icon, size: 18, color: AppPalette.accent),
-        title: Text(
-          title,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontSize: 13, color: AppPalette.textPrimary),
+      subtitle: Text(
+        subtitle,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(fontSize: 11, color: AppPalette.textSecondary),
+      ),
+      trailing: Icon(
+        trailing ?? Icons.chevron_right,
+        size: 18,
+        color: AppPalette.textSecondary,
+      ),
+      onTap: on == null
+          ? null
+          : () {
+              if (android) HapticFeedback.selectionClick();
+              on();
+            },
+    );
+    if (!android) {
+      return Material(
+        color: AppPalette.surfaceAlt.withValues(alpha: AppPalette.isDark ? 0.4 : 1),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(8),
+          side: BorderSide(color: AppPalette.border),
         ),
-        subtitle: Text(
-          subtitle,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontSize: 11, color: AppPalette.textSecondary),
-        ),
-        trailing: Icon(
-          trailing ?? Icons.chevron_right,
-          size: 18,
-          color: AppPalette.textSecondary,
-        ),
-        onTap: on,
+        child: tile,
+      );
+    }
+    // Android 原生设置列表：无卡片边框，用分隔线区分条目（系统设置 App 风格）。
+    return Material(
+      color: Colors.transparent,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          tile,
+          Divider(
+            height: 1,
+            thickness: 0.6,
+            indent: 56,
+            color: AppPalette.border.withValues(alpha: 0.6),
+          ),
+        ],
       ),
     );
   }
@@ -681,14 +763,19 @@ class SettingsCommandTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final android = SettingsPanelTheme.androidNative;
     return Material(
       color: emphasized
           ? AppPalette.accent.withValues(alpha: 0.14)
-          : AppPalette.surfaceAlt.withValues(alpha: AppPalette.isDark ? 0.4 : 1),
+          : (android
+                ? Colors.transparent
+                : AppPalette.surfaceAlt.withValues(alpha: AppPalette.isDark ? 0.4 : 1)),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(10),
         side: BorderSide(
-          color: emphasized ? AppPalette.accent.withValues(alpha: 0.7) : AppPalette.border,
+          color: emphasized
+              ? AppPalette.accent.withValues(alpha: 0.7)
+              : (android ? Colors.transparent : AppPalette.border),
         ),
       ),
       clipBehavior: Clip.antiAlias,
@@ -696,12 +783,23 @@ class SettingsCommandTile extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           InkWell(
-            onTap: onPressed,
+            onTap: onPressed == null
+                ? null
+                : () {
+                    if (android) HapticFeedback.selectionClick();
+                    onPressed!();
+                  },
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(10, 8, 4, 8),
+              padding: EdgeInsets.fromLTRB(10, android ? 12 : 8, 4, android ? 12 : 8),
               child: Row(
                 children: [
-                  Icon(icon, size: 20, color: AppPalette.accent),
+                  android
+                      ? CircleAvatar(
+                          radius: 18,
+                          backgroundColor: AppPalette.accent.withValues(alpha: 0.14),
+                          child: Icon(icon, size: 20, color: AppPalette.accent),
+                        )
+                      : Icon(icon, size: 20, color: AppPalette.accent),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Column(
@@ -1119,7 +1217,7 @@ class _SettingsDeskState extends State<SettingsDesk> {
     List<int> hits,
   ) {
     return SizedBox(
-      height: 46,
+      height: SettingsPanelTheme.androidNative ? 56 : 46,
       child: ListView(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -1150,7 +1248,13 @@ class _SettingsDeskState extends State<SettingsDesk> {
     required bool dim,
     bool horizontal = false,
   }) {
-    final iconColor = selected ? AppPalette.accent : AppPalette.textSecondary;
+    // 横排（移动抽屉）+ Android 原生模式：选中态用 M3 NavigationBar 风格的
+    // 实心药丸指示，而不是桌面侧的半透明描边块。
+    final android = horizontal && SettingsPanelTheme.androidNative;
+    final filled = android && selected;
+    final iconColor = filled
+        ? Colors.white
+        : (selected ? AppPalette.accent : AppPalette.textSecondary);
     final label = Text(
       section.railLabel,
       maxLines: 1,
@@ -1158,23 +1262,34 @@ class _SettingsDeskState extends State<SettingsDesk> {
       style: TextStyle(
         fontSize: 11,
         fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-        color: selected ? AppPalette.textPrimary : AppPalette.textSecondary,
+        color: filled
+            ? Colors.white
+            : (selected ? AppPalette.textPrimary : AppPalette.textSecondary),
       ),
     );
+    final radius = android ? 999.0 : 10.0;
     return Opacity(
       opacity: dim ? 0.38 : 1,
       child: Material(
-        color: selected
-            ? AppPalette.accent.withValues(alpha: 0.16)
-            : Colors.transparent,
-        borderRadius: BorderRadius.circular(10),
+        color: filled
+            ? AppPalette.accent
+            : (selected
+                  ? AppPalette.accent.withValues(alpha: 0.16)
+                  : Colors.transparent),
+        borderRadius: BorderRadius.circular(radius),
         child: InkWell(
           key: Key('settings-rail-${section.title}'),
-          borderRadius: BorderRadius.circular(10),
-          onTap: () => widget.onChanged(i),
+          borderRadius: BorderRadius.circular(radius),
+          onTap: () {
+            if (android) HapticFeedback.selectionClick();
+            widget.onChanged(i);
+          },
           child: Padding(
             padding: horizontal
-                ? const EdgeInsets.symmetric(horizontal: 10, vertical: 6)
+                ? EdgeInsets.symmetric(
+                    horizontal: android ? 14 : 10,
+                    vertical: android ? 10 : 6,
+                  )
                 : const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
             child: horizontal
                 ? Row(

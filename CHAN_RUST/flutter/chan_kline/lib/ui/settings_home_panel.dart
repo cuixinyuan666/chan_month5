@@ -275,6 +275,10 @@ class SettingsHomePanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 按当前交互模式切换设置面板渲染规范：安卓抽屉走 Material 3 原生列表/
+    // 涟漪/药丸指示，桌面保持原样（全局静态开关，用法同 AppPalette 主题单例，
+    // 详见 SettingsPanelTheme.androidNative）。
+    SettingsPanelTheme.androidNative = forMobileSheet;
     final researchBits = <String>[
       if (backtestOpen) '回测开',
       if (searchRunning) '寻优中',
