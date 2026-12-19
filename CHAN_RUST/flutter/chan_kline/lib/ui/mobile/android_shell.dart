@@ -14,61 +14,102 @@ Future<void> showAndroidSettingsSheet({
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
+    clipBehavior: Clip.antiAlias,
     backgroundColor: AppPalette.surface,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
     ),
     builder: (ctx) {
-      final maxH = MediaQuery.sizeOf(ctx).height * 0.88;
+      final maxH = MediaQuery.sizeOf(ctx).height * 0.90;
       return StatefulBuilder(
         builder: (sheetCtx, setSheetState) {
+          final headerTint = Color.alphaBlend(
+            AppPalette.accent.withValues(alpha: AppPalette.isDark ? 0.12 : 0.07),
+            AppPalette.surface,
+          );
           return SafeArea(
             child: SizedBox(
               height: maxH,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  // Android 原生抓取条：提示可下滑关闭，M3 底部表标准元素。
-                  const Padding(
-                    padding: EdgeInsets.only(top: 8, bottom: 2),
-                    child: Center(child: _AndroidSheetGrabber()),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [headerTint, AppPalette.surface, AppPalette.surface],
+                    stops: const [0, 0.18, 1],
                   ),
-                  SizedBox(
-                    height: 48,
-                    child: Row(
-                      children: [
-                        const SizedBox(width: 16),
-                        Expanded(
-                          child: Text(
-                            '设置',
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w600,
-                              color: AppPalette.textPrimary,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // Android 原生抓取条：提示可下滑关闭，M3 底部表标准元素。
+                    const Padding(
+                      padding: EdgeInsets.only(top: 10, bottom: 2),
+                      child: Center(child: _AndroidSheetGrabber()),
+                    ),
+                    SizedBox(
+                      height: 54,
+                      child: Row(
+                        children: [
+                          const SizedBox(width: 20),
+                          Expanded(
+                            child: Text(
+                              '设置',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 21,
+                                height: 1.1,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 0.2,
+                                color: AppPalette.textPrimary,
+                              ),
                             ),
                           ),
-                        ),
-                        SizedBox(
-                          width: 48,
-                          height: 48,
-                          child: IconButton(
-                            onPressed: () => Navigator.pop(sheetCtx),
-                            icon: Icon(Icons.close, color: AppPalette.textSecondary),
+                          Padding(
+                            padding: const EdgeInsets.only(right: 4),
+                            child: Material(
+                              color: AppPalette.surfaceAlt.withValues(
+                                alpha: AppPalette.isDark ? 0.45 : 0.72,
+                              ),
+                              shape: CircleBorder(
+                                side: BorderSide(
+                                  color: AppPalette.border.withValues(alpha: 0.65),
+                                ),
+                              ),
+                              clipBehavior: Clip.antiAlias,
+                              child: InkWell(
+                                onTap: () => Navigator.pop(sheetCtx),
+                                child: SizedBox(
+                                  width: 40,
+                                  height: 40,
+                                  child: Icon(
+                                    Icons.close_rounded,
+                                    size: 20,
+                                    color: AppPalette.textSecondary,
+                                  ),
+                                ),
+                              ),
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
-                  Divider(height: 1, color: AppPalette.rgb(0x33FFFFFF)),
-                  Expanded(
-                    // 内容区交给调用方自行管理滚动：移动端设置导航是
-                    // 「主列表 / 详情页」两级结构，详情页需要自己的
-                    // 固定返回栏 + 内部滚动区，这里只给出确定高度，
-                    // 不能再套一层 SingleChildScrollView（会让内部的
-                    // Expanded 失去高度约束）。
-                    child: builder(sheetCtx, setSheetState),
-                  ),
-                ],
+                    Container(
+                      height: 1,
+                      margin: const EdgeInsets.only(top: 2),
+                      color: AppPalette.border.withValues(alpha: 0.55),
+                    ),
+                    Expanded(
+                      // 内容区交给调用方自行管理滚动：移动端设置导航是
+                      // 「主列表 / 分组列表 / 设置项子详情」三级结构，子页需要
+                      // 自己的固定返回栏 + 内部滚动区，这里只给出确定高度，
+                      // 不能再套一层 SingleChildScrollView（会让内部的
+                      // Expanded 失去高度约束）。
+                      child: builder(sheetCtx, setSheetState),
+                    ),
+                  ],
+                ),
               ),
             ),
           );
@@ -89,7 +130,9 @@ class _AndroidSheetGrabber extends StatelessWidget {
       width: 32,
       height: 4,
       decoration: BoxDecoration(
-        color: AppPalette.textSecondary.withValues(alpha: 0.4),
+        color: AppPalette.textPrimary.withValues(
+          alpha: AppPalette.isDark ? 0.28 : 0.20,
+        ),
         borderRadius: BorderRadius.circular(2),
       ),
     );

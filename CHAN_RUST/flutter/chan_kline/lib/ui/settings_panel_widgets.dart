@@ -30,9 +30,21 @@ abstract final class SettingsPanelTheme {
           androidNative ? androidTouchTarget : buttonHeight,
         ),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
+        padding: EdgeInsets.symmetric(horizontal: androidNative ? 16 : 12),
         foregroundColor: AppPalette.textPrimary,
-        side: BorderSide(color: AppPalette.border),
+        backgroundColor: androidNative
+            ? AppPalette.surfaceAlt.withValues(
+                alpha: AppPalette.isDark ? 0.26 : 0.45,
+              )
+            : Colors.transparent,
+        side: BorderSide(
+          color: AppPalette.border.withValues(
+            alpha: androidNative ? 0.72 : 1,
+          ),
+        ),
+        textStyle: androidNative
+            ? const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600)
+            : null,
         shape: androidNative
             ? const StadiumBorder()
             : RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
@@ -43,13 +55,79 @@ abstract final class SettingsPanelTheme {
           androidNative ? androidTouchTarget : buttonHeight,
         ),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
+        padding: EdgeInsets.symmetric(horizontal: androidNative ? 18 : 12),
         backgroundColor: AppPalette.accent,
-        foregroundColor: AppPalette.rgb(0xFFFFFFFF),
+        foregroundColor:
+            androidNative ? Colors.white : AppPalette.rgb(0xFFFFFFFF),
+        textStyle: androidNative
+            ? const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700)
+            : null,
         shape: androidNative
             ? const StadiumBorder()
             : RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
       );
+
+  /// 设置输入类控件装饰：桌面保持原方角紧凑样式；Android 用圆角 14
+  /// 的柔和填充框，与移动端设置卡片风格一致。
+  static InputDecoration inputDecoration({
+    String? labelText,
+    String? hintText,
+    String? helperText,
+    int? helperMaxLines,
+    Widget? suffixIcon,
+    BoxConstraints? suffixIconConstraints,
+    Widget? prefixIcon,
+    BoxConstraints? prefixIconConstraints,
+    EdgeInsetsGeometry? contentPadding,
+  }) {
+    if (!androidNative) {
+      return InputDecoration(
+        labelText: labelText,
+        hintText: hintText,
+        helperText: helperText,
+        helperMaxLines: helperMaxLines,
+        isDense: true,
+        contentPadding: contentPadding ??
+            const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+        border: const OutlineInputBorder(),
+        suffixIcon: suffixIcon,
+        suffixIconConstraints: suffixIconConstraints,
+        prefixIcon: prefixIcon,
+        prefixIconConstraints: prefixIconConstraints,
+      );
+    }
+    final r = BorderRadius.circular(14);
+    final side = BorderSide(color: AppPalette.border.withValues(alpha: 0.7));
+    return InputDecoration(
+      labelText: labelText,
+      hintText: hintText,
+      helperText: helperText,
+      helperMaxLines: helperMaxLines,
+      isDense: true,
+      filled: true,
+      fillColor: AppPalette.surfaceAlt.withValues(
+        alpha: AppPalette.isDark ? 0.28 : 0.45,
+      ),
+      contentPadding: contentPadding ??
+          const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+      border: OutlineInputBorder(borderRadius: r, borderSide: side),
+      enabledBorder: OutlineInputBorder(borderRadius: r, borderSide: side),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: r,
+        borderSide: BorderSide(color: AppPalette.accent, width: 1.6),
+      ),
+      disabledBorder: OutlineInputBorder(
+        borderRadius: r,
+        borderSide: BorderSide(
+          color: AppPalette.border.withValues(alpha: 0.32),
+        ),
+      ),
+      suffixIcon: suffixIcon,
+      suffixIconConstraints: suffixIconConstraints,
+      prefixIcon: prefixIcon,
+      prefixIconConstraints: prefixIconConstraints,
+    );
+  }
 }
 
 class SettingsCategory extends StatelessWidget {
@@ -170,13 +248,10 @@ class SettingsChoiceDropdown<T> extends StatelessWidget {
     final field = DropdownButtonFormField<T>(
       isExpanded: true,
       initialValue: value,
-      decoration: InputDecoration(
+      decoration: SettingsPanelTheme.inputDecoration(
         labelText: label,
         helperText: helper,
         helperMaxLines: 3,
-        isDense: true,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-        border: const OutlineInputBorder(),
         suffixIconConstraints:
             const BoxConstraints(minWidth: 30, minHeight: 30),
         suffixIcon: onHelp == null
@@ -426,7 +501,7 @@ class SettingsSwitchRow extends StatelessWidget {
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 13,
+                  fontSize: SettingsPanelTheme.androidNative ? 14.5 : 13,
                   fontWeight: FontWeight.w600,
                   color: AppPalette.textPrimary,
                 ),
@@ -437,8 +512,8 @@ class SettingsSwitchRow extends StatelessWidget {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 11,
-                    height: 1.25,
+                    fontSize: SettingsPanelTheme.androidNative ? 12 : 11,
+                    height: SettingsPanelTheme.androidNative ? 1.3 : 1.25,
                     color: AppPalette.textSecondary,
                   ),
                 ),
@@ -454,14 +529,30 @@ class SettingsSwitchRow extends StatelessWidget {
         SwitchTheme(
           data: SwitchThemeData(
             thumbColor: WidgetStateProperty.resolveWith((states) {
-              if (states.contains(WidgetState.selected)) return AppPalette.accent;
-              return AppPalette.textSecondary.withValues(alpha: 0.7);
+              if (states.contains(WidgetState.selected)) {
+                return SettingsPanelTheme.androidNative
+                    ? Colors.white
+                    : AppPalette.accent;
+              }
+              return SettingsPanelTheme.androidNative
+                  ? AppPalette.surface
+                  : AppPalette.textSecondary.withValues(alpha: 0.7);
             }),
             trackColor: WidgetStateProperty.resolveWith((states) {
               if (states.contains(WidgetState.selected)) {
-                return AppPalette.accent.withValues(alpha: 0.5);
+                return SettingsPanelTheme.androidNative
+                    ? AppPalette.accent
+                    : AppPalette.accent.withValues(alpha: 0.5);
               }
-              return AppPalette.border;
+              return SettingsPanelTheme.androidNative
+                  ? AppPalette.border.withValues(alpha: 0.9)
+                  : AppPalette.border;
+            }),
+            trackOutlineColor: WidgetStateProperty.resolveWith((states) {
+              if (!SettingsPanelTheme.androidNative) return null;
+              return states.contains(WidgetState.selected)
+                  ? Colors.transparent
+                  : AppPalette.border;
             }),
           ),
           child: Switch(
@@ -477,7 +568,7 @@ class SettingsSwitchRow extends StatelessWidget {
     return Material(
       color: Colors.transparent,
       child: InkWell(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(14),
         onTap: onChanged == null
             ? null
             : () {
@@ -489,7 +580,7 @@ class SettingsSwitchRow extends StatelessWidget {
             minHeight: SettingsPanelTheme.androidTouchTarget,
           ),
           child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 6),
             child: row,
           ),
         ),
@@ -548,7 +639,7 @@ class SettingsChoiceCards<T> extends StatelessWidget {
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 13,
+                  fontSize: SettingsPanelTheme.androidNative ? 14.5 : 13,
                   fontWeight: FontWeight.w600,
                   color: AppPalette.textPrimary,
                 ),
@@ -568,13 +659,13 @@ class SettingsChoiceCards<T> extends StatelessWidget {
             maxLines: 3,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              fontSize: 11,
+              fontSize: SettingsPanelTheme.androidNative ? 12 : 11,
               height: 1.3,
               color: AppPalette.textSecondary,
             ),
           ),
         ],
-        const SizedBox(height: 6),
+        SizedBox(height: SettingsPanelTheme.androidNative ? 10 : 6),
         if (layout == SettingsChoiceLayout.grid)
           LayoutBuilder(
             builder: (context, c) {
@@ -602,20 +693,29 @@ class SettingsChoiceCards<T> extends StatelessWidget {
     final selected = option.value == value;
     final enabled = onChanged != null;
     final android = SettingsPanelTheme.androidNative;
-    final radius = android ? 999.0 : 8.0;
+    final radius = android ? 14.0 : 8.0;
     return Tooltip(
       message: option.tooltip ?? option.title,
       child: Material(
         color: selected
-            ? AppPalette.accent.withValues(alpha: android ? 0.22 : 0.16)
-            : AppPalette.surfaceAlt.withValues(alpha: AppPalette.isDark ? 0.45 : 1),
+            ? AppPalette.accent.withValues(alpha: android ? 0.14 : 0.16)
+            : (android
+                ? AppPalette.surface.withValues(
+                    alpha: AppPalette.isDark ? 0.30 : 0.78,
+                  )
+                : AppPalette.surfaceAlt.withValues(
+                    alpha: AppPalette.isDark ? 0.45 : 1,
+                  )),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(radius),
           side: BorderSide(
-            color: selected ? AppPalette.accent : AppPalette.border,
-            width: selected ? 1.4 : 1,
+            color: selected
+                ? AppPalette.accent
+                : AppPalette.border.withValues(alpha: android ? 0.7 : 1),
+            width: selected ? 1.5 : 1,
           ),
         ),
+        clipBehavior: Clip.antiAlias,
         child: InkWell(
           borderRadius: BorderRadius.circular(radius),
           onTap: enabled
@@ -626,26 +726,30 @@ class SettingsChoiceCards<T> extends StatelessWidget {
               : null,
           child: Padding(
             padding: EdgeInsets.symmetric(
-              horizontal: 8,
-              vertical: android ? 14 : 9,
+              horizontal: android ? 10 : 8,
+              vertical: android ? 13 : 9,
             ),
             child: Row(
               children: [
                 Icon(
-                  selected ? Icons.check_circle : Icons.circle_outlined,
-                  size: 14,
+                  selected ? Icons.check_circle_rounded : Icons.circle_outlined,
+                  size: android ? 16 : 14,
                   color: selected ? AppPalette.accent : AppPalette.textSecondary,
                 ),
-                const SizedBox(width: 6),
+                const SizedBox(width: 7),
                 Expanded(
                   child: Text(
                     option.title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 13,
+                      fontSize: android ? 13.5 : 13,
                       fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                      color: AppPalette.textPrimary,
+                      color: selected
+                          ? AppPalette.textPrimary
+                          : (android
+                                ? AppPalette.textPrimary.withValues(alpha: 0.88)
+                                : AppPalette.textPrimary),
                     ),
                   ),
                 ),
@@ -683,31 +787,47 @@ class SettingsLinkRow extends StatelessWidget {
     final android = SettingsPanelTheme.androidNative;
     final tile = ListTile(
       dense: !android,
-      minVerticalPadding: android ? 14 : null,
+      minVerticalPadding: android ? 12 : null,
       enabled: on != null,
-      contentPadding: EdgeInsets.symmetric(horizontal: android ? 12 : 10),
+      contentPadding: EdgeInsets.symmetric(horizontal: android ? 2 : 10),
       leading: android
-          ? CircleAvatar(
-              radius: 16,
-              backgroundColor: AppPalette.accent.withValues(alpha: 0.14),
-              child: Icon(icon, size: 18, color: AppPalette.accent),
+          ? Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: AppPalette.accent.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: AppPalette.accent.withValues(alpha: 0.18),
+                ),
+              ),
+              child: Icon(icon, size: 19, color: AppPalette.accent),
             )
           : Icon(icon, size: 18, color: AppPalette.accent),
       title: Text(
         title,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style: TextStyle(fontSize: 13, color: AppPalette.textPrimary),
+        style: TextStyle(
+          fontSize: android ? 14.5 : 13,
+          fontWeight: android ? FontWeight.w600 : FontWeight.w400,
+          color: AppPalette.textPrimary,
+        ),
       ),
       subtitle: Text(
         subtitle,
         maxLines: 2,
         overflow: TextOverflow.ellipsis,
-        style: TextStyle(fontSize: 11, color: AppPalette.textSecondary),
+        style: TextStyle(
+          fontSize: android ? 12 : 11,
+          height: android ? 1.3 : null,
+          color: AppPalette.textSecondary,
+        ),
       ),
       trailing: Icon(
-        trailing ?? Icons.chevron_right,
-        size: 18,
+        trailing ??
+            (android ? Icons.chevron_right_rounded : Icons.chevron_right),
+        size: android ? 20 : 18,
         color: AppPalette.textSecondary,
       ),
       onTap: on == null
@@ -736,9 +856,10 @@ class SettingsLinkRow extends StatelessWidget {
           tile,
           Divider(
             height: 1,
-            thickness: 0.6,
-            indent: 56,
-            color: AppPalette.border.withValues(alpha: 0.6),
+            thickness: 0.7,
+            indent: 46,
+            endIndent: 2,
+            color: AppPalette.border.withValues(alpha: 0.5),
           ),
         ],
       ),
@@ -798,17 +919,29 @@ class SettingsCommandTile extends StatelessWidget {
                     onPressed!();
                   },
             child: Padding(
-              padding: EdgeInsets.fromLTRB(10, android ? 12 : 8, 4, android ? 12 : 8),
+              padding: EdgeInsets.fromLTRB(
+                android ? 2 : 10,
+                android ? 12 : 8,
+                android ? 2 : 4,
+                android ? 12 : 8,
+              ),
               child: Row(
                 children: [
                   android
-                      ? CircleAvatar(
-                          radius: 18,
-                          backgroundColor: AppPalette.accent.withValues(alpha: 0.14),
+                      ? Container(
+                          width: 40,
+                          height: 40,
+                          decoration: BoxDecoration(
+                            color: AppPalette.accent.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(13),
+                            border: Border.all(
+                              color: AppPalette.accent.withValues(alpha: 0.18),
+                            ),
+                          ),
                           child: Icon(icon, size: 20, color: AppPalette.accent),
                         )
                       : Icon(icon, size: 20, color: AppPalette.accent),
-                  const SizedBox(width: 8),
+                  SizedBox(width: android ? 12 : 8),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -818,18 +951,19 @@ class SettingsCommandTile extends StatelessWidget {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            fontSize: 13,
+                            fontSize: android ? 14.5 : 13,
                             fontWeight: FontWeight.w700,
                             color: AppPalette.textPrimary,
                           ),
                         ),
+                        if (android) const SizedBox(height: 2),
                         Text(
                           subtitle,
-                          maxLines: 2,
+                          maxLines: android ? 2 : 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            fontSize: 11,
-                            height: 1.25,
+                            fontSize: android ? 12 : 11,
+                            height: android ? 1.3 : 1.25,
                             color: AppPalette.textSecondary,
                           ),
                         ),
@@ -842,8 +976,8 @@ class SettingsCommandTile extends StatelessWidget {
                       tooltip: helpTooltip ?? '说明',
                     ),
                   Icon(
-                    Icons.arrow_forward,
-                    size: 16,
+                    android ? Icons.chevron_right_rounded : Icons.arrow_forward,
+                    size: android ? 20 : 16,
                     color: onPressed == null
                         ? AppPalette.textSecondary.withValues(alpha: 0.4)
                         : AppPalette.textSecondary,

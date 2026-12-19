@@ -398,10 +398,8 @@ class SettingsHomePanel extends StatelessWidget {
         key: ValueKey(period),
         isExpanded: true,
         initialValue: periods.containsKey(period) ? period : 'tick',
-        decoration: InputDecoration(
+        decoration: SettingsPanelTheme.inputDecoration(
           labelText: '周期',
-          isDense: true,
-          border: const OutlineInputBorder(),
           suffixIconConstraints: const BoxConstraints(minWidth: 32, minHeight: 32),
           suffixIcon: settingsHelpIcon(
             onPressed: onPeriodHelp,
@@ -860,17 +858,20 @@ class SettingsHomePanel extends StatelessWidget {
   }) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
+      borderRadius: BorderRadius.circular(
+        SettingsPanelTheme.androidNative ? 14 : 8,
+      ),
       child: InputDecorator(
-        decoration: InputDecoration(
+        decoration: SettingsPanelTheme.inputDecoration(
           labelText: label,
-          isDense: true,
-          border: const OutlineInputBorder(),
           suffixIcon: Icon(
-            Icons.calendar_today,
-            size: 16,
+            Icons.calendar_today_rounded,
+            size: SettingsPanelTheme.androidNative ? 18 : 16,
             color: AppPalette.textSecondary,
           ),
+          suffixIconConstraints: SettingsPanelTheme.androidNative
+              ? const BoxConstraints(minWidth: 40, minHeight: 40)
+              : null,
         ),
         child: Text(
           value,
@@ -933,12 +934,10 @@ class _SettingsBucketFieldState extends State<SettingsBucketField> {
     return TextFormField(
       controller: _controller,
       enabled: widget.enabled,
-      decoration: const InputDecoration(
+      decoration: SettingsPanelTheme.inputDecoration(
         labelText: '筹码分布桶宽',
         helperText: '最小 0.01，回车或点到外面生效；峰线、笔数分布和主图直方图共用',
         helperMaxLines: 2,
-        isDense: true,
-        border: OutlineInputBorder(),
       ),
       keyboardType: const TextInputType.numberWithOptions(decimal: true),
       onFieldSubmitted: (_) => _commit(),
@@ -1013,13 +1012,11 @@ class _SettingsCommitFieldState extends State<SettingsCommitField> {
     return TextFormField(
       controller: _controller,
       enabled: widget.enabled,
-      decoration: InputDecoration(
+      decoration: SettingsPanelTheme.inputDecoration(
         labelText: widget.label,
         hintText: widget.hint,
         helperText: widget.helper,
         helperMaxLines: 3,
-        isDense: true,
-        border: const OutlineInputBorder(),
       ),
       keyboardType: widget.keyboardType,
       onFieldSubmitted: (_) => _commit(),
@@ -1045,20 +1042,27 @@ class _QuoteInfoRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final android = SettingsPanelTheme.androidNative;
     return Container(
       margin: const EdgeInsets.only(bottom: 6),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      padding: EdgeInsets.symmetric(
+        horizontal: android ? 12 : 10,
+        vertical: android ? 10 : 8,
+      ),
       decoration: BoxDecoration(
-        color: AppPalette.surfaceAlt
-            .withValues(alpha: AppPalette.isDark ? 0.4 : 1),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: AppPalette.border),
+        color: AppPalette.surfaceAlt.withValues(
+          alpha: android ? (AppPalette.isDark ? 0.4 : 0.72) : (AppPalette.isDark ? 0.4 : 1),
+        ),
+        borderRadius: BorderRadius.circular(android ? 14 : 8),
+        border: Border.all(
+          color: AppPalette.border.withValues(alpha: android ? 0.65 : 1),
+        ),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, size: 16, color: AppPalette.accent),
-          const SizedBox(width: 8),
+          Icon(icon, size: android ? 18 : 16, color: AppPalette.accent),
+          SizedBox(width: android ? 10 : 8),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1066,7 +1070,8 @@ class _QuoteInfoRow extends StatelessWidget {
                 Text(
                   title,
                   style: TextStyle(
-                    fontSize: 11,
+                    fontSize: android ? 12 : 11,
+                    fontWeight: android ? FontWeight.w600 : FontWeight.w400,
                     color: AppPalette.textSecondary,
                   ),
                 ),
@@ -1076,7 +1081,8 @@ class _QuoteInfoRow extends StatelessWidget {
                   maxLines: 3,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 12,
+                    fontSize: android ? 12.5 : 12,
+                    height: android ? 1.3 : null,
                     color: AppPalette.textPrimary,
                   ),
                 ),

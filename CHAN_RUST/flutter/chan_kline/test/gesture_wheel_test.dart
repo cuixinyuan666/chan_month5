@@ -86,6 +86,17 @@ void main() {
     var gesture = await _longPress(tester, center);
     expect(find.byType(GestureWheel), findsOneWidget);
     expect(find.text('十字线'), findsOneWidget);
+    // 标签文字显式关闭下划线，不继承外层 TextStyle 的装饰线。
+    final labelTexts = tester.widgetList<Text>(
+      find.descendant(
+        of: find.byType(GestureWheel),
+        matching: find.byType(Text),
+      ),
+    );
+    expect(labelTexts, isNotEmpty);
+    for (final t in labelTexts) {
+      expect(t.style?.decoration, TextDecoration.none);
+    }
 
     // 滑向右偏上（342°）越过最外围虚线确认环（>130px）触发“十字线”：轮盘隐藏，十字线保持开启。
     await gesture.moveBy(const Offset(136, -44));

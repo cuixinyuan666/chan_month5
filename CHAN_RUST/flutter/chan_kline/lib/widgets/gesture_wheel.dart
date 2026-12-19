@@ -276,6 +276,11 @@ class GestureWheel extends StatelessWidget {
                 height: 1.0,
                 fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
                 color: textColor,
+                // 显式关闭下划线：避免继承外层 DefaultTextStyle 的装饰线，
+                // 轮盘标签只靠胶囊底色/发光区分，文字下方不出现任何线条。
+                decoration: TextDecoration.none,
+                decorationColor: Colors.transparent,
+                decorationThickness: 0,
               ),
             ),
           ),
