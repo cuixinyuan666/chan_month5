@@ -621,18 +621,23 @@ class _KlineChartState extends State<KlineChart> {
   bool _wheelCancelled = false;
   /// 手指是否已离开过中心区：必须先离开再回来才算取消（避免向外滑动起点误判）。
   bool _wheelLeftCenter = false;
-  /// 回中心判定半径（进入/离开中心区共用）。
-  static const double _wheelCancelRadius = 45;
+  /// 回中心判定半径：随当前轮盘半径变化。
+  double get _wheelCancelRadius =>
+      _wheelRadius * GestureWheel.cancelRadiusFactor;
   /// 轮盘触发时的 plot 几何（供竖向缩放/十字线用）。
   double _wheelPlotTop = 0;
   double _wheelContentBottom = 0;
   /// 上一次 move 的本地坐标（缩放/十字线滑动增量用）。
   Offset? _wheelLastPos;
-  /// 轮盘半径（与 GestureWheel 默认一致）。
-  static const double _wheelRadius = 130;
-  /// 扇区触发半径：手指离开中心死区后到达此半径即触发所在扇区动作。
-  /// 旧版用 145（滑出轮盘外圈）才触发，导致「移到扇区没反应」，改为进入扇区环即触发。
-  static const double _wheelTriggerRadius = 62;
+  /// 轮盘半径（按屏幕宽度自适应，通常为 GestureWheel.defaultRadius）。
+  double _wheelRadius = GestureWheel.defaultRadius;
+  /// 扇区触发半径：与标签环（0.70R）对齐，手指到标签附近才触发。
+  double get _wheelTriggerRadius =>
+      _wheelRadius * GestureWheel.triggerRadiusFactor;
+  /// 轮盘圆心（全屏 Overlay 坐标；方向判定仍用本地 _wheelCenter）。
+  Offset _wheelGlobalCenter = Offset.zero;
+  /// 轮盘的全屏 Overlay（避免在单个窗格 / 分窗格内被 Clip 裁掉）。
+  OverlayEntry? _wheelOverlay;
 
   /// 当前该显示反馈的区：长按 > 播放 > 单击一闪。
   int? get _feedbackZone {
@@ -794,6 +799,9 @@ class _KlineChartState extends State<KlineChart> {
   /// 仅十字信息窗口随十字线当前所在根动态读取历史十字信息；
   /// 竖线与横线仍可移动，只有定位时间（竖线吸附的 K）与价格线跟着走。
   bool _crosshairFrozen = false;
+  /// 冻结来源是否为轮盘“向后移动”：轮盘冻结独立于键盘 Ctrl，
+  /// 指针移动 / 键盘同步都不能把它自动解除，只有切换十字线模式或关闭十字线才解除。
+  bool _crosshairWheelFreeze = false;
   /// 冻结那一刻的 as-of（K0 idx），冻结期间图表绘制一律用它而不是当前线所在根。
   int? _frozenAsOf;
   /// 冻结那一刻十字线吸附的 bar 下标：副图 chip 读数与面板读数都锚在它上面。
@@ -1238,6 +1246,20 @@ class _KlineChartState extends State<KlineChart> {
     _publishTooltipToBridge();
   }
 
+  /// 直接关闭十字线（轮盘“关闭十字线”/退出路径共用）：
+  /// 清理冻结快照、停靠信息窗与多窗联动状态。
+  void _closeCrosshair() {
+    _clearTickIdleYinYang(rebuild: false);
+    _endCrosshairFreeze(rebuild: false);
+    setState(_clearCrosshairState);
+    _publishTooltipToBridge(forceShown: false);
+    final sync = widget.sync;
+    if (sync != null) {
+      _iAmCrosshairOwner = false;
+      sync.publishCrosshair(on: false);
+    }
+  }
+
   /// 向父层桥广播 tooltip 状态（停靠子窗口用）：显示态 + 当前聚焦 K 的行。
   /// 无桥或内部悬浮态(dockTooltipPanel=false)时为空操作。
   void _publishTooltipToBridge({bool? forceShown}) {
@@ -1404,12 +1426,15 @@ class _KlineChartState extends State<KlineChart> {
   /// 只冻结本窗图表 as-of（各窗图表保持按下 Ctrl 时的画面）；十字信息面板
   /// 行不缓存，仍由当前十字线所在根动态重算。
   void _applySyncedDataFreeze() {
+    // 本窗轮盘发起的冻结尚未广播完成时，不被联动里的旧状态清掉。
+    if (_crosshairWheelFreeze) return;
     final s = widget.sync;
     if (s == null) return;
     final frozenTimeMs = s.crosshairFrozenTimeMs;
     if (!s.crosshairDataFrozen || frozenTimeMs == null) {
       if (_crosshairFrozen) {
         _crosshairFrozen = false;
+        _crosshairWheelFreeze = false;
         _frozenBarIdx = null;
         _frozenAsOf = null;
         _crosshairCtrlDrag = false;
@@ -1508,6 +1533,7 @@ class _KlineChartState extends State<KlineChart> {
     _iAmCrosshairOwner = false;
     // 十字线整体关掉，冻结快照一起作废。
     _crosshairFrozen = false;
+    _crosshairWheelFreeze = false;
     _frozenBarIdx = null;
     _frozenAsOf = null;
     _crosshairCtrlDrag = false;
@@ -1520,6 +1546,7 @@ class _KlineChartState extends State<KlineChart> {
     _tapFlashTimer?.cancel();
     _arrowStartTimer?.cancel();
     _arrowRepeatTimer?.cancel();
+    _removeWheelOverlay();
     _tooltipScroll.dispose();
     HardwareKeyboard.instance.removeHandler(_handleModifierKey);
     if (widget.ownsKeyboard) {
@@ -1764,7 +1791,9 @@ class _KlineChartState extends State<KlineChart> {
         key != LogicalKeyboardKey.controlRight) {
       return false;
     }
-    if (_crosshairFrozen && !HardwareKeyboard.instance.isControlPressed) {
+    if (!_crosshairWheelFreeze &&
+        _crosshairFrozen &&
+        !HardwareKeyboard.instance.isControlPressed) {
       _endCrosshairFreeze();
     }
     return false;
@@ -1945,16 +1974,11 @@ class _KlineChartState extends State<KlineChart> {
   /// 进入冻结时只固定图表 as-of；十字信息行不拍快照，仍随十字线当前根动态重算；
   /// 退出时清空并让绘制回到跟线重算，同时按当前位置重新广播一次，其余窗跟着跳回。
   /// 轮盘「向后移动」触发的图表冻结：不依赖键盘，逻辑同 Ctrl 冻结。
+  /// 多窗场景下以本窗当前十字线根为准，避免读到尚未刷新的旧联动冻结时刻。
   void _beginCrosshairFreezeForWheel({bool rebuild = true}) {
-    if (_crosshairFrozen) return;
     if (!_crosshairEnabled || _crosshairBarIdx == null) return;
-    final s = widget.sync;
-    final remoteMs = s != null && s.crosshairDataFrozen
-        ? s.crosshairFrozenTimeMs
-        : null;
-    final int frozenIdx = remoteMs != null
-        ? barIndexAtTimeMs(widget.bars, remoteMs)
-        : _crosshairBarIdx!;
+    final int frozenIdx = _crosshairBarIdx!;
+    _crosshairWheelFreeze = true;
     _crosshairFrozen = true;
     _frozenBarIdx = frozenIdx;
     _frozenAsOf = widget.bars[frozenIdx.clamp(0, widget.bars.length - 1)].idx;
@@ -1966,6 +1990,8 @@ class _KlineChartState extends State<KlineChart> {
   }
 
   void _syncCrosshairFreezeFromKeyboard({bool rebuild = true}) {
+    // 轮盘冻结独立于键盘：手指移动/十字线跟手期间不能被“未按 Ctrl”自动解冻。
+    if (_crosshairWheelFreeze) return;
     final ctrl = HardwareKeyboard.instance.isControlPressed;
     if (!ctrl) {
       if (_crosshairFrozen) _endCrosshairFreeze(rebuild: rebuild);
@@ -1995,8 +2021,13 @@ class _KlineChartState extends State<KlineChart> {
   }
 
   void _endCrosshairFreeze({bool rebuild = true}) {
-    if (!_crosshairFrozen && _frozenAsOf == null) return;
+    if (!_crosshairFrozen &&
+        !_crosshairWheelFreeze &&
+        _frozenAsOf == null) {
+      return;
+    }
     _crosshairFrozen = false;
+    _crosshairWheelFreeze = false;
     _frozenBarIdx = null;
     _frozenAsOf = null;
     _crosshairCtrlDrag = false;
@@ -2828,6 +2859,8 @@ class _KlineChartState extends State<KlineChart> {
   }
 
   void _onPointerDown(PointerDownEvent e) {
+    // 轮盘手势期间底层指针监听不再抢状态（由轮盘独占这次长按）。
+    if (_wheelActive) return;
     // 画板模式：主图底边那条带子是分割把手的位置，正好盖住影线端点。
     // 指针先到图表的 Listener（画板模式下把手让位），这里按
     // 「抓到的是 K 线本体还是空白」分流：抓到本体 → 整根平移（下面处理）；
@@ -2927,6 +2960,9 @@ class _KlineChartState extends State<KlineChart> {
   }
 
   void _onPointerMove(PointerMoveEvent e, double mainPlotH, double contentBottom) {
+    // 轮盘激活（选扇区/连续操作阶段）时由 _onWheelMove 独占驱动，
+    // 否则十字线开启后底层 Listener 会与轮盘重复更新十字线并误解除冻结。
+    if (_wheelActive) return;
     // 画板：正在拖某根 K 线 → 交给外部整根平移（不参与平移/十字）。
     if (_candleDragIdx != null && _candleDragStart != null) {
       final dx = e.localPosition.dx - _candleDragStart!.dx;
@@ -3194,8 +3230,9 @@ class _KlineChartState extends State<KlineChart> {
       final now = DateTime.now();
       final last = _lastMiddleTapAt;
       final lastPos = _lastMiddleTapPos;
-      if (!widget.tapFlashEnabled &&
-          last != null &&
+      // 十字线态的中间双击三态循环（含安卓交互模式）：给十字线提供明确的
+      // “仅线 → 信息窗 → 关闭”退出路径；非十字线态的安卓中区单击仍不播放。
+      if (last != null &&
           lastPos != null &&
           now.difference(last).inMilliseconds <= _doubleTapMs &&
           (local - lastPos).distance < 48) {
@@ -3285,16 +3322,29 @@ class _KlineChartState extends State<KlineChart> {
   int? _longPressZone;
 
   void _onZoneLongPress(LongPressStartDetails d) {
-    // 十字线激活时屏蔽长按：步退/重载/播放
-    if (_crosshairEnabled) return;
-    if (widget.bars.isEmpty && _hotZone(d.localPosition) != 1) return;
-    _longPressZone = _hotZone(d.localPosition);
+    final zone = _hotZone(d.localPosition);
+    final wheelZone = widget.tapFlashEnabled && zone == 1;
+    // 十字线激活时：桌面仍屏蔽长按（步退/重载/播放）；安卓允许中区继续弹轮盘，
+    // 便于在十字线态继续切缩放/设置，或用“关闭十字线”扇区退出。
+    if (_crosshairEnabled && !wheelZone) return;
+    if (widget.bars.isEmpty) {
+      // 轮盘依赖有效 K 线；桌面中区空数据仍保留原重新加载长按。
+      if (wheelZone || zone != 1) return;
+    }
+    _longPressZone = zone;
     // 安卓交互模式：中区长按 → 弹出手势轮盘（桌面仍走原重新加载）。
-    if (widget.tapFlashEnabled && _longPressZone == 1) {
+    if (wheelZone) {
       if (mounted) {
+        final screenW = MediaQuery.sizeOf(context).width;
+        final radius = math.min(
+          GestureWheel.defaultRadius,
+          math.max(80.0, (screenW - 16) / 2),
+        );
         setState(() {
           _wheelActive = true;
+          _wheelRadius = radius;
           _wheelCenter = d.localPosition;
+          _wheelGlobalCenter = d.globalPosition;
           _wheelSelected = -1;
           _wheelAction = null;
           _wheelCancelled = false;
@@ -3304,6 +3354,7 @@ class _KlineChartState extends State<KlineChart> {
           _wheelContentBottom = _zoneContentBottom;
           _holdZone = 1; // 中区长按期间持续显示反馈
         });
+        _showWheelOverlay();
         // 长按压下已消费这次 pointer，抬手不要再当 tap 触发播放。
         _zonePointerId = null;
         _zonePointerDown = null;
@@ -3331,7 +3382,83 @@ class _KlineChartState extends State<KlineChart> {
     }
   }
 
-  /// 安卓轮盘：长按后手指移动。选扇区 → 滑出触发 → 持续执行对应操作。
+  bool _wheelActionEnabled(WheelAction action) {
+    switch (action) {
+      case WheelAction.restartFirst:
+        return widget.onWheelRestartFirst != null;
+      case WheelAction.runToEnd:
+        return widget.onWheelRunToEnd != null;
+      case WheelAction.openSettings:
+        return widget.onWheelSettings != null;
+      case WheelAction.togglePlay:
+        return widget.onWheelTogglePlay != null;
+      case WheelAction.verticalZoom:
+      case WheelAction.crosshairInfo:
+      case WheelAction.crosshairOnly:
+      case WheelAction.historyMove:
+      case WheelAction.resetView:
+      case WheelAction.horizontalZoom:
+        return widget.bars.isNotEmpty;
+    }
+  }
+
+  Set<int> _wheelDisabledIndices() => {
+    for (final action in WheelAction.values)
+      if (!_wheelActionEnabled(action)) action.index,
+  };
+
+  void _showWheelOverlay() {
+    _removeWheelOverlay();
+    if (!mounted) return;
+    final overlay = Overlay.maybeOf(context, rootOverlay: true);
+    if (overlay == null) return;
+    _wheelOverlay = OverlayEntry(builder: (ctx) {
+      if (!_wheelActive || _wheelAction != null) {
+        return const SizedBox.shrink();
+      }
+      final screen = MediaQuery.sizeOf(ctx);
+      final pad = _wheelRadius + 8;
+      final cx = _wheelGlobalCenter.dx
+          .clamp(pad, math.max(pad, screen.width - pad))
+          .toDouble();
+      final cy = _wheelGlobalCenter.dy
+          .clamp(pad, math.max(pad, screen.height - pad))
+          .toDouble();
+      return Positioned.fill(
+        child: GestureWheel(
+          center: Offset(cx, cy),
+          selectedIndex: _wheelSelected,
+          radius: _wheelRadius,
+          crosshairEnabled: _crosshairEnabled,
+          disabledIndices: _wheelDisabledIndices(),
+        ),
+      );
+    });
+    overlay.insert(_wheelOverlay!);
+  }
+
+  void _removeWheelOverlay() {
+    _wheelOverlay?.remove();
+    _wheelOverlay = null;
+  }
+
+  void _refreshWheelOverlay() {
+    _wheelOverlay?.markNeedsBuild();
+  }
+
+  void _closeWheelUi() {
+    _removeWheelOverlay();
+    if (!mounted) return;
+    setState(() {
+      _wheelActive = false;
+      _wheelAction = null;
+      _wheelSelected = -1;
+      _wheelLastPos = null;
+      _holdZone = null;
+    });
+  }
+
+  /// 安卓轮盘：长按后手指移动。选扇区 → 滑到标签环触发 → 持续执行对应操作。
   void _onWheelMove(LongPressMoveUpdateDetails d) {
     if (!_wheelActive) return;
     final pos = d.localPosition;
@@ -3339,19 +3466,20 @@ class _KlineChartState extends State<KlineChart> {
     _wheelLastPos = pos;
 
     if (_wheelAction == null) {
-      // 选扇区阶段：算角度 → 高亮；超半径 → 触发。
+      // 选扇区阶段：算角度 → 高亮；到触发半径 → 触发。
       final dx = pos.dx - _wheelCenter.dx;
       final dy = pos.dy - _wheelCenter.dy;
       final dist = math.sqrt(dx * dx + dy * dy);
       final angleDeg = math.atan2(dy, dx) * 180 / math.pi;
-      // 离开中心区（>45px）：标记"已离开"，正常判扇区高亮。
-      // 回到中心区（<45px）且此前离开过：撤回/取消。
+      // 离开中心区（>= cancel）：标记"已离开"，正常判扇区高亮。
+      // 回到中心区（< cancel）且此前离开过：撤回/取消。
       if (dist >= _wheelCancelRadius) {
         _wheelLeftCenter = true;
       } else if (_wheelLeftCenter && !_wheelCancelled) {
         // 离开过中心后又回到中心 = 取消本次轮盘。
         _wheelCancelled = true;
         if (mounted) setState(() => _wheelSelected = -1);
+        _refreshWheelOverlay();
         return;
       }
       // 已取消：本次长按不再响应任何扇区，抬手即消失。
@@ -3361,12 +3489,15 @@ class _KlineChartState extends State<KlineChart> {
       final idx = GestureWheel.indexFromAngle(angleDeg);
       if (idx != _wheelSelected) {
         if (mounted) setState(() => _wheelSelected = idx);
-        if (idx >= 0) MetalSfx.tick();
+        _refreshWheelOverlay();
+        if (idx >= 0 && _wheelActionEnabled(WheelAction.values[idx])) {
+          MetalSfx.tick();
+        }
       }
-      // 进入扇区环即触发（手指从中心往外滑，越过触发半径即执行对应功能），
-      // 不再要求滑出轮盘外圈 —— 「移到设置上就打开设置」。
+      // 滑到标签环即触发；不可用扇区保持高亮但不执行、不播确认音。
       if (dist >= _wheelTriggerRadius && idx >= 0) {
-        _triggerWheelAction(WheelAction.values[idx]);
+        final action = WheelAction.values[idx];
+        if (_wheelActionEnabled(action)) _triggerWheelAction(action);
       }
       return;
     }
@@ -3377,13 +3508,21 @@ class _KlineChartState extends State<KlineChart> {
 
   /// 滑出扇区：确定动作、播放确认音、隐藏轮盘、按需初始化功能。
   void _triggerWheelAction(WheelAction action) {
+    if (!_wheelActionEnabled(action)) return;
     MetalSfx.confirm();
+    // 十字线已开启时，“十字线”扇区文案变为“关闭十字线”，直接退出十字线态。
+    if (action == WheelAction.crosshairOnly && _crosshairEnabled) {
+      _closeCrosshair();
+      _closeWheelUi();
+      return;
+    }
     // 一次性动作：重置 / 退至首根 / 进至末根 / 设置 / 播放暂停，执行后立即关闭轮盘。
     if (action == WheelAction.resetView ||
         action == WheelAction.restartFirst ||
         action == WheelAction.runToEnd ||
         action == WheelAction.openSettings ||
         action == WheelAction.togglePlay) {
+      _closeWheelUi();
       switch (action) {
         case WheelAction.resetView:
           _resetViewport();
@@ -3398,14 +3537,6 @@ class _KlineChartState extends State<KlineChart> {
         default:
           break;
       }
-      if (mounted) {
-        setState(() {
-          _wheelActive = false;
-          _wheelAction = null;
-          _wheelSelected = -1;
-          _holdZone = null;
-        });
-      }
       return;
     }
     if (mounted) {
@@ -3414,12 +3545,15 @@ class _KlineChartState extends State<KlineChart> {
         _wheelSelected = -1; // 隐藏轮盘UI，进入操作
       });
     }
+    _removeWheelOverlay();
     // 十字线类：滑出即激活对应三态。
     if (action == WheelAction.crosshairOnly ||
         action == WheelAction.crosshairInfo ||
         action == WheelAction.historyMove) {
       _activateWheelCrosshair(
-        withTooltip: action == WheelAction.crosshairInfo,
+        // 向后移动保持当前十字信息窗开关（若原本带信息窗则继续显示，便于读历史）。
+        withTooltip: action == WheelAction.crosshairInfo ||
+            (action == WheelAction.historyMove && _crosshairShowTooltip),
         freeze: action == WheelAction.historyMove,
       );
     }
@@ -3478,15 +3612,7 @@ class _KlineChartState extends State<KlineChart> {
   void _onZoneLongPressEnd(LongPressEndDetails d) {
     // 轮盘抬手：结束本次操作；十字线类保持开启（用户确认），缩放模式退出。
     if (_wheelActive) {
-      if (mounted) {
-        setState(() {
-          _wheelActive = false;
-          _wheelAction = null;
-          _wheelSelected = -1;
-          _wheelLastPos = null;
-          _holdZone = null;
-        });
-      }
+      _closeWheelUi();
       _longPressZone = null;
       return;
     }
@@ -3497,6 +3623,27 @@ class _KlineChartState extends State<KlineChart> {
     }
     if (zone == 0) widget.onLongPressResetStop?.call();
     if (zone == 2) widget.onLongPressPlayStop?.call();
+  }
+
+  /// 长按被系统取消/路由接管时的统一清理（幂等：zone 置空后不重复触发 stop）。
+  void _cancelLongPressState() {
+    if (_wheelActive) _closeWheelUi();
+    final zone = _longPressZone;
+    _longPressZone = null;
+    if (mounted && _holdZone != null) {
+      setState(() => _holdZone = null);
+    }
+    if (zone == 0) widget.onLongPressResetStop?.call();
+    if (zone == 2) widget.onLongPressPlayStop?.call();
+  }
+
+  void _onPointerCancel(PointerCancelEvent e) {
+    if (_zonePointerId == e.pointer) {
+      _zonePointerId = null;
+      _zonePointerDown = null;
+      _zoneMoved = false;
+    }
+    _cancelLongPressState();
   }
 
   void _onPanStart(DragStartDetails d, double mainPlotH) {
@@ -4715,11 +4862,13 @@ class _KlineChartState extends State<KlineChart> {
                         contentBottom,
                       ),
                       onPointerUp: _onPointerUp,
+                      onPointerCancel: _onPointerCancel,
                       child: GestureDetector(
                         behavior: HitTestBehavior.opaque,
                         onLongPressStart: _onZoneLongPress,
                         onLongPressMoveUpdate: _onWheelMove,
                         onLongPressEnd: _onZoneLongPressEnd,
+                        onLongPressCancel: _cancelLongPressState,
                         onScaleStart: _onPinchScaleStart,
                         onScaleUpdate: (d) => _onPinchScaleUpdate(
                           d,
@@ -4737,7 +4886,7 @@ class _KlineChartState extends State<KlineChart> {
                           _hoverZoneX = e.localPosition.dx;
                           _scheduleRedraw();
                         }
-                        if (!_panning) {
+                        if (!_panning && !_wheelActive) {
                           _updateCrosshairAt(
                             e.localPosition,
                             plotTop,
@@ -4760,11 +4909,13 @@ class _KlineChartState extends State<KlineChart> {
                         contentBottom,
                       ),
                       onPointerUp: _onPointerUp,
+                      onPointerCancel: _onPointerCancel,
                       child: GestureDetector(
                         behavior: HitTestBehavior.translucent,
                         onLongPressStart: _onZoneLongPress,
                         onLongPressMoveUpdate: _onWheelMove,
                         onLongPressEnd: _onZoneLongPressEnd,
+                        onLongPressCancel: _cancelLongPressState,
                         onPanStart: (d) => _onPanStart(
                           d,
                           mainH - KlineViewport.padT - KlineViewport.padB,
@@ -5068,13 +5219,6 @@ class _KlineChartState extends State<KlineChart> {
                   ),
                 ),
               ),
-            // 安卓交互：长按中区弹出的手势轮盘（选扇区阶段显示）。
-            if (widget.tapFlashEnabled && _wheelActive && _wheelAction == null)
-              GestureWheel(
-                center: _wheelCenter,
-                selectedIndex: _wheelSelected,
-                radius: _wheelRadius,
-              ),
           ],
         );
         if (widget.mobileLayout) return tree;
@@ -5083,7 +5227,7 @@ class _KlineChartState extends State<KlineChart> {
           cursor: cursor,
           onExit: (_) => _onPointerLeave(),
           onHover: (e) {
-            if (!_panning) {
+            if (!_panning && !_wheelActive) {
               _updateCrosshairAt(e.localPosition, plotTop, contentBottom);
             }
           },

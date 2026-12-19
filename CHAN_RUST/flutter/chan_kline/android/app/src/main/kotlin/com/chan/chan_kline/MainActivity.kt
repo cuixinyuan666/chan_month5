@@ -3,6 +3,8 @@ package com.chan.chan_kline
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.os.Handler
+import android.os.Looper
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -16,22 +18,37 @@ class MainActivity : FlutterActivity() {
         private const val CHANNEL = "com.chan.chan_kline/sfx"
     }
 
+    /// 同一时刻只保留一个正在发声的音轨：连续切扇区时先停掉上一个，
+    /// 避免多个 AudioTrack 叠加发声、拖尾或耗尽系统音轨资源。
+    private var currentTrack: AudioTrack? = null
+    private val releaseHandler = Handler(Looper.getMainLooper())
+    private val releaseRunnable = Runnable { releaseCurrentTrack() }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
             .setMethodCallHandler { call, result ->
-                when (call.method) {
-                    "playMetalTick" -> {
-                        // 切扇区：低沉金属
-                        playMetal(freq = 1500.0, durationMs = 85, gain = 0.28)
-                        result.success(null)
+                try {
+                    when (call.method) {
+                        "playMetalTick" -> {
+                            // 切扇区：低沉金属
+                            playMetal(freq = 1500.0, durationMs = 85, gain = 0.28)
+                            result.success(null)
+                        }
+                        "playMetalConfirm" -> {
+                            // 滑出执行：更低沉、更厚重
+                            playMetal(freq = 1100.0, durationMs = 140, gain = 0.36)
+                            result.success(null)
+                        }
+                        else -> result.notImplemented()
                     }
-                    "playMetalConfirm" -> {
-                        // 滑出执行：更低沉、更厚重
-                        playMetal(freq = 1100.0, durationMs = 140, gain = 0.36)
-                        result.success(null)
-                    }
-                    else -> result.notImplemented()
+                } catch (e: Exception) {
+                    releaseCurrentTrack()
+                    result.error(
+                        "audio_error",
+                        e.message ?: "playMetal failed",
+                        null,
+                    )
                 }
             }
     }
@@ -41,6 +58,54 @@ class MainActivity : FlutterActivity() {
      * 用 AudioTrack 直接写 PCM，零音频文件、零第三方依赖。
      */
     private fun playMetal(freq: Double, durationMs: Int, gain: Double) {
+        try {
+            val data = synthesizeMetal(freq, durationMs, gain)
+            releaseHandler.removeCallbacks(releaseRunnable)
+            releaseCurrentTrack()
+            val sampleRate = 44100
+            val format = AudioFormat.Builder()
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(sampleRate)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                .build()
+            val minBuffer = AudioTrack.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+            )
+            val bufferBytes = maxOf(
+                data.size * 2,
+                if (minBuffer > 0) minBuffer else 0,
+            )
+            val track = AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+                .setAudioFormat(format)
+                .setBufferSizeInBytes(bufferBytes)
+                .setTransferMode(AudioTrack.MODE_STATIC)
+                .build()
+            currentTrack = track
+            val written = track.write(data, 0, data.size)
+            if (written < 0) {
+                throw IllegalStateException("AudioTrack.write failed: $written")
+            }
+            track.play()
+            releaseHandler.postDelayed(releaseRunnable, durationMs.toLong() + 80)
+        } catch (e: Exception) {
+            releaseCurrentTrack()
+            throw e
+        }
+    }
+
+    private fun synthesizeMetal(
+        freq: Double,
+        durationMs: Int,
+        gain: Double,
+    ): ShortArray {
         val sampleRate = 44100
         val total = sampleRate * durationMs / 1000
         val data = ShortArray(total)
@@ -71,27 +136,25 @@ class MainActivity : FlutterActivity() {
             val norm = s / 3.0
             data[i] = (norm * gain * attack * 32767).toInt().coerceIn(-32768, 32767).toShort()
         }
-        val track = AudioTrack.Builder()
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build()
-            )
-            .setAudioFormat(
-                AudioFormat.Builder()
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setSampleRate(sampleRate)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                    .build()
-            )
-            .setBufferSizeInBytes(data.size * 2)
-            .setTransferMode(AudioTrack.MODE_STATIC)
-            .build()
-        track.write(data, 0, data.size)
-        track.play()
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-            try { track.stop(); track.release() } catch (_: Exception) {}
-        }, durationMs.toLong() + 80)
+        return data
+    }
+
+    private fun releaseCurrentTrack() {
+        val track = currentTrack ?: return
+        currentTrack = null
+        try {
+            track.stop()
+        } catch (_: Exception) {
+        }
+        try {
+            track.release()
+        } catch (_: Exception) {
+        }
+    }
+
+    override fun onDestroy() {
+        releaseHandler.removeCallbacks(releaseRunnable)
+        releaseCurrentTrack()
+        super.onDestroy()
     }
 }

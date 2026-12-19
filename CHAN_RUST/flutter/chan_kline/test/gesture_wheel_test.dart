@@ -1,0 +1,150 @@
+import 'package:chan_kline/models/chart_indicator.dart';
+import 'package:chan_kline/models/k1_analysis.dart';
+import 'package:chan_kline/models/kline_bar.dart';
+import 'package:chan_kline/models/level_models.dart';
+import 'package:chan_kline/widgets/gesture_wheel.dart';
+import 'package:chan_kline/widgets/kline_chart.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+KlineBar _bar(int idx, double close) => KlineBar(
+  idx: idx,
+  timeMs: DateTime(2024, 1, 2).millisecondsSinceEpoch + idx * 86400000,
+  timeText: 'd$idx',
+  open: close - 0.02,
+  high: close + 0.05,
+  low: close - 0.05,
+  close: close,
+  volume: 100.0 + idx,
+  amount: (100.0 + idx) * close,
+);
+
+Widget _chart({
+  Key? key,
+  bool tapFlashEnabled = true,
+  VoidCallback? onWheelSettings,
+}) {
+  final bars = [for (var i = 0; i < 12; i++) _bar(i, 10 + i * 0.1)];
+  return KlineChart(
+    key: key,
+    bars: bars,
+    levels: const [LevelBundle(level: 0), LevelBundle(level: 1)],
+    period: '1d',
+    combineFrames: const [],
+    k0ConfirmSignals: const [],
+    barFeatures: const [],
+    k0Lines: const [],
+    k1BarViews: const [],
+    k1CombineFrames: const [],
+    k1Analysis: const K1AnalysisBundle(),
+    mainIndicators: <MainChartIndicator>{
+      const MainChartIndicator.kn(0),
+      const MainChartIndicator.kn(1),
+    },
+    subIndicators: const <SubChartIndicator>{},
+    indicatorsEnabled: true,
+    mobileLayout: tapFlashEnabled,
+    tapFlashEnabled: tapFlashEnabled,
+    onWheelSettings: onWheelSettings,
+  );
+}
+
+Future<TestGesture> _longPress(WidgetTester tester, Offset at) async {
+  final gesture = await tester.startGesture(at);
+  await tester.pump(const Duration(milliseconds: 600));
+  await tester.pump();
+  return gesture;
+}
+
+void main() {
+  test('indexFromAngle 覆盖 10 个扇区中心', () {
+    expect(GestureWheel.indexFromAngle(270), 0);
+    expect(GestureWheel.indexFromAngle(306), 1);
+    expect(GestureWheel.indexFromAngle(342), 2);
+    expect(GestureWheel.indexFromAngle(18), 3);
+    expect(GestureWheel.indexFromAngle(90), 5);
+    expect(GestureWheel.indexFromAngle(180), 7);
+    expect(GestureWheel.indexFromAngle(234), 9);
+    expect(GestureWheel.indexFromAngle(-90), 0);
+  });
+
+  testWidgets('轮盘可在 Overlay 中正常绘制，十字线态可继续打开并显示关闭扇区', (tester) async {
+    const key = ValueKey('chart');
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(width: 400, height: 700, child: _chart(key: key)),
+        ),
+      ),
+    );
+    await tester.pump();
+    final center = tester.getCenter(find.byKey(key));
+
+    // 长按中区：轮盘出现在全屏 Overlay。
+    var gesture = await _longPress(tester, center);
+    expect(find.byType(GestureWheel), findsOneWidget);
+    expect(find.text('十字线'), findsOneWidget);
+
+    // 滑向右偏上（342°）触发“十字线”：轮盘隐藏，十字线保持开启。
+    await gesture.moveBy(const Offset(95, -31));
+    await tester.pump();
+    expect(find.byType(GestureWheel), findsNothing);
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    // 十字线开启时长按中区仍能弹出轮盘，且该扇区文案变为“关闭十字线”。
+    gesture = await _longPress(tester, center);
+    expect(find.byType(GestureWheel), findsOneWidget);
+    expect(find.text('关闭\n十字线'), findsOneWidget);
+
+    // 再滑到该扇区：关闭十字线，轮盘收起。
+    await gesture.moveBy(const Offset(95, -31));
+    await tester.pump();
+    expect(find.byType(GestureWheel), findsNothing);
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    // 关闭后再长按：扇区恢复“十字线”。
+    gesture = await _longPress(tester, center);
+    expect(find.byType(GestureWheel), findsOneWidget);
+    expect(find.text('十字线'), findsOneWidget);
+    expect(find.text('关闭\n十字线'), findsNothing);
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(find.byType(GestureWheel), findsNothing);
+  });
+
+  testWidgets('不可用扇区置灰且不触发，长按取消会清理轮盘', (tester) async {
+    const key = ValueKey('chart-disabled');
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 400,
+            height: 700,
+            child: _chart(key: key, onWheelSettings: null),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    final center = tester.getCenter(find.byKey(key));
+
+    var gesture = await _longPress(tester, center);
+    expect(find.byType(GestureWheel), findsOneWidget);
+    // 设置扇区（234°）回调为 null：滑过去保持轮盘存在且不关轮盘。
+    final wheel = tester.widget<GestureWheel>(find.byType(GestureWheel));
+    expect(
+      wheel.disabledIndices.contains(WheelAction.openSettings.index),
+      isTrue,
+    );
+    await gesture.moveBy(const Offset(-79, -61));
+    await tester.pump();
+    expect(find.byType(GestureWheel), findsOneWidget);
+
+    // 系统取消手势：轮盘与状态清理，不残留 Overlay。
+    await gesture.cancel();
+    await tester.pumpAndSettle();
+    expect(find.byType(GestureWheel), findsNothing);
+  });
+}
