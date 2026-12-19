@@ -12,6 +12,7 @@ mod delta;
 mod engine;
 mod error;
 mod feature;
+mod float_shares;
 mod kline;
 mod ml_predict;
 mod offline;
@@ -19,6 +20,8 @@ mod pipeline;
 mod seg_eigen;
 mod segment_first;
 mod tick;
+mod tdx;
+mod tdx_daily;
 mod zs;
 
 pub use bs_eval::{
@@ -54,6 +57,10 @@ pub use engine::{
     ProbeState, TruncGuard, TruncReplayState,
 };
 pub use error::{ChanDataError, Result};
+pub use float_shares::{
+    load_float_shares, fetch_float_shares_live, build_float_shares_data,
+    read_float_shares_cache, write_float_shares_cache, FloatSharePoint, FloatSharesData,
+};
 pub use feature::{
     build_bar_crosshair_feature, build_k1_bar_views, enrich_fractal_peak_dist,
     fractal_extreme_bar_idx, fractal_peak_dist_at, weekday_from_bar, BarBs1Hit,
@@ -62,8 +69,12 @@ pub use feature::{
 pub use kline::{KlineBar, KlinePeriod};
 pub use ml_predict::{predict_dense as ml_predict_dense, MISSING as ML_MISSING};
 pub use offline::{
-    default_data_root, list_stock_codes, load_klines, load_test_ohlc_csv, resolve_data_root,
-    save_test_ohlc, save_test_ohlc_csv, test_ohlc_csv_path,
+    default_data_root, list_stock_codes, load_klines, load_klines_with_source, load_test_ohlc_csv,
+    read_test_default_data, resolve_data_root, save_test_minute, save_test_ohlc, save_test_ohlc_csv,
+    test_default_data_path, test_minute_csv_path, test_ohlc_csv_path, write_test_default_data,
+    LoadKlinesOut, TestDefaultData,
+    TickSource,
+    load_klines_with_options, QuoteMode, QuoteOptions, // MARKET_PATCH_20261208
 };
 pub use pipeline::{
     run_pipeline, LevelBundleOut, LevelConfirm, LevelSegment, LevelSnap, LevelUnitBar,
@@ -73,6 +84,12 @@ pub use segment_first::{aggregate_unit_range, pole_x_in_range};
 pub use seg_eigen::{
     BarSubSnapshot, EigenFrame, FirstSegDirSignal, K1AnalysisBundle, K1ConfirmSignal, K1Line,
 };
+pub use tdx::{load_protocol_ticks, tick_cache_path, write_tick_cache, TickFetcher};
+pub use tdx_daily::{
+    is_a_share, market_of_code as tdx_market_of_code, DailyBar, NativeBar, SecurityInfo, TdxSession,
+    BARS_PAGE, LIST_PAGE,
+};
+pub use tick::{TickQuality, TickRow};
 pub use zs::{
     build_zs_for_levels, find_zs, find_zs_with_confirmed, level_zs_frames, zs_frames_from_list,
     zs_to_frames, ZS, ZSConfig, ZSFrame, ZSCombineMode, ZSIncEngine,

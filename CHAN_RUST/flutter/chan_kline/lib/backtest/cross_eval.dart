@@ -3,8 +3,10 @@ import 'divergence_relation_store.dart';
 import 'signal_event.dart';
 import 'trade_operand.dart';
 import 'zhongshu_object_store.dart';
+import '../models/bar_crosshair_feature.dart';
 import '../models/kline_bar.dart';
 import '../models/level_models.dart';
+import '../compute/display_track_compute.dart';
 import '../compute/math_series_freeze_store.dart';
 
 /// CROSS 求值结果：混钟在编译阶段非法，不会产出事件。
@@ -96,7 +98,11 @@ CrossEvalResult evalCross({
   ZhongshuObjectStore? zsObjects,
   DivergenceRelationStore? diverRelations,
   int bollN = 20,
+  int donchianN = 20,
   int maxKn = 8,
+  double regressK = 2.0,
+  List<BarCrosshairFeature> barFeatures = const [],
+  DisplayTrackAt? displayTrackAt,
 }) {
   if (op != TradeBinaryOp.crossAbove && op != TradeBinaryOp.crossBelow) {
     return const CrossEvalIllegal('本阶段只求值 CROSS_ABOVE / CROSS_BELOW');
@@ -120,6 +126,10 @@ CrossEvalResult evalCross({
     zsObjects: zsObjects,
     diverRelations: diverRelations,
     bollN: bollN,
+    donchianN: donchianN,
+    regressK: regressK,
+    barFeatures: barFeatures,
+    displayTrackAt: displayTrackAt,
   );
   final right = readEvalClockSeries(
     variableId: rightId,
@@ -130,6 +140,10 @@ CrossEvalResult evalCross({
     zsObjects: zsObjects,
     diverRelations: diverRelations,
     bollN: bollN,
+    donchianN: donchianN,
+    regressK: regressK,
+    barFeatures: barFeatures,
+    displayTrackAt: displayTrackAt,
   );
   return CrossEvalOk(detectCrossOnEvalSeries(
     left: left,

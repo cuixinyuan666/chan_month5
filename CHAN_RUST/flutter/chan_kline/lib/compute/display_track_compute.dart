@@ -1,0 +1,1010 @@
+import 'pre_first_fractal_compute.dart';
+import '../models/bar_crosshair_feature.dart';
+import '../models/fractal_judgment_event.dart';
+import '../models/k1_bar.dart';
+import '../models/kline_bar.dart';
+import '../models/kline_combine_frame.dart';
+import '../models/level_models.dart';
+import '../models/pre_first_fractal_mode.dart';
+import 'chart_view_compute.dart';
+import 'first_fractal_rule.dart';
+import 'k1_combine_compute.dart';
+import 'level_unit_bar_view_compute.dart';
+
+/// 退化种子（单根、高低相等）会把下沿抬成实体价，挡住后面的取高。
+/// 旁边已有跨多根的动态 K 时丢掉这颗针，让最低价留在那根 K 上。
+List<K1Bar> _dropDegenerateSeed(List<K1Bar> units) {
+  final hasSpan = units.any((u) => u.x2 > u.x1);
+  if (!hasSpan) return units;
+  final kept = units.where((u) => u.x2 > u.x1 || u.high != u.low).toList();
+  return kept.isEmpty ? units : kept;
+}
+
+/// 按 asOf 构造统一展示轨的工厂：回测求值 / 十字 / 诊断共用同一入口，
+/// 内部固定取父层 K{n+1} 的展示框与承载单元（禁止调用方自传本层框）。
+typedef DisplayTrackAt = DisplayTrackComputer Function(int asOf);
+
+/// 展示轨计算公共入口：从主图私有逻辑原样抽出，行为零变化。
+///
+/// 汇总了「某层实际画出来的合并框」与「某结构层的蜡烛单元视图」，
+/// 供主图绘制与比值/斜率/节奏/回归/回测共用，避免各自维护一套展示轨。
+class DisplayTrackComputer {
+  DisplayTrackComputer({
+    required this.bars,
+    required this.levels,
+    required this.barFeatures,
+    required this.combineFrames,
+    required this.k1CombineFrames,
+    this.segAsOf,
+    this.subWindow = false,
+    this.earlyDynamicUnit = true,
+    this.preFirstFractalMode = PreFirstFractalMode.defaultMode,
+    this.truncationCheck = true,
+    Map<int, List<FractalJudgmentEvent>>? displayJudgmentEvents,
+  }) : displayJudgmentEvents = displayJudgmentEvents ?? {};
+
+  final List<KlineBar> bars;
+  final List<LevelBundle> levels;
+  final List<BarCrosshairFeature> barFeatures;
+  final List<KlineCombineFrame> combineFrames;
+  final List<KlineCombineFrame> k1CombineFrames;
+  final int? segAsOf;
+  final bool subWindow;
+  final bool earlyDynamicUnit;
+  final PreFirstFractalMode preFirstFractalMode;
+  final bool truncationCheck;
+
+  /// 展示轨合并框重放发射的分型判断事件（displayKn → 事件列表）。
+  final Map<int, List<FractalJudgmentEvent>> displayJudgmentEvents;
+
+  /// 该层「视觉合并框」缓存：合并框绘制与「只有 1 个合并框不画连线」共用一份结果。
+  final Map<int, List<KlineCombineFrame>> _displayFramesMemo = {};
+
+  /// 各结构层蜡烛单元缓存：同一展示轨实例内比值/斜率/节奏/回归共用一份结果。
+  final Map<int, List<LevelUnitBarView>> _unitViewsMemo = {};
+
+  /// 首分型前统一取轨判为「本层不出生」的窗口号（随缓存键一起清空）。
+  final Set<int> _preFirstUnborn = {};
+
+  /// 缓存键：步进/十字线/as-of/层数/模式任一变化都必须重算。
+  /// 注意不能把 displayKn 放进公共键，否则逐层访问会互相清空缓存。
+  String? _displayFramesMemoKey;
+
+  String _trackStateKey() => '${segAsOf ?? -1}|${bars.length}|'
+      '${bars.isEmpty ? -1 : bars.last.idx}|${combineFrames.length}|'
+      '${levels.length}|$earlyDynamicUnit|${preFirstFractalMode.name}|'
+      '$subWindow|$truncationCheck';
+
+  void _ensureTrackState() {
+    final key = _trackStateKey();
+    if (_displayFramesMemoKey == key) return;
+    _displayFramesMemo.clear();
+    _unitViewsMemo.clear();
+    _preFirstUnborn.clear();
+    _displayFramesMemoKey = key;
+  }
+
+  /// 取 displayKn 层实际画出来的合并框列表（全模式、全层同构）。
+  List<KlineCombineFrame> displayFrames(int displayKn) {
+    _ensureTrackState();
+    final cached = _displayFramesMemo[displayKn];
+    if (cached != null) return cached;
+    List<KlineCombineFrame> frames;
+    if (displayKn <= 0) {
+      frames = _mergePreFractalFrames(combineFrames);
+    } else if (displayKn == 1 && !earlyDynamicUnit) {
+      frames = k1CombineFrames;
+    } else {
+      frames = _levelDisplayCombineFrames(displayKn);
+      // 无 levels 单元的旧回退：K1 仍以永久合并帧为准。
+      // 首分型前「本层不出生」时不回退（否则永久帧会把不该出现的框画回来）。
+      if (frames.isEmpty && displayKn == 1 && !_preFirstUnborn.contains(1)) {
+        frames = k1CombineFrames;
+      }
+    }
+    // 同一段被两只框表示时只留外层那只（典型：预锚/活跃单元与已冻结单元同 x1）。
+    frames = _dropCoveredCombineFrames(frames);
+    _displayFramesMemo[displayKn] = frames;
+    return frames;
+  }
+
+  /// 窗口 Kn 的蜡烛单元（结构层 kn-1），供连线/闸门按「承载单元」取盖章框极点用。
+  /// K0 没有本层单元，返回空。
+  List<K1Bar> poleUnitsOfLevel(int displayKn) {
+    if (displayKn < 1) return const [];
+    return <K1Bar>[
+      for (final v in unitViewsForLevel(displayKn - 1))
+        K1Bar(
+          idx: v.bar.idx,
+          dir: v.bar.dir,
+          x1: v.bar.x1,
+          x2: v.bar.x2,
+          open: v.bar.open,
+          high: v.bar.high,
+          low: v.bar.low,
+          close: v.bar.close,
+          confirmX: v.bar.confirmX,
+        ),
+    ];
+  }
+
+  /// 取某结构层 `unitLevel` 的单元 view（用于合并框横向对齐 / KN 指标画淡实体），
+  /// 含十字线 as-of 重算。**参数是结构层（单元所在层），不是窗口号**：
+  /// 窗口 Kn 的 K 蜡烛传 `kn-1`，K1 窗口的 level 0 同口径。
+  List<LevelUnitBarView> unitViewsForLevel(int unitLevel) {
+    _ensureTrackState();
+    final cached = _unitViewsMemo[unitLevel];
+    if (cached != null) return cached;
+    final computed = _computeUnitViewsForLevel(unitLevel);
+    _unitViewsMemo[unitLevel] = computed;
+    return computed;
+  }
+
+  /// 取某结构层展示轨的基础虚拟单元（全模式、全层同构）。
+  ///
+  /// 子窗口（层级分窗 / K 线画板）无论是否开启十字线，都必须按「bars 末根 asOf」
+  /// 用 [asOfLevelVirtualK1Bars]（含构建中）重建，不能因为 `segAsOf == null`
+  /// 退回引擎快照 [levelBundleVirtualK1Bars]：否则步进末态与十字线停在末根时，
+  /// Kn 蜡烛会拿到不同的单元跨度（2026-12-18 修复：K2 首单元 0..5 vs 0..11）。
+  /// 首分型前动态链等改写都在这个基础列表上做，绝不跳过 as-of 重建。
+  /// 单图仍保持原口径（不走子窗口分支）。
+  List<K1Bar> _baseVirtualUnits(int unitLevel, LevelBundle bundle) {
+    final asOf = segAsOf;
+    if (asOf != null) {
+      return asOfLevelVirtualK1Bars(
+        levels: levels,
+        barFeatures: barFeatures,
+        level: unitLevel,
+        asOf: asOf,
+        includeBuilding: true,
+      );
+    }
+    if (subWindow && bars.isNotEmpty) {
+      return asOfLevelVirtualK1Bars(
+        levels: levels,
+        barFeatures: barFeatures,
+        level: unitLevel,
+        asOf: bars.last.idx,
+        includeBuilding: true,
+      );
+    }
+    return levelBundleVirtualK1Bars(bundle);
+  }
+
+  List<LevelUnitBarView> _computeUnitViewsForLevel(int unitLevel) {
+    LevelBundle? bundle;
+    for (final b in levels) {
+      if (b.level == unitLevel) {
+        bundle = b;
+        break;
+      }
+    }
+    if (bundle == null) return const [];
+    final asOf = segAsOf;
+    var virtualUnits = _baseVirtualUnits(unitLevel, bundle);
+    // 本层引擎单元数（动态链 / 统一取轨替换之前），与合并框轨同一个数；
+    // _withK2Dynamic 的闸门必须与合并框轨共用同一判据（2026-12-16）。
+    final engineUnitCount = virtualUnits.length;
+    final dynChainModeAllowed =
+        preFirstDynamicChainModeAllowed(preFirstFractalMode);
+    // 首分型前各层统一取轨（全层同构 · 2026-11-26 用户确认）：与合并框轨同一个函数。
+    final asOfU = asOf ?? (bars.isEmpty ? -1 : bars.last.idx);
+    final unified = preFirstUnits(unitLevel + 1, asOfU, virtualUnits);
+    if (unified != null) {
+      if (unified.isEmpty) return const [];
+      return levelUnitViewsFromVirtualK1Bars(
+        unified,
+        frozenIdx: confirmedUnitIdx(unified, asOfU),
+      );
+    }
+    // 首分型前「父层首框 → 本层动态 K」（2026-11-19 全层同构）：
+    // - 本层还没有任何单元 → 用父层首框生成首根（固定映射）；
+    // - 本层只有首根且父层已出两元素章 → 追加第二根（极值区间）。
+    // 动态 K 不下传：父层只取 `displayFrames(unitLevel)`，不再往上递归。
+    //
+    // K1 窗口（unitLevel == 0，本层 K 在结构层 0）同样适用（2026-11-26 用户确认）：
+    // 原先 `unitLevel >= 1` 的层级特例让 K1 直接画引擎单元——父层首框只有 1 根时，
+    // 引擎若冻结了零长度首段，K1 左侧就多出一根「一字单元」。层级特例违反全层同构，去掉。
+    List<K1Bar>? candleDyn;
+    var waitConfirm = false;
+    if (earlyDynamicUnit) {
+      // 窗口 Kn 的 K 在结构层 kn-1。它的上一层是窗口 K(n-1)，也就是 displayKn=unitLevel。
+      final parentFrames = displayFrames(unitLevel);
+      final asOfX = asOf ?? (bars.isEmpty ? -1 : bars.last.idx);
+      if (parentFrames.isNotEmpty && asOfX >= 0) {
+        final dyn = buildPreFirstDynamicK1Bars(
+          bars: bars,
+          parentFrames: parentFrames,
+          asOf: asOfX,
+        );
+        final parentHead = parentFrames.first;
+        final parentPreFirst = parentHead.beforeFirstStandardFx ||
+            fxIsUnknownCodeUnit(parentHead.fx);
+        if (unitLevel == 0) {
+          // K1 窗口：与合并框轨同源。
+          // 1) 退化种子（单根、高低相等的一字单元）旁边已有跨多根的 K 时丢掉；
+          // 2) 父层首框只有 1 根 → 本层只有 idx=0 这一根动态 K（AGENTS「首分型前
+          //    动态 K」第 4 条）；引擎若冻结了零长度首段，该一字单元一律不画，
+          //    两种取轨路径（asOf 重算 / bundle）都回到 dyn；
+          // 3) 首框多于 1 根且已出二元素章 → 末根夹到框右端并补第二根。
+          // 档位闸门与合并框轨一致：只有高高/低低走这里，种子框按引擎原框画。
+          if (dynChainModeAllowed) {
+            virtualUnits = _dropDegenerateSeed(virtualUnits);
+            final parentSingleBar = parentHead.x2 <= parentHead.x1;
+            if (dyn.isNotEmpty && parentSingleBar && virtualUnits.length <= 1) {
+              candleDyn = dyn;
+              virtualUnits = dyn;
+            } else if (dyn.isNotEmpty &&
+                !parentPreFirst &&
+                virtualUnits.length == 1 &&
+                dyn.length >= 2 &&
+                !fxIsUnknownCodeUnit(parentHead.fx)) {
+              final end = parentHead.x2;
+              virtualUnits = [
+                for (final u in virtualUnits)
+                  if (u.x1 <= end && u.x2 > end)
+                    K1Bar(
+                      idx: u.idx,
+                      dir: u.dir,
+                      x1: u.x1,
+                      x2: end,
+                      open: u.open,
+                      high: u.high,
+                      low: u.low,
+                      close: u.close,
+                      confirmX: u.confirmX,
+                    )
+                  else
+                    u,
+              ];
+              final hasSecond = virtualUnits.any((u) => u.x1 >= end);
+              if (!hasSecond) {
+                virtualUnits = <K1Bar>[...virtualUnits, dyn[1]];
+              }
+            }
+          }
+        } else if (dyn.isNotEmpty && dynChainModeAllowed) {
+          candleDyn = dyn;
+          // 与合并框轨同一条闸门（preFirstDynChainAllowed）：本层已有 2 根及以上
+          // 单元时不得再用动态链整轨替换，否则蜡烛停在首链末端、框与连线却继续
+          // （2026-12-03 K2/K3 后段「有框有线、没有 K」）。
+          final dynAllowed = preFirstDynChainAllowed(
+            ownUnitCount: virtualUnits.length,
+            earlyDynamicUnit: earlyDynamicUnit,
+            unifiedApplied: false,
+          );
+          // 开口跨度改成上一层首框的固定映射；本层已有的其它 K 不动。
+          if (dynAllowed && virtualUnits.isEmpty) {
+            virtualUnits = dyn;
+          } else if (dynAllowed &&
+              !parentPreFirst &&
+              virtualUnits.length == 1 &&
+              dyn.length == 2 &&
+              !fxIsUnknownCodeUnit(parentHead.fx)) {
+            virtualUnits = <K1Bar>[...virtualUnits, dyn[1]];
+          }
+        }
+      }
+    }
+    // K2 及以上：再上一层还没有二元素章，说明上一层还没有确认 K，本层动态 K 不出生。
+    if (earlyDynamicUnit && unitLevel >= 1) {
+      final ready = _pairFxStamped(unitLevel - 1);
+      if (!ready) {
+        waitConfirm = true;
+        virtualUnits = const [];
+      } else {
+        final asOfX = asOf ?? (bars.isEmpty ? -1 : bars.last.idx);
+        final spanned = _openingSpanOfParent(unitLevel, asOfX);
+        // 同上：本层已有 2 根及以上单元时，开口跨度不得覆盖整轨。
+        final dynAllowed = preFirstDynChainAllowed(
+          ownUnitCount: virtualUnits.length,
+          earlyDynamicUnit: earlyDynamicUnit,
+          unifiedApplied: false,
+        );
+        // 档位闸门与合并框轨一致：种子框档不生成/不替换动态链。
+        if (dynChainModeAllowed && dynAllowed && spanned != null) {
+          virtualUnits = spanned;
+        } else if (dynChainModeAllowed &&
+            dynAllowed &&
+            candleDyn != null &&
+            candleDyn.isNotEmpty) {
+          virtualUnits = candleDyn;
+        }
+      }
+    }
+    if (waitConfirm) return const [];
+    if (virtualUnits.isEmpty &&
+        bundle.unitBars.isEmpty &&
+        bundle.activeUnit == null &&
+        bundle.pendingUnit == null) {
+      return const [];
+    }
+    if (asOf != null) {
+      return _withK2Dynamic(
+        unitLevel,
+        levelUnitViewsFromVirtualK1Bars(
+          _rebaseHeadOnParentFrame(
+            _boxedCandleUnits(virtualUnits, bundle, asOf),
+            unitLevel: unitLevel,
+          ),
+          frozenIdx: {
+            // 与 virtualUnits 同层：该层已冻结段 idx（段 idx 与单元 idx 一对一）
+            for (final s in asOfLevelSegments(
+              levels: levels,
+              level: unitLevel,
+              asOf: asOf,
+            ))
+              s.idx,
+          },
+        ),
+        asOf,
+        engineUnitCount: engineUnitCount,
+      );
+    } else if (subWindow && bars.isNotEmpty) {
+      // 子窗口展示轨：蜡烛必须与合并框同源，且与十字线停在末根完全一致。
+      // 基础虚拟单元已由 [_baseVirtualUnits] 按 bars 末根 asOf 重建（含构建中）；
+      // 首分型前动态链只在这个基础上改写，不得退回 `unitBars + activeUnit`。
+      final tail = bars.last.idx;
+      return _withK2Dynamic(
+        unitLevel,
+        levelUnitViewsFromVirtualK1Bars(
+          _rebaseHeadOnParentFrame(
+            _boxedCandleUnits(
+              virtualUnits,
+              bundle,
+              tail,
+            ),
+            unitLevel: unitLevel,
+          ),
+          frozenIdx: {
+            for (final s in asOfLevelSegments(
+              levels: levels,
+              level: unitLevel,
+              asOf: tail,
+            ))
+              s.idx,
+          },
+        ),
+        tail,
+        engineUnitCount: engineUnitCount,
+      );
+    } else {
+      final tail = bars.isNotEmpty ? bars.last.idx : 0;
+      final baseUnits = virtualUnits.isNotEmpty
+          ? virtualUnits
+          : levelBundleVirtualK1Bars(bundle);
+      final boxedUnits = _rebaseHeadOnParentFrame(
+        _boxedCandleUnits(baseUnits, bundle, tail),
+        unitLevel: unitLevel,
+      );
+      return _withK2Dynamic(
+        unitLevel,
+        levelUnitViewsFromVirtualK1Bars(
+          boxedUnits,
+          frozenIdx: confirmedUnitIdx(boxedUnits, tail),
+        ),
+        tail,
+        engineUnitCount: engineUnitCount,
+      );
+    }
+  }
+
+  /// 上一层（Kn-1）画面上最新一根 K 的收盘（含动态）；K1 的上一层是 K0 原始 K，返回 null。
+  double? _parentTailClose(int parentDisplayKn, int asOf) {
+    if (parentDisplayKn < 1) return null;
+    LevelUnitBar? last;
+    for (final v in unitViewsForLevel(parentDisplayKn - 1)) {
+      if (v.bar.x1 <= asOf) last = v.bar;
+    }
+    return last?.close;
+  }
+
+  /// 开口那根后面补动态 K 链：第 1 根（上一层首框极点 → 右组极点），
+  /// 右组盖章转确认后由 [_knDynamicLegs] 续接 idx=2、3…。
+  List<LevelUnitBarView> _withK2Dynamic(
+    int unitLevel,
+    List<LevelUnitBarView> views,
+    int asOf, {
+    required int engineUnitCount,
+  }) {
+    if (views.isEmpty || asOf < 0) return views;
+    final gate = preFirstCandleDynamicGate(
+      unitLevel: unitLevel,
+      engineUnitCount: engineUnitCount,
+      viewCount: views.length,
+      earlyDynamicUnit: earlyDynamicUnit,
+      preFirstFractalMode: preFirstFractalMode,
+    );
+    if (gate == PreFirstCandleDynamicGate.none) return views;
+    if (gate == PreFirstCandleDynamicGate.appendLegs) {
+      final extraLegs = _knDynamicLegs(unitLevel, asOf);
+      if (extraLegs.isEmpty) return views;
+      final units = <K1Bar>[
+        for (final v in views)
+          K1Bar(
+            idx: v.bar.idx,
+            dir: v.bar.dir,
+            x1: v.bar.x1,
+            x2: v.bar.x2,
+            open: v.bar.open,
+            high: v.bar.high,
+            low: v.bar.low,
+            close: v.bar.close,
+            confirmX: v.bar.confirmX,
+          ),
+      ];
+      final appended = appendDynamicLegs(units: units, legs: extraLegs);
+      if (identical(appended, units)) return views;
+      final extended = followTailCloseOnLastLeg(
+        appended,
+        asOf: asOf,
+        tailClose: _parentTailClose(unitLevel, asOf),
+      );
+      final last = extended.length - 1;
+      final frozenIdx = <int>{
+        for (var i = 0; i < extended.length; i++)
+          if (i < last || extended[i].confirmX <= asOf) extended[i].idx,
+      };
+      return levelUnitViewsFromVirtualK1Bars(extended, frozenIdx: frozenIdx);
+    }
+    final second = _k2SecondDynamicBar(unitLevel, asOf, tail: true);
+    if (second == null) return views;
+    final legs = _knDynamicLegs(unitLevel, asOf);
+    final chain = followTailCloseOnLastLeg(
+      <K1Bar>[second, ...legs],
+      asOf: asOf,
+      tailClose: legs.isEmpty ? null : _parentTailClose(unitLevel, asOf),
+    );
+    final head = views.single.bar;
+    final cut = chain.first.x1;
+    final headEnd = head.x2 > cut && head.x1 <= cut ? cut : head.x2;
+    final headBar = K1Bar(
+      idx: head.idx,
+      dir: head.dir,
+      x1: head.x1,
+      x2: headEnd,
+      open: head.open,
+      high: head.high,
+      low: head.low,
+      close: head.close,
+      confirmX: head.confirmX,
+    );
+    final frozenIdx = <int>{head.idx};
+    for (final u in chain) {
+      if (u.confirmX <= asOf) frozenIdx.add(u.idx);
+    }
+    return levelUnitViewsFromVirtualK1Bars(
+      <K1Bar>[headBar, ...chain],
+      frozenIdx: frozenIdx,
+    );
+  }
+
+  /// 首分型前本层动态链（蜡烛轨与合并框轨同源，2026-11-24）。
+  List<K1Bar>? _preFirstDynChain(
+    int unitLevel,
+    LevelBundle bundle,
+    int asOfX,
+  ) {
+    if (unitLevel < 1 || asOfX < 0) return null;
+    final spanned = _openingSpanOfParent(unitLevel, asOfX);
+    if (spanned == null || spanned.isEmpty) return null;
+    final second = _k2SecondDynamicBar(unitLevel, asOfX, tail: true);
+    if (second == null) return null;
+    final legs = _knDynamicLegs(unitLevel, asOfX);
+    final head = spanned.first;
+    final cut = second.x1;
+    final headEnd = head.x2 > cut && head.x1 <= cut ? cut : head.x2;
+    final headBar = K1Bar(
+      idx: head.idx,
+      dir: head.dir,
+      x1: head.x1,
+      x2: headEnd,
+      open: head.open,
+      high: head.high,
+      low: head.low,
+      close: head.close,
+      confirmX: head.confirmX,
+    );
+    return <K1Bar>[headBar, second, ...legs];
+  }
+
+  /// 第 1 根动态 K：上一层首框多于 1 根且已有二元素时，从分型极点到右组极点。
+  K1Bar? _k2SecondDynamicBar(int parentDisplayKn, int asOf, {bool tail = false}) {
+    if (parentDisplayKn < 0 || asOf < 0 || bars.isEmpty) return null;
+    final tailClose = tail ? _parentTailClose(parentDisplayKn, asOf) : null;
+    return buildPreFirstSecondBar(
+      bars: bars,
+      parentFrames: displayFrames(parentDisplayKn),
+      asOf: asOf,
+      close: tailClose,
+    );
+  }
+
+  /// idx>=2 的续接动态 K（2026-11-24 口径，全层同构）。
+  List<K1Bar> _knDynamicLegs(int parentDisplayKn, int asOf) {
+    if (parentDisplayKn < 0 || asOf < 0 || bars.isEmpty) return const [];
+    final frames = displayFrames(parentDisplayKn);
+    if (frames.length < 2) return const [];
+    final legs = <K1Bar>[];
+    for (var j = 2; j <= frames.length; j++) {
+      final anchor = frames[j - 1];
+      final afx = anchor.fx;
+      if ((afx != 'TOP' && afx != 'BOTTOM') || anchor.x2 <= anchor.x1) break;
+      final anchorTop = afx == 'TOP';
+      final polePrice = anchorTop ? anchor.high : anchor.low;
+      final poleIdx = _barWithPrice(
+        anchor.x1,
+        anchor.x2,
+        polePrice,
+        useHigh: anchorTop,
+      );
+      if (poleIdx < 0) break;
+      final dirUp = !anchorTop;
+      K1Bar? leg;
+      if (j < frames.length) {
+        final endFrame = frames[j];
+        final efx = endFrame.fx;
+        if ((efx == 'TOP' || efx == 'BOTTOM') && endFrame.x2 > endFrame.x1) {
+          final endPrice = dirUp ? endFrame.high : endFrame.low;
+          final endIdx = _barWithPrice(
+            endFrame.x1,
+            endFrame.x2,
+            endPrice,
+            useHigh: dirUp,
+          );
+          if (endIdx < 0) break;
+          leg = K1Bar(
+            idx: j,
+            dir: dirUp ? 1 : -1,
+            x1: poleIdx < endIdx ? poleIdx : endIdx,
+            x2: poleIdx > endIdx ? poleIdx : endIdx,
+            open: polePrice,
+            high: polePrice > endPrice ? polePrice : endPrice,
+            low: polePrice < endPrice ? polePrice : endPrice,
+            close: endPrice,
+            confirmX: endIdx,
+          );
+        }
+      }
+      leg ??= _openEndedDynamicLeg(
+        idx: j,
+        dir: dirUp ? 1 : -1,
+        poleIdx: poleIdx,
+        polePrice: polePrice,
+        asOf: asOf,
+      );
+      if (leg == null) break;
+      legs.add(leg);
+    }
+    return legs;
+  }
+
+  K1Bar? _openEndedDynamicLeg({
+    required int idx,
+    required int dir,
+    required int poleIdx,
+    required double polePrice,
+    required int asOf,
+  }) {
+    int? extremeIdx;
+    double? extremePrice;
+    if (dir > 0) {
+      var hi = double.negativeInfinity;
+      for (var i = poleIdx; i <= asOf && i < bars.length; i++) {
+        if (bars[i].high > hi) {
+          hi = bars[i].high;
+          extremeIdx = i;
+          extremePrice = hi;
+        }
+      }
+    } else {
+      var lo = double.infinity;
+      for (var i = poleIdx; i <= asOf && i < bars.length; i++) {
+        if (bars[i].low < lo) {
+          lo = bars[i].low;
+          extremeIdx = i;
+          extremePrice = lo;
+        }
+      }
+    }
+    if (extremeIdx == null || extremePrice == null || extremeIdx <= poleIdx) {
+      return null;
+    }
+    final endX = extremeIdx > asOf ? extremeIdx : asOf;
+    return K1Bar(
+      idx: idx,
+      dir: dir,
+      x1: poleIdx,
+      x2: endX,
+      open: polePrice,
+      high: polePrice > extremePrice ? polePrice : extremePrice,
+      low: polePrice < extremePrice ? polePrice : extremePrice,
+      close: extremePrice,
+      confirmX: asOf + 1,
+    );
+  }
+
+  int _barWithPrice(int x1, int x2, double price, {required bool useHigh}) {
+    if (bars.isEmpty) return -1;
+    final a = x1 < 0 ? 0 : x1;
+    var b = x2;
+    if (b >= bars.length) b = bars.length - 1;
+    if (a > b || a >= bars.length) return -1;
+    for (var i = a; i <= b; i++) {
+      final p = useHigh ? bars[i].high : bars[i].low;
+      if ((p - price).abs() < 1e-9) return i;
+    }
+    return -1;
+  }
+
+  /// 虚拟 K1 bar → LevelUnitBarView（冻在 unitBars，未冻当 active）。
+  List<LevelUnitBarView> levelUnitViewsFromVirtualK1Bars(
+    List<K1Bar> units, {
+    required Set<int> frozenIdx,
+  }) {
+    if (units.isEmpty) return const [];
+    final frozenBars = <LevelUnitBar>[];
+    LevelUnitBar? active;
+    for (final u in units) {
+      final bar = LevelUnitBar(
+        idx: u.idx,
+        dir: u.dir,
+        x1: u.x1,
+        x2: u.x2,
+        open: u.open,
+        high: u.high,
+        low: u.low,
+        close: u.close,
+        confirmX: u.confirmX,
+      );
+      if (frozenIdx.contains(u.idx)) {
+        frozenBars.add(bar);
+      } else {
+        active = bar;
+      }
+    }
+    return buildLevelUnitBarViews(frozenBars, activeUnit: active);
+  }
+
+  /// **仅用于 K 蜡烛**，合并框与连线保持原单元列表口径。
+  List<K1Bar> _boxedCandleUnits(
+    List<K1Bar> units,
+    LevelBundle bundle,
+    int asOf,
+  ) {
+    if (units.isEmpty || bars.isEmpty) return units;
+    LevelConfirm? firstFx;
+    for (final c in bundle.confirms) {
+      if (c.used) {
+        firstFx = c;
+        break;
+      }
+    }
+    if (firstFx == null) return units;
+    final firstFxX1 = firstFx.fractalX1;
+    final firstFxX2 = firstFx.fractalX2;
+    if (firstFxX2 < firstFxX1 || firstFxX1 < 0) return units;
+    return boxedFirstFractalCandleBars(
+      units: units,
+      bars: bars,
+      firstFractalX1: firstFxX1,
+      firstFractalX2: firstFxX2,
+      asOf: asOf,
+    );
+  }
+
+  /// 首分型前各层统一取轨入口（全层同构 · 2026-11-26 用户确认）。
+  List<K1Bar>? preFirstUnits(int kn, int asOfX, List<K1Bar> engineUnits) {
+    if (!earlyDynamicUnit || kn < 1 || asOfX < 0 || bars.isEmpty) return null;
+    if (preFirstFractalMode != PreFirstFractalMode.highHigh &&
+        preFirstFractalMode != PreFirstFractalMode.lowLow) {
+      return null;
+    }
+    final parent = displayFrames(kn - 1);
+    if (parent.isEmpty) return null;
+    if (_dropDegenerateSeed(engineUnits).length > 2) return null;
+    double? headOpen;
+    double? headClose;
+    double? tailClose;
+    if (kn >= 2 && parent.isNotEmpty) {
+      final h = parent.first;
+      LevelUnitBar? fu;
+      LevelUnitBar? lu;
+      LevelUnitBar? last;
+      for (final v in unitViewsForLevel(kn - 2)) {
+        final u = v.bar;
+        if (u.x1 <= asOfX) last = u;
+        if (u.x1 < h.x1 || u.x2 > h.x2) continue;
+        fu ??= u;
+        lu = u;
+      }
+      headOpen = fu?.open;
+      headClose = lu?.close;
+      tailClose = last?.close;
+    }
+    return buildPreFirstUnifiedUnits(
+      bars: bars,
+      parentFrames: parent,
+      asOf: asOfX,
+      headOpen: headOpen,
+      headClose: headClose,
+      tailClose: tailClose,
+      legs: _knDynamicLegs(kn - 1, asOfX),
+    );
+  }
+
+  /// 本层首根 K（idx=0）按父层展示轨首框重算跨度与高/低（2026-12-06 用户明确 · 全层同构）。
+  List<K1Bar> _rebaseHeadOnParentFrame(
+    List<K1Bar> units, {
+    required int unitLevel,
+  }) {
+    if (units.isEmpty) return units;
+    if (unitLevel < 1) return units;
+    final parentFrames = displayFrames(unitLevel);
+    if (parentFrames.isEmpty) return units;
+    final head = parentFrames.first;
+    if (head.fx != 'TOP' && head.fx != 'BOTTOM') return units;
+    final used = _usedConfirmOfLevel(unitLevel);
+    if (used == null) return units;
+    if (used.fractalX1 == head.x1 && used.fractalX2 == head.x2) return units;
+    final x1 = head.x1 < 0 ? 0 : head.x1;
+    var x2 = head.x2 >= bars.length ? bars.length - 1 : head.x2;
+    final asOf = segAsOf;
+    if (asOf != null && x2 > asOf) x2 = asOf;
+    if (x2 <= x1 || x1 >= bars.length) return units;
+    var high = bars[x1].high;
+    var low = bars[x1].low;
+    for (var i = x1 + 1; i <= x2; i++) {
+      if (bars[i].high > high) high = bars[i].high;
+      if (bars[i].low < low) low = bars[i].low;
+    }
+    double? headOpen;
+    double? headClose;
+    for (final v in unitViewsForLevel(unitLevel - 1)) {
+      final c = v.bar;
+      if (c.x1 < head.x1 || c.x2 > head.x2) continue;
+      headOpen ??= c.open;
+      headClose = c.close;
+    }
+    final rest = units.skip(1).toList();
+    final u = units.first;
+    return <K1Bar>[
+      K1Bar(
+        idx: u.idx,
+        dir: u.dir,
+        x1: x1,
+        x2: x2,
+        open: (headOpen ?? u.open).clamp(low, high).toDouble(),
+        high: high,
+        low: low,
+        close: (headClose ?? u.close).clamp(low, high).toDouble(),
+        confirmX: u.confirmX,
+      ),
+      ...rest,
+    ];
+  }
+
+  /// 该结构层「已用于段端点」的首个确认（引擎确认记录的分型框跨度来源）。
+  LevelConfirm? _usedConfirmOfLevel(int unitLevel) {
+    for (final b in levels) {
+      if (b.level != unitLevel) continue;
+      for (final c in b.confirms) {
+        if (c.used) return c;
+      }
+      return null;
+    }
+    return null;
+  }
+
+  /// 已确认（confirmX <= asOf）的单元 idx：进冻结侧画实线，其余为动态虚线。
+  Set<int> confirmedUnitIdx(List<K1Bar> units, int asOf) =>
+      {for (final u in units) if (u.confirmX <= asOf) u.idx};
+
+  /// 这一层首框是否已经盖上二元素分型。下一层的确认 K、再下一层的动态 K 都等这个章。
+  bool _pairFxStamped(int displayKn) {
+    if (displayKn < 0) return false;
+    final frames = displayFrames(displayKn);
+    if (frames.isEmpty) return false;
+    final fx = frames.first.fx;
+    return fx == 'TOP' || fx == 'BOTTOM';
+  }
+
+  /// 上一层画面上的确认 K 和动态 K，合成下一层那一根首动态 K。
+  List<K1Bar>? _openingSpanOfParent(int parentKn, int asOf) {
+    final parentLevel = parentKn - 1;
+    if (parentLevel < 0 || asOf < 0) return null;
+    LevelBundle? bundle;
+    for (final b in levels) {
+      if (b.level == parentLevel) {
+        bundle = b;
+        break;
+      }
+    }
+    if (bundle == null) return null;
+    final raw = asOfLevelVirtualK1Bars(
+      levels: levels,
+      barFeatures: barFeatures,
+      level: parentLevel,
+      asOf: asOf,
+      includeBuilding: true,
+    );
+    final shown = _boxedCandleUnits(raw, bundle, asOf);
+    if (shown.isEmpty) return null;
+    var x1 = shown.first.x1;
+    var x2 = shown.first.x2;
+    var high = shown.first.high;
+    var low = shown.first.low;
+    for (final u in shown) {
+      if (u.x1 < x1) x1 = u.x1;
+      if (u.x2 > x2) x2 = u.x2;
+      if (u.high > high) high = u.high;
+      if (u.low < low) low = u.low;
+    }
+    final open = shown.first.open.clamp(low, high).toDouble();
+    final close = shown.last.close.clamp(low, high).toDouble();
+    final confirmed = _k2SecondDynamicBar(parentKn, asOf) != null;
+    return <K1Bar>[
+      K1Bar(
+        idx: 0,
+        dir: 1,
+        x1: x1,
+        x2: x2,
+        open: open,
+        high: high,
+        low: low,
+        close: close,
+        confirmX: confirmed ? asOf : asOf + 1,
+      ),
+    ];
+  }
+
+  List<KlineCombineFrame> _mergePreFractalFrames(
+    List<KlineCombineFrame> frames,
+  ) {
+    return applyPreFirstFractalMode(
+      frames,
+      mode: preFirstFractalMode,
+      subWindow: subWindow,
+      earlyDynamicUnit: earlyDynamicUnit,
+    );
+  }
+
+  /// 丢弃「被后面某只框完全覆盖」的重叠框。
+  List<KlineCombineFrame> _dropCoveredCombineFrames(
+    List<KlineCombineFrame> frames,
+  ) {
+    if (frames.length <= 1) return frames;
+    final kept = <KlineCombineFrame>[];
+    for (var i = 0; i < frames.length; i++) {
+      final f = frames[i];
+      var covered = false;
+      for (var j = i + 1; j < frames.length; j++) {
+        final g = frames[j];
+        if (g.x1 <= f.x1 && g.x2 >= f.x2) {
+          covered = true;
+          break;
+        }
+      }
+      if (!covered) kept.add(f);
+    }
+    return kept.isEmpty ? frames : kept;
+  }
+
+  /// 展示轨合并框（与主图同一套虚拟单元，不另立口径）。
+  List<KlineCombineFrame> _levelDisplayCombineFrames(int kn) {
+    final unitLevel = kn - 1;
+    LevelBundle? bundle;
+    for (final b in levels) {
+      if (b.level == unitLevel) {
+        bundle = b;
+        break;
+      }
+    }
+    if (bundle == null) return const [];
+
+    final asOf = segAsOf;
+    final barsForCombine =
+        asOf != null ? bars.where((b) => b.idx <= asOf).toList() : bars;
+    var virtualUnits = _baseVirtualUnits(unitLevel, bundle);
+    final asOfU = asOf ?? (bars.isEmpty ? -1 : bars.last.idx);
+    final unified = preFirstUnits(kn, asOfU, virtualUnits);
+    if (unified != null) {
+      if (unified.isEmpty || barsForCombine.isEmpty) {
+        _preFirstUnborn.add(kn);
+        return const [];
+      }
+      virtualUnits = unified;
+    }
+    if (virtualUnits.isEmpty || barsForCombine.isEmpty) return const [];
+    final engineUnitCount = virtualUnits.length;
+
+    if (preFirstDynChainAllowed(
+          ownUnitCount: engineUnitCount,
+          earlyDynamicUnit: earlyDynamicUnit,
+          unifiedApplied: unified != null,
+        ) &&
+        kn >= 1) {
+      final parentFrames = displayFrames(kn - 1);
+      final asOfX = asOf ?? (bars.isEmpty ? -1 : bars.last.idx);
+      if (parentFrames.isNotEmpty && asOfX >= 0) {
+        final dyn = buildPreFirstDynamicK1Bars(
+          bars: bars,
+          parentFrames: parentFrames,
+          asOf: asOfX,
+        );
+        if (dyn.isNotEmpty) {
+          final parentHead = parentFrames.first;
+          if (preFirstDynamicChainModeAllowed(preFirstFractalMode)) {
+            virtualUnits = _dropDegenerateSeed(virtualUnits);
+            if (unitLevel >= 1) {
+              final chain = _preFirstDynChain(unitLevel, bundle, asOfX);
+              if (chain != null) {
+                virtualUnits = chain;
+              } else {
+                final spanned = _openingSpanOfParent(unitLevel, asOfX);
+                virtualUnits =
+                    (spanned != null && spanned.isNotEmpty) ? spanned : dyn;
+              }
+            } else if (virtualUnits.length == 1 &&
+                dyn.length == 2 &&
+                !fxIsUnknownCodeUnit(parentHead.fx)) {
+              final end = parentHead.x2;
+              virtualUnits = [
+                for (final u in virtualUnits)
+                  if (u.x1 <= end && u.x2 > end)
+                    K1Bar(
+                      idx: u.idx,
+                      dir: u.dir,
+                      x1: u.x1,
+                      x2: end,
+                      open: u.open,
+                      high: u.high,
+                      low: u.low,
+                      close: u.close,
+                      confirmX: u.confirmX,
+                    )
+                  else
+                    u,
+              ];
+              final hasSecond = virtualUnits.any((u) => u.x1 >= end);
+              if (!hasSecond) {
+                virtualUnits = <K1Bar>[...virtualUnits, dyn[1]];
+              }
+            }
+          }
+        }
+      }
+    }
+
+    if (preFirstEngineUnitsUseParentHead(
+      unitLevel: unitLevel,
+      engineUnitCount: engineUnitCount,
+      earlyDynamicUnit: earlyDynamicUnit,
+      unifiedApplied: unified != null,
+    )) {
+      virtualUnits = appendDynamicLegs(
+        units: _rebaseHeadOnParentFrame(virtualUnits, unitLevel: unitLevel),
+        legs: _knDynamicLegs(unitLevel, asOfU),
+      );
+    }
+
+    if (unified == null && kn >= 2 && earlyDynamicUnit) {
+      final ready = _pairFxStamped(kn - 2);
+      final asOfX = asOf ?? (bars.isEmpty ? -1 : bars.last.idx);
+      final spanned = _openingSpanOfParent(kn - 1, asOfX);
+      if (!ready || spanned == null) return const [];
+    }
+
+    final judgmentEvents = <FractalJudgmentEvent>[];
+    final frames = computeK1CombineFrames(
+      barsForCombine,
+      virtualUnits,
+      truncationCheck: truncationCheck,
+      mode: preFirstFractalMode,
+      judgmentEvents: judgmentEvents,
+    );
+    if (frames.isEmpty) return const [];
+    displayJudgmentEvents[kn] = judgmentEvents;
+    return _mergePreFractalFrames(frames);
+  }
+}

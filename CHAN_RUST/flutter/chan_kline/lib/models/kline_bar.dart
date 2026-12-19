@@ -44,6 +44,20 @@ class KlineBar {
 
   bool get isUp => close >= open;
 
+  /// 复制一根，仅换下标（筹码全历史底座用负数编号，避免和区间 K 冲突）。
+  KlineBar withIdx(int newIdx) => KlineBar(
+        idx: newIdx,
+        timeMs: timeMs,
+        timeText: timeText,
+        open: open,
+        high: high,
+        low: low,
+        close: close,
+        volume: volume,
+        amount: amount,
+        metrics: metrics,
+      );
+
   Map<String, dynamic> toJson() => {
         'idx': idx,
         'time_ms': timeMs,

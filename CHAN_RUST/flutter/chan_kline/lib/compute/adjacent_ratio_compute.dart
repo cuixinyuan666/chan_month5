@@ -1,7 +1,10 @@
 import '../models/bar_crosshair_feature.dart';
+import '../models/k1_bar.dart';
 import '../models/kline_bar.dart';
+import '../models/kline_combine_frame.dart';
 import '../models/level_models.dart';
 import 'chart_view_compute.dart';
+import 'display_track_compute.dart';
 import 'fractal_judgment_compute.dart';
 
 /// 相邻连线比例：当前线幅度 / 上一线幅度（不拆回调/趋势）。
@@ -209,6 +212,10 @@ List<RatioChild> buildRatioChildren({
   List<BarCrosshairFeature> barFeatures = const [],
   bool truncationCheck = true,
   int? displayX,
+  /// 统一展示轨合并框（主图 `_displayCombineFrames(displayKn)` 同一份）。
+  List<KlineCombineFrame> displayFrames = const [],
+  /// 盖章框极点按承载单元取位置用的本层蜡烛单元。
+  List<K1Bar> poleUnits = const [],
 }) {
   // 方案B：连线族 level==displayKn
   final level = displayKn;
@@ -233,7 +240,8 @@ List<RatioChild> buildRatioChildren({
 
   // 无 bars：仅冻段 + active（单测兼容）
   if (bars.isEmpty || asOf < 0) {
-    final act = lv.activeUnit;
+    // 预锚单元不代表本层已有连线，不能在此凭空生成比例子线。
+    final act = lv.segments.isEmpty ? null : lv.activeUnit;
     if (act != null && (act.dir == 1 || act.dir == -1)) {
       final begin = act.dir > 0 ? act.low : act.high;
       final end = act.dir > 0 ? act.high : act.low;
@@ -257,12 +265,15 @@ List<RatioChild> buildRatioChildren({
   }
 
   // ② 展示轨虚线（与主图 _drawBuildingLevelLine 同源；已跳过冻段覆盖）
+  // 构建中 N 段取本层（level）自己的冻段+active，与实线同源。
+  // 预锚单元只服务下一窗口 K 蜡烛，不参与本层连线/比例。
   final virtualUnits = asOfLevelVirtualK1Bars(
     levels: levels,
     barFeatures: barFeatures,
     level: level,
     asOf: asOf,
     includeBuilding: true,
+    includePreAnchor: false,
   );
   final liveJudgments = collectFractalJudgmentEvents(
     kn: level,
@@ -272,6 +283,8 @@ List<RatioChild> buildRatioChildren({
     asOf: asOf,
     truncationCheck: truncationCheck,
   );
+  // 与主图同源：有统一展示框就走盖章框口径（含承载单元取极点/开口端点），
+  // 未传时保持旧调用方默认值（测试/旧路径兼容）。
   final building = computeDisplayBuildingLines(
     bars: bars,
     asOf: asOf,
@@ -279,6 +292,9 @@ List<RatioChild> buildRatioChildren({
     frozenIdx: frozenIdx,
     levelConfirms: lv.confirms,
     liveJudgments: liveJudgments,
+    displayFrames: displayFrames,
+    poleUnits: poleUnits,
+    refineUnitEndpointToFirstBar: displayKn == 1,
   );
   var syn = -1000 - displayKn * 100;
   for (final line in building) {
@@ -331,6 +347,8 @@ AdjacentRatioPoint? calcAdjacentRatioForStep({
   List<KlineBar> bars = const [],
   List<BarCrosshairFeature> barFeatures = const [],
   bool truncationCheck = true,
+  List<KlineCombineFrame> displayFrames = const [],
+  List<K1Bar> poleUnits = const [],
 }) {
   final children = buildRatioChildren(
     levels: levels,
@@ -339,6 +357,8 @@ AdjacentRatioPoint? calcAdjacentRatioForStep({
     barFeatures: barFeatures,
     truncationCheck: truncationCheck,
     displayX: displayX,
+    displayFrames: displayFrames,
+    poleUnits: poleUnits,
   );
   if (children.length < 2) return null;
 
@@ -382,6 +402,7 @@ void mergeAdjacentRatioForStep({
   List<KlineBar> bars = const [],
   List<BarCrosshairFeature> barFeatures = const [],
   bool truncationCheck = true,
+  DisplayTrackComputer? displayTrack,
 }) {
   for (var kn = 0; kn <= maxDisplayKn; kn++) {
     final log =
@@ -395,6 +416,8 @@ void mergeAdjacentRatioForStep({
         bars: bars,
         barFeatures: barFeatures,
         truncationCheck: truncationCheck,
+        displayFrames: displayTrack?.displayFrames(kn) ?? const [],
+        poleUnits: displayTrack?.poleUnitsOfLevel(kn) ?? const [],
       ),
     );
   }

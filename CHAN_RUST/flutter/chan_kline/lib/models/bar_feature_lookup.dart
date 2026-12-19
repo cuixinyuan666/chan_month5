@@ -12,6 +12,8 @@ import 'chart_indicator.dart';
 import 'kline_combine_frame.dart';
 import 'level_models.dart';
 import 'k1_analysis.dart';
+import 'pre_first_fractal_mode.dart';
+import '../compute/display_track_compute.dart';
 import '../compute/fractal_judgment_compute.dart';
 import '../compute/zs_signal_compute.dart';
 import '../compute/class1_bs_compute.dart';
@@ -21,9 +23,12 @@ import '../compute/kn_volume_series_compute.dart';
 import '../compute/adjacent_ratio_compute.dart';
 import '../compute/line_slope_compute.dart';
 import '../compute/fx_extend_line_compute.dart';
+import '../compute/wnmr_segment_compute.dart';
+import '../compute/fx_pole_snug_compute.dart';
 import '../compute/trend_line_compute.dart';
 import '../compute/trend_model_compute.dart';
 import '../compute/math_classic_compute.dart';
+import '../compute/chenhao_chip_compute.dart';
 import '../compute/demark_compute.dart';
 import '../compute/divergence_compute.dart';
 import '../compute/divergence_freeze_store.dart';
@@ -34,6 +39,12 @@ import '../ml/ml_bs_code.dart';
 import 'divergence_algo.dart';
 import 'math_indicator_config.dart';
 import 'zs_frame.dart';
+import '../data/crawler_levels.dart';
+import '../data/crawler_margin.dart';
+import '../data/crawler_billboard.dart';
+import '../data/crawler_baidu.dart';
+import '../data/crawler_eastmoney.dart';
+import '../data/crawler_tv.dart';
 
 /// 节奏名 "0-1" → 1、"1-0" → 10（ML 数值；tooltip 仍用原 label）
 int _stepRhythmLabelToInt(String? label) {
@@ -86,6 +97,336 @@ class CrosshairTooltipRow {
   static final _numRe = RegExp(r'(\d+\.?\d*)');
   static String boxNumInString(String s) =>
       s.replaceAllMapped(_numRe, (m) => '【${m.group(0)}】');
+}
+
+/// 十字信息只留某一层。
+///
+/// 行按 `===` 分隔线切块：第 0 块是日期头，第 1 块是 K0，第 2 块是 K1……
+/// [kn] 为窗口层级（K0 窗传 0，K1 窗传 1）。日期头始终保留，其余层整块去掉。
+/// 单图模式不调用本函数，仍显示全部层。
+List<CrosshairTooltipRow> crosshairRowsForLevel(
+  List<CrosshairTooltipRow> rows,
+  int kn,
+) {
+  if (kn < 0) return rows;
+  final blocks = <List<CrosshairTooltipRow>>[];
+  var cur = <CrosshairTooltipRow>[];
+  for (final r in rows) {
+    if (r.isSeparator) {
+      blocks.add(cur);
+      cur = <CrosshairTooltipRow>[];
+    } else {
+      cur.add(r);
+    }
+  }
+  blocks.add(cur);
+
+  // 第 0 块是日期头，层级 kn 对应第 kn+1 块。
+  final blockIdx = kn + 1;
+  if (blockIdx >= blocks.length) return const [];
+
+  return [
+    ...blocks[0],
+    const CrosshairTooltipRow.separator(),
+    ...blocks[blockIdx],
+  ];
+}
+
+/// 十字信息里的百度读数行（2026-12-17 用户明确：百度指标必须纳入十字信息）。
+/// 与指标栏读数同源：取当前十字所在根及之前最近一组已生效快照；
+/// 生效日前无快照返回空表（不占行、不偷看未来）。
+List<CrosshairTooltipRow> baiduCrosshairTooltipRows({
+  required List<BaiduLevelRow> rows,
+  required List<DateTime> barDates,
+  required int barIdx,
+}) {
+  if (rows.isEmpty || barDates.isEmpty || barIdx < 0) return const [];
+  final texts = baiduLevelValueTextsAtBar(rows, barDates, barIdx);
+  if (texts.isEmpty) return const [];
+  return [
+    for (final f in BaiduLevelField.values)
+      if (texts[f] != null)
+        CrosshairTooltipRow.kv(
+          '百度${f.label}',
+          CrosshairTooltipRow.boxNum(texts[f]),
+        ),
+  ];
+}
+
+/// 十字信息里的两融读数行（与百度同口径：纳入十字信息、与开关解耦）。
+/// 取当前十字所在根及之前最近一行已生效数据；生效日前无数据返回空表。
+List<CrosshairTooltipRow> marginCrosshairTooltipRows({
+  required List<MarginRow> rows,
+  required List<DateTime> barDates,
+  required int barIdx,
+}) {
+  if (rows.isEmpty || barDates.isEmpty || barIdx < 0) return const [];
+  final texts = marginValueTextsAtBar(rows, barDates, barIdx);
+  if (texts.isEmpty) return const [];
+  return [
+    for (final f in MarginField.values)
+      if (texts[f] != null)
+        CrosshairTooltipRow.kv(
+          '两融${f.label}',
+          CrosshairTooltipRow.boxNum(texts[f]),
+        ),
+  ];
+}
+
+/// 十字信息里的龙虎榜读数行（与百度/两融同口径：纳入十字信息、与开关解耦）。
+/// 取当前十字所在根及之前最近一条已生效事件（日期/类型/净额）；
+/// 生效日前无事件返回空表（防未来管读数，不偷看 T 日盘后才公布的事件）。
+List<CrosshairTooltipRow> billboardCrosshairTooltipRows({
+  required List<BillboardRow> rows,
+  required List<DateTime> barDates,
+  required int barIdx,
+}) {
+  if (rows.isEmpty || barDates.isEmpty || barIdx < 0) return const [];
+  final e = billboardLatestEventAtBar(rows, barDates, barIdx);
+  if (e == null) return const [];
+  final d = e.tradeDate;
+  final date =
+      '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+  return [
+    CrosshairTooltipRow.kv(
+      '龙虎榜',
+      CrosshairTooltipRow.boxNum(
+        '$date ${e.category.label} ${billboardNetText(e.netAmt)}',
+      ),
+    ),
+  ];
+}
+
+/// 十字信息里的百度全部指标读数行（目标价/评分/分析/资金/情绪/股东/
+/// 技术事件，与百度价位同口径：纳入十字信息、与开关解耦）。
+/// 43 字段按组汇总成行：组内用 [BaiduField.shortLabel] 短名 + 值（空格分隔），
+/// 避免每行拼四十多个字把十字框撑宽；无已生效快照的组不占行；
+/// 每字段取当前十字所在根及之前最近一行已生效快照（防未来管读数）。
+List<CrosshairTooltipRow> baiduAllCrosshairTooltipRows({
+  required List<BaiduSeriesRow> series,
+  required List<BaiduEventRow> events,
+  required List<DateTime> barDates,
+  required int barIdx,
+}) {
+  if (barDates.isEmpty || barIdx < 0) return const [];
+  if (series.isEmpty && events.isEmpty) return const [];
+  final texts = baiduValueTextsAtBar(series, barDates, barIdx);
+  String? group(List<BaiduField> fields) {
+    final parts = [
+      for (final f in fields)
+        if (texts[f] != null) '${f.shortLabel}${texts[f]}',
+    ];
+    return parts.isEmpty ? null : parts.join(' ');
+  }
+
+  final rows = <CrosshairTooltipRow>[];
+  void add(String label, String? value) {
+    if (value != null) {
+      rows.add(CrosshairTooltipRow.kv(
+        label,
+        CrosshairTooltipRow.boxNumInString(value),
+      ));
+    }
+  }
+
+  add('百度目标价', group(const [
+    BaiduField.targetAvg,
+    BaiduField.targetMax,
+    BaiduField.targetMin,
+  ]));
+  add('百度评分', group(const [
+    BaiduField.scoreSynthesis,
+    BaiduField.scoreTechnology,
+    BaiduField.scoreCapital,
+    BaiduField.scoreMarket,
+    BaiduField.scoreFinance,
+  ]));
+  add('百度分析评分', group(const [
+    BaiduField.analysisSynthesis,
+    BaiduField.analysisPrice,
+    BaiduField.analysisIncome,
+    BaiduField.analysisFinance,
+    BaiduField.analysisValuation,
+    BaiduField.analysisRisk,
+    BaiduField.analysisBeatPct,
+  ]));
+  add('百度分析', group(const [
+    BaiduField.beta,
+    BaiduField.corr,
+    BaiduField.vol90d,
+    BaiduField.vol5y,
+  ]));
+  add('百度资金净额', group(const [
+    BaiduField.fundSuperNet,
+    BaiduField.fundLargeNet,
+    BaiduField.fundMediumNet,
+    BaiduField.fundLittleNet,
+    BaiduField.fundMainNet,
+  ]));
+  add('百度主力', group(const [
+    BaiduField.fundMainRank,
+    BaiduField.fundFloatPct,
+  ]));
+  add('百度行业资金', group(const [
+    BaiduField.industryL1MainNet,
+    BaiduField.industryL2MainNet,
+    BaiduField.industryL2Net3d,
+    BaiduField.industryL2Net5d,
+    BaiduField.industryL2Net10d,
+    BaiduField.industryL2Net20d,
+  ]));
+  add('百度情绪', group(const [
+    BaiduField.voteUpRate,
+    BaiduField.voteWeekRate,
+    BaiduField.sentimentGoodPct,
+    BaiduField.sentimentNeutralPct,
+    BaiduField.sentimentBadPct,
+    BaiduField.sentimentRank,
+    BaiduField.sentimentNewsCount,
+  ]));
+  add('百度股东', group(const [
+    BaiduField.holderCount,
+    BaiduField.top10HolderPct,
+    BaiduField.top10FloatPct,
+    BaiduField.floatShareRatio,
+  ]));
+  final e = baiduLatestEventAtBar(events, barDates, barIdx);
+  if (e != null) {
+    final d = e.eventDate;
+    final date =
+        '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+    add('百度技术事件',
+        '$date ${e.category.label} ${baiduEventValueText(e)}');
+  }
+  return rows;
+}
+
+
+/// 十字信息里的东财全部指标读数行（价位/千股千评/估值/诊断/财务/质押/
+/// 一致预期/事件/概念/诊断文本，与百度同口径：纳入十字信息、与开关解耦）。
+/// 27 字段按组汇总成行：组内用 [EastmoneyField.shortLabel] 短名 + 值；
+/// 无已生效快照的组不占行；每字段取当前十字所在根及之前最近一行
+/// 已生效快照（防未来管读数）。事件取最近已生效一条（日期/类别/名称），
+/// 概念与诊断文本取最近已生效文本。
+List<CrosshairTooltipRow> eastmoneyCrosshairTooltipRows({
+  required List<EastmoneySeriesRow> series,
+  required List<EastmoneyEventRow> events,
+  required List<DateTime> barDates,
+  required int barIdx,
+}) {
+  if (barDates.isEmpty || barIdx < 0) return const [];
+  if (series.isEmpty && events.isEmpty) return const [];
+  final texts = eastmoneyValueTextsAtBar(series, barDates, barIdx);
+  String? group(List<EastmoneyField> fields) {
+    final parts = [
+      for (final f in fields)
+        if (texts[f] != null) '${f.shortLabel}${texts[f]}',
+    ];
+    return parts.isEmpty ? null : parts.join(' ');
+  }
+
+  final rows = <CrosshairTooltipRow>[];
+  void add(String label, String? value) {
+    if (value != null) {
+      rows.add(CrosshairTooltipRow.kv(
+        label,
+        CrosshairTooltipRow.boxNumInString(value),
+      ));
+    }
+  }
+
+  String dateOf(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  add('东财价位', group(const [EastmoneyField.primeCost]));
+  final priceTexts =
+      eastmoneyPriceValueTextsAtBar(series, events, barDates, barIdx);
+  final aim = priceTexts[EastmoneyPriceKind.researchAim];
+  final block = priceTexts[EastmoneyPriceKind.blockTrade];
+  if (aim != null || block != null) {
+    add('东财目标/大宗价',
+        [if (aim != null) '研报$aim', if (block != null) '大宗$block'].join(' '));
+  }
+  for (final g in EastmoneyField.subGroups) {
+    add(
+      '东财$g',
+      group([
+        for (final f in EastmoneyField.values)
+          if (f.group == g) f,
+      ]),
+    );
+  }
+  // 最近已生效事件（七类开关事件 + 大宗，不含概念/诊断文本）
+  EastmoneyEventRow? latest;
+  for (final c in EastmoneyEventCategory.values) {
+    if (c == EastmoneyEventCategory.concept ||
+        c == EastmoneyEventCategory.diagText) {
+      continue;
+    }
+    final e = eastmoneyLatestEventAtBar(events, barDates, barIdx, category: c);
+    if (e != null &&
+        (latest == null || e.effectiveDate.isAfter(latest.effectiveDate))) {
+      latest = e;
+    }
+  }
+  if (latest != null) {
+    add('东财事件',
+        '${dateOf(latest.eventDate)} ${latest.category.label} ${eastmoneyEventValueText(latest)}');
+  }
+  final concept = eastmoneyLatestEventAtBar(events, barDates, barIdx,
+      category: EastmoneyEventCategory.concept);
+  if (concept != null && concept.name.isNotEmpty) {
+    add('东财概念', concept.name);
+  }
+  final diag = eastmoneyLatestEventAtBar(events, barDates, barIdx,
+      category: EastmoneyEventCategory.diagText);
+  if (diag != null && diag.name.isNotEmpty) {
+    add('东财诊断', diag.name);
+  }
+  return rows;
+}
+
+/// 十字信息里的 TV 技术评级读数行（来源 TradingView，与东财同口径：
+/// 纳入十字信息、与开关解耦）。综合/均线/振荡器一行、多周期一行，
+/// 组内用 [TvField.shortLabel] 短名 +「评分 等级」；无已生效快照不占行；
+/// 取当前十字所在根及之前最近一行已生效快照（防未来管读数）。
+List<CrosshairTooltipRow> tvCrosshairTooltipRows({
+  required List<TvRatingRow> rows,
+  required List<DateTime> barDates,
+  required int barIdx,
+}) {
+  if (rows.isEmpty || barDates.isEmpty || barIdx < 0) return const [];
+  final texts = tvValueTextsAtBar(rows, barDates, barIdx);
+  if (texts.isEmpty) return const [];
+  String? group(List<TvField> fields) {
+    final parts = [
+      for (final f in fields)
+        if (texts[f] != null) '${f.shortLabel}${texts[f]}',
+    ];
+    return parts.isEmpty ? null : parts.join(' ');
+  }
+
+  final out = <CrosshairTooltipRow>[];
+  void add(String label, String? value) {
+    if (value != null) {
+      out.add(CrosshairTooltipRow.kv(
+        label,
+        CrosshairTooltipRow.boxNumInString(value),
+      ));
+    }
+  }
+
+  add('TV评级', group(const [TvField.recommend, TvField.ma, TvField.osc]));
+  add(
+      'TV多周期',
+      group(const [
+        TvField.rec15m,
+        TvField.rec1h,
+        TvField.rec4h,
+        TvField.rec1w,
+        TvField.rec1m,
+      ]));
+  return out;
 }
 
 /// 逐 K 字典式特征索引（ML / 十字线 tooltip 同源，均用 barFeatures 逐步冻结快照）。
@@ -168,6 +509,10 @@ class BarFeatureLookup {
     /// 当步截断位（idx）：与副图指标 _drawKnFractalJudgmentSubChart 的 maxX=segAsOf 一致，
     /// 十字线激活时传入 widget.segAsOf，使 tooltip 分型判断与副图同源同截断。
     int? asOf,
+    /// 展示轨口径（与主图同一套展示框/承载单元）。
+    bool earlyDynamicUnit = true,
+    PreFirstFractalMode preFirstFractalMode = PreFirstFractalMode.defaultMode,
+    bool subWindow = false,
     List<CrosshairTooltipRow> zsAfterK0 = const [],
     Map<int, List<CrosshairTooltipRow>> knZsAfterKn = const {},
     MathIndicatorConfig mathIndicatorConfig = const MathIndicatorConfig(),
@@ -231,6 +576,8 @@ class BarFeatureLookup {
         'sub': <String, dynamic>{},
       };
     }
+
+    writeChenhaoFeatures(bars: bars, byIdx: byIdx, asOf: asOf);
 
     // 合并线框仅结构展示；十字线/ML 的 fx、count 取自 barFeatures 逐步口径
     // GG/DD=组内原始区间极值（原始K高低，逐K当下、无未来函数）；MG/MD=合并框框体高低点
@@ -754,12 +1101,12 @@ class BarFeatureLookup {
       }
     }
 
-    // Kn三型平移 / 四型对线 / 趋势线 / 数学 / 背驰：按柱 asOf 取近邻窗读数
+    // K{n}三极平行 / 顶底对弦 / 趋势线 / 数学 / 背驰：按柱 asOf 取近邻窗读数
     if (bars.isNotEmpty &&
         (k0Confirms.isNotEmpty ||
             levels.isNotEmpty ||
             zsK0Frames.isNotEmpty)) {
-      // 方案B：三型/四型属连线族，dkn==structure.level，上界=structureMax（勿再用 level-1）
+      // 方案B：三极平行/顶底对弦属连线族，dkn==structure.level，上界=structureMax（勿再用 level-1）
       var maxLevel = 0;
       for (final lv in levels) {
         if (lv.level > maxLevel) maxLevel = lv.level;
@@ -781,17 +1128,60 @@ class BarFeatureLookup {
             atX: b.idx,
             focusX: b.idx,
           );
-          final q = quadPriceReadout(
-            calcAllQuadGroups(poles),
-            atX: b.idx,
-            focusX: b.idx,
-          );
+          // 顶底对弦：与十字信息、主图轨迹同一入口（价 + 窗组标记）
+          final quadGroups = calcAllQuadGroups(poles);
+          final qTop = quadTopSlot(quadGroups, atX: b.idx, focusX: b.idx);
+          final qBot = quadBottomSlot(quadGroups, atX: b.idx, focusX: b.idx);
           final row = byIdx.putIfAbsent(b.idx, () => {'idx': b.idx});
           final sub = row.putIfAbsent('sub', () => <String, dynamic>{})
               as Map<String, dynamic>;
           if (tPx != null) sub['fx_triple_price_$dkn'] = tPx;
-          if (q.top != null) sub['fx_quad_top_price_$dkn'] = q.top;
-          if (q.bottom != null) sub['fx_quad_bottom_price_$dkn'] = q.bottom;
+          if (qTop.price != null) {
+            sub['fx_quad_top_price_$dkn'] = qTop.price;
+            sub['fx_quad_top_span_$dkn'] = qTop.span;
+          }
+          if (qBot.price != null) {
+            sub['fx_quad_bottom_price_$dkn'] = qBot.price;
+            sub['fx_quad_bottom_span_$dkn'] = qBot.span;
+          }
+          // 对弦平移线：与十字信息、主图轨迹同一入口（价 + 窗组标记）
+          final chord = chordTranslatedSlot(
+            calcAllChordTranslatedGroups(poles),
+            atX: b.idx,
+            focusX: b.idx,
+          );
+          if (chord.price != null) {
+            sub['fx_chord_translated_price_$dkn'] = chord.price;
+            sub['fx_chord_translated_span_$dkn'] = chord.span;
+          }
+        }
+      }
+      for (var dkn = 0; dkn <= maxD; dkn++) {
+        LevelBundle? bundle;
+        for (final lv in levels) {
+          if (lv.level == dkn) {
+            bundle = lv;
+            break;
+          }
+        }
+        final segments = bundle?.segments ?? const <LevelSegmentN>[];
+        if (segments.length < 2) continue;
+        for (final b in bars) {
+          if (asOf != null && b.idx > asOf) continue;
+          final row = byIdx.putIfAbsent(b.idx, () => {'idx': b.idx});
+          final sub = row.putIfAbsent('sub', () => <String, dynamic>{})
+              as Map<String, dynamic>;
+          final visible = [
+            for (final s in segments)
+              if (s.endConfirmX <= b.idx) s,
+          ];
+          for (final mark in wnmrSegmentMarks(visible)) {
+            if (mark.barIndex != b.idx) continue;
+            final key = mark.side == 'buy'
+                ? 'wnmr_segment_buy_$dkn'
+                : 'wnmr_segment_sell_$dkn';
+            sub[key] = mark.price;
+          }
         }
       }
       // 趋势线：父层=displayKn+1（structure），dkn 最大 structureMax-1
@@ -816,6 +1206,45 @@ class BarFeatureLookup {
           }
           if (tl.resistance != null) {
             sub['trend_resist_price_$dkn'] = tl.resistance;
+          }
+        }
+      }
+      // 底/顶极贴合线：与十字信息、主图绘制同一入口（价格 + 父段标记）
+      for (var dkn = 0; dkn <= trendMaxD; dkn++) {
+        for (final b in bars) {
+          if (asOf != null && b.idx > asOf) continue;
+          final bottom = bottomSnugSlot(
+            calcBottomSnugGroupsForLevel(
+              displayKn: dkn,
+              bars: bars,
+              k0Confirms: k0Confirms,
+              levels: levels,
+              asOf: b.idx,
+            ),
+            atX: b.idx,
+            focusX: b.idx,
+          );
+          final top = topSnugSlot(
+            calcTopSnugGroupsForLevel(
+              displayKn: dkn,
+              bars: bars,
+              k0Confirms: k0Confirms,
+              levels: levels,
+              asOf: b.idx,
+            ),
+            atX: b.idx,
+            focusX: b.idx,
+          );
+          final row = byIdx.putIfAbsent(b.idx, () => {'idx': b.idx});
+          final sub = row.putIfAbsent('sub', () => <String, dynamic>{})
+              as Map<String, dynamic>;
+          if (bottom.price != null) {
+            sub['fx_bottom_snug_price_$dkn'] = bottom.price;
+            sub['fx_bottom_snug_span_$dkn'] = bottom.span;
+          }
+          if (top.price != null) {
+            sub['fx_top_snug_price_$dkn'] = top.price;
+            sub['fx_top_snug_span_$dkn'] = top.span;
           }
         }
       }
@@ -880,15 +1309,18 @@ class BarFeatureLookup {
       for (var dkn = 0; dkn <= maxLevel; dkn++) {
         final classicFrozenMacd = mathFreezeStore?.macd(dkn);
         final classicFrozenBoll = mathFreezeStore?.boll(dkn);
+        final classicFrozenDon = mathFreezeStore?.donchian(dkn);
         final classicFrozenRsi = mathFreezeStore?.rsi(dkn);
         final classicFrozenKdj = mathFreezeStore?.kdj(dkn);
         final classic = (classicFrozenMacd != null &&
                 classicFrozenBoll != null &&
+                classicFrozenDon != null &&
                 classicFrozenRsi != null &&
                 classicFrozenKdj != null)
             ? (
                 macd: classicFrozenMacd,
                 boll: classicFrozenBoll,
+                donchian: classicFrozenDon,
                 rsi: classicFrozenRsi,
                 kdj: classicFrozenKdj,
               )
@@ -899,14 +1331,77 @@ class BarFeatureLookup {
                 config: mathIndicatorConfig,
                 asOf: asOf,
               );
-        final demark = mathFreezeStore?.demark(dkn) ??
-            computeDemarkForLevel(
-              displayKn: dkn,
+        final demark = computeDemarkForLevel(
+          displayKn: dkn,
+          bars: bars,
+          levels: levels,
+          config: mathIndicatorConfig,
+          asOf: asOf,
+        );
+        // 回归通道不读冻结仓：基准=父层连线最后一段，随父层端点实时重算
+        final displayTrack = DisplayTrackComputer(
+          bars: bars,
+          levels: levels,
+          barFeatures: barFeatures,
+          combineFrames: combineFrames,
+          k1CombineFrames: k1CombineFrames,
+          segAsOf: asOf,
+          subWindow: subWindow,
+          earlyDynamicUnit: earlyDynamicUnit,
+          preFirstFractalMode: preFirstFractalMode,
+          truncationCheck: truncationCheck,
+        );
+        final regress = computeRegressionChannelForLevel(
+          displayKn: dkn,
+          bars: bars,
+          levels: levels,
+          barFeatures: barFeatures,
+          liveJudgments: collectFractalJudgmentEvents(
+            kn: dkn + 1,
+            bars: bars,
+            levels: levels,
+            barFeatures: barFeatures,
+            asOf: asOf,
+            truncationCheck: truncationCheck,
+          ),
+          k: mathIndicatorConfig.regressK,
+          asOf: asOf,
+          displayFrames: displayTrack.displayFrames(dkn + 1),
+          poleUnits: displayTrack.poleUnitsOfLevel(dkn + 1),
+        );
+        // 回归通道历史轨迹（逐柱「当时那一段」）：与十字同一入口，
+        // 末态视图逐柱现算（不冻结）；回看早于末根时只算当前段，避免 O(n²) 卡顿。
+        final fullView = asOf == null || asOf >= bars.length - 1;
+        RegressionChannelHistory? regressHist;
+        if (fullView && bars.isNotEmpty) {
+          regressHist = computeRegressionChannelHistoryForLevel(
+            displayKn: dkn,
+            bars: bars,
+            levels: levels,
+            barFeatures: barFeatures,
+            k: mathIndicatorConfig.regressK,
+            judgmentsAt: (x) => collectFractalJudgmentEvents(
+              kn: dkn + 1,
               bars: bars,
               levels: levels,
-              config: mathIndicatorConfig,
-              asOf: asOf,
-            );
+              barFeatures: barFeatures,
+              asOf: x,
+              truncationCheck: truncationCheck,
+            ),
+            displayTrackAt: (x) => DisplayTrackComputer(
+              bars: bars,
+              levels: levels,
+              barFeatures: barFeatures,
+              combineFrames: combineFrames,
+              k1CombineFrames: k1CombineFrames,
+              segAsOf: x,
+              subWindow: subWindow,
+              earlyDynamicUnit: earlyDynamicUnit,
+              preFirstFractalMode: preFirstFractalMode,
+              truncationCheck: truncationCheck,
+            ),
+          );
+        }
         for (final b in bars) {
           if (asOf != null && b.idx > asOf) continue;
           final i = b.idx;
@@ -928,6 +1423,39 @@ class BarFeatureLookup {
             if (mid != null) sub['boll_mid_$dkn'] = mid;
             if (up != null) sub['boll_up_$dkn'] = up;
             if (down != null) sub['boll_down_$dkn'] = down;
+          }
+          if (i >= 0 && i < classic.donchian.mid.length) {
+            final mid = classic.donchian.mid[i];
+            final up = classic.donchian.up[i];
+            final down = classic.donchian.down[i];
+            if (mid != null) sub['donchian_mid_$dkn'] = mid;
+            if (up != null) sub['donchian_up_$dkn'] = up;
+            if (down != null) sub['donchian_down_$dkn'] = down;
+          }
+          if (i >= 0 && i < regress.mid.length) {
+            final mid = regress.mid[i];
+            final up = regress.up[i];
+            final down = regress.down[i];
+            if (mid != null) {
+              sub['regress_mid_$dkn'] = mid;
+              if (regress.basisX1 != null) {
+                sub['regress_span_$dkn'] = regress.basisX1!;
+              }
+            }
+            if (up != null) sub['regress_up_$dkn'] = up;
+            if (down != null) sub['regress_down_$dkn'] = down;
+          }
+          final rh = regressHist;
+          if (rh != null) {
+            final hm = rh.mid[i];
+            if (hm != null) {
+              sub['regress_hist_mid_$dkn'] = hm;
+              final hu = rh.up[i];
+              final hd = rh.down[i];
+              if (hu != null) sub['regress_hist_up_$dkn'] = hu;
+              if (hd != null) sub['regress_hist_down_$dkn'] = hd;
+              sub['regress_hist_span_$dkn'] = rh.span[i];
+            }
           }
           if (i >= 0 && i < classic.rsi.length) {
             final rsi = classic.rsi[i];
@@ -1088,10 +1616,10 @@ class BarFeatureLookup {
       ? vol.toInt().toString()
       : vol.toStringAsFixed(2);
 
-  /// Demark 单标记文案：S1…S9 / C1…C13 / 完成买|完成卖
+  /// Demark 单标记文案：S1…S9 / C1…C13 / 德马克买|德马克卖
   static String formatDemarkMark(DemarkMark m) {
     if (m.type == 'complete') {
-      return m.dir < 0 ? '完成买' : '完成卖';
+      return m.dir < 0 ? '德马克买' : '德马克卖';
     }
     final prefix = m.type == 'setup' ? 'S' : 'C';
     return '$prefix${m.idx}';
@@ -1183,6 +1711,12 @@ class BarFeatureLookup {
     Set<SubChartIndicator> subIndicators = const {},
     List<ProfilePeakRow> chipPeaks = const [],
     List<ProfilePeakRow> tickPeaks = const [],
+    List<CrosshairTooltipRow> baiduRows = const [],
+    List<CrosshairTooltipRow> marginRows = const [],
+    List<CrosshairTooltipRow> billboardRows = const [],
+    List<CrosshairTooltipRow> baiduAllRows = const [],
+    List<CrosshairTooltipRow> eastmoneyRows = const [],
+    List<CrosshairTooltipRow> tvRows = const [],
   }) {
     final row = byIdx[idx];
     if (row == null) return const [];
@@ -1277,6 +1811,12 @@ class BarFeatureLookup {
         tickPeakRows,
         k0Merge,
         zsAfterK0,
+        baiduRows,
+        baiduAllRows,
+        marginRows,
+        billboardRows,
+        eastmoneyRows,
+        tvRows,
         k0Cats.fxExtra,
         k0Cats.bs,
         k0Cats.divergence,
@@ -1511,6 +2051,10 @@ class BarFeatureLookup {
         } else {
           add(ind.label, '0');
         }
+      }
+      final chipKind = _chenhaoReadoutKind(ind.kind);
+      if (chipKind != null) {
+        add(ind.label, chenhaoReadout(chipKind, sub) ?? '无');
       }
     }
     return lines;
@@ -1849,10 +2393,10 @@ class BarFeatureLookup {
       CrosshairTooltipRow.boxNum(
           slope is num ? slope.toStringAsFixed(4) : 0),
     ));
-    // 三型平移 / 四型对线：延长线落到本根 K0 的价格
+    // 三极平行 / 顶底对弦 / 对弦平移线：延长线落到本根 K0 的价格
     final triple = sub?['fx_triple_price_$displayKn'];
     otherMath.add(kv(
-      'K$displayKn三型平移线',
+      'K$displayKn三极平行线',
       CrosshairTooltipRow.boxNum(
           triple is num ? triple.toStringAsFixed(2) : 0),
     ));
@@ -1864,13 +2408,30 @@ class BarFeatureLookup {
         if (qBot is num) '底${qBot.toStringAsFixed(2)}',
       ];
       otherMath.add(kv(
-        'K$displayKn四型对线',
+        'K$displayKn顶底对弦线',
         CrosshairTooltipRow.boxNum(parts.join(' ')),
       ));
     } else {
       otherMath.add(
-          kv('K$displayKn四型对线', CrosshairTooltipRow.boxNum(0)));
+          kv('K$displayKn顶底对弦线', CrosshairTooltipRow.boxNum(0)));
     }
+    final chordTranslated = sub?['fx_chord_translated_price_$displayKn'];
+    otherMath.add(kv(
+      'K$displayKn对弦平移线',
+      CrosshairTooltipRow.boxNum(
+          chordTranslated is num ? chordTranslated.toStringAsFixed(2) : 0),
+    ));
+    final wnmrBuy = sub?['wnmr_segment_buy_$displayKn'];
+    final wnmrSell = sub?['wnmr_segment_sell_$displayKn'];
+    final wnmrText = wnmrBuy is num
+        ? '买 ${wnmrBuy.toStringAsFixed(2)}'
+        : wnmrSell is num
+            ? '卖 ${wnmrSell.toStringAsFixed(2)}'
+            : '无';
+    otherMath.add(kv(
+      'K$displayKn无脑买入线段',
+      CrosshairTooltipRow.boxNum(wnmrText),
+    ));
     // 趋势线：支撑/压力延长线落到本根 K0 的价格
     final tSup = sub?['trend_support_price_$displayKn'];
     final tRes = sub?['trend_resist_price_$displayKn'];
@@ -1887,6 +2448,18 @@ class BarFeatureLookup {
       otherMath.add(
           kv('K$displayKn趋势线', CrosshairTooltipRow.boxNum(0)));
     }
+    final bottomSnug = sub?['fx_bottom_snug_price_$displayKn'];
+    otherMath.add(kv(
+      'K$displayKn底极贴合线',
+      CrosshairTooltipRow.boxNum(
+          bottomSnug is num ? bottomSnug.toStringAsFixed(2) : 0),
+    ));
+    final topSnug = sub?['fx_top_snug_price_$displayKn'];
+    otherMath.add(kv(
+      'K$displayKn顶极贴合线',
+      CrosshairTooltipRow.boxNum(
+          topSnug is num ? topSnug.toStringAsFixed(2) : 0),
+    ));
     final meanText = sub?['mean_text_$displayKn'];
     otherMath.add(kv(
       'K$displayKn均线',
@@ -1924,6 +2497,34 @@ class BarFeatureLookup {
     } else {
       otherMath.add(kv('K$displayKn布林', CrosshairTooltipRow.boxNum(0)));
     }
+    final dMid = sub?['donchian_mid_$displayKn'];
+    final dUp = sub?['donchian_up_$displayKn'];
+    final dDn = sub?['donchian_down_$displayKn'];
+    if (dMid is num || dUp is num || dDn is num) {
+      final parts = <String>[
+        if (dUp is num) 'U${dUp.toStringAsFixed(2)}',
+        if (dMid is num) 'M${dMid.toStringAsFixed(2)}',
+        if (dDn is num) 'D${dDn.toStringAsFixed(2)}',
+      ];
+      otherMath.add(
+          kv('K$displayKn唐奇安', CrosshairTooltipRow.boxNum(parts.join('/'))));
+    } else {
+      otherMath.add(kv('K$displayKn唐奇安', CrosshairTooltipRow.boxNum(0)));
+    }
+    final rMid = sub?['regress_mid_$displayKn'];
+    final rUp = sub?['regress_up_$displayKn'];
+    final rDn = sub?['regress_down_$displayKn'];
+    if (rMid is num || rUp is num || rDn is num) {
+      final parts = <String>[
+        if (rMid is num) 'M${rMid.toStringAsFixed(2)}',
+        if (rUp is num) 'U${rUp.toStringAsFixed(2)}',
+        if (rDn is num) 'D${rDn.toStringAsFixed(2)}',
+      ];
+      otherMath.add(
+          kv('K$displayKn回归通道', CrosshairTooltipRow.boxNum(parts.join('/'))));
+    } else {
+      otherMath.add(kv('K$displayKn回归通道', CrosshairTooltipRow.boxNum(0)));
+    }
     final rsi = sub?['rsi_$displayKn'];
     otherMath.add(kv(
       'K$displayKn RSI',
@@ -1947,6 +2548,11 @@ class BarFeatureLookup {
       'K$displayKn Demark',
       CrosshairTooltipRow.boxNum(demarkText is String ? demarkText : 0),
     ));
+    if (displayKn == 0) {
+      for (final line in chenhaoTooltipLines(sub)) {
+        otherMath.add(kv(line.label, CrosshairTooltipRow.boxNum(line.value)));
+      }
+    }
 
     return (
       fxExtra: fxExtra,
@@ -2000,5 +2606,143 @@ class BarFeatureLookup {
       out[i] = extreme == null ? 0 : i - extreme;
     }
     return out;
+  }
+}
+
+/// 副图筹码指标对应十字读数的种类。不是这套指标时返回 null。
+String? _chenhaoReadoutKind(SubIndicatorKind kind) {
+  switch (kind) {
+    case SubIndicatorKind.chipDist:
+      return 'chipDist';
+    case SubIndicatorKind.cyf:
+      return 'cyf';
+    case SubIndicatorKind.winner:
+      return 'winner';
+    case SubIndicatorKind.trapped:
+      return 'trapped';
+    case SubIndicatorKind.cys:
+      return 'cys';
+    case SubIndicatorKind.cyqk:
+      return 'cyqk';
+    case SubIndicatorKind.cyqkBar:
+      return 'cyqkBar';
+    case SubIndicatorKind.lockFactor:
+      return 'lockFactor';
+    case SubIndicatorKind.asr:
+      return 'asr';
+    case SubIndicatorKind.ckdp:
+      return 'ckdp';
+    case SubIndicatorKind.ckdw:
+      return 'ckdw';
+    case SubIndicatorKind.cbw:
+      return 'cbw';
+    case SubIndicatorKind.rpy:
+      return 'rpy';
+    case SubIndicatorKind.myp:
+      return 'myp';
+    case SubIndicatorKind.shiftDown:
+      return 'shiftDown';
+    case SubIndicatorKind.sideways:
+      return 'sideways';
+    case SubIndicatorKind.ninetyThree:
+      return 'ninetyThree';
+    case SubIndicatorKind.volume:
+    case SubIndicatorKind.tickCount:
+    case SubIndicatorKind.fractalConfirm:
+    case SubIndicatorKind.fractalJudgment:
+    case SubIndicatorKind.fractalPeakDist:
+    case SubIndicatorKind.truncation:
+    case SubIndicatorKind.zsConfirm:
+    case SubIndicatorKind.zsJudgment:
+    case SubIndicatorKind.buy1:
+    case SubIndicatorKind.buy2:
+    case SubIndicatorKind.buyN:
+    case SubIndicatorKind.adjacentRatio:
+    case SubIndicatorKind.lineSlope:
+    case SubIndicatorKind.macd:
+    case SubIndicatorKind.rsi:
+    case SubIndicatorKind.kdj:
+    case SubIndicatorKind.divergence:
+    case SubIndicatorKind.marginNetBuy:
+    case SubIndicatorKind.marginBalanceRatio:
+    case SubIndicatorKind.marginShortBalance:
+    case SubIndicatorKind.baiduScoreSynthesis:
+    case SubIndicatorKind.baiduScoreTechnology:
+    case SubIndicatorKind.baiduScoreCapital:
+    case SubIndicatorKind.baiduScoreMarket:
+    case SubIndicatorKind.baiduScoreFinance:
+    case SubIndicatorKind.baiduAnalysisSynthesis:
+    case SubIndicatorKind.baiduAnalysisPrice:
+    case SubIndicatorKind.baiduAnalysisIncome:
+    case SubIndicatorKind.baiduAnalysisFinance:
+    case SubIndicatorKind.baiduAnalysisValuation:
+    case SubIndicatorKind.baiduAnalysisRisk:
+    case SubIndicatorKind.baiduAnalysisBeatPct:
+    case SubIndicatorKind.baiduBeta:
+    case SubIndicatorKind.baiduCorr:
+    case SubIndicatorKind.baiduVol90d:
+    case SubIndicatorKind.baiduVol5y:
+    case SubIndicatorKind.baiduFundSuperNet:
+    case SubIndicatorKind.baiduFundLargeNet:
+    case SubIndicatorKind.baiduFundMediumNet:
+    case SubIndicatorKind.baiduFundLittleNet:
+    case SubIndicatorKind.baiduFundMainNet:
+    case SubIndicatorKind.baiduFundMainRank:
+    case SubIndicatorKind.baiduFundFloatPct:
+    case SubIndicatorKind.baiduIndustryL1MainNet:
+    case SubIndicatorKind.baiduIndustryL2MainNet:
+    case SubIndicatorKind.baiduIndustryL2Net3d:
+    case SubIndicatorKind.baiduIndustryL2Net5d:
+    case SubIndicatorKind.baiduIndustryL2Net10d:
+    case SubIndicatorKind.baiduIndustryL2Net20d:
+    case SubIndicatorKind.baiduVoteUpRate:
+    case SubIndicatorKind.baiduVoteWeekRate:
+    case SubIndicatorKind.baiduSentimentGoodPct:
+    case SubIndicatorKind.baiduSentimentNeutralPct:
+    case SubIndicatorKind.baiduSentimentBadPct:
+    case SubIndicatorKind.baiduSentimentRank:
+    case SubIndicatorKind.baiduSentimentNewsCount:
+    case SubIndicatorKind.baiduHolderCount:
+    case SubIndicatorKind.baiduTop10HolderPct:
+    case SubIndicatorKind.baiduTop10FloatPct:
+    case SubIndicatorKind.eastmoneyEmcScore:
+    case SubIndicatorKind.eastmoneyEmcRank:
+    case SubIndicatorKind.eastmoneyEmcFocus:
+    case SubIndicatorKind.eastmoneyEmcOrg:
+    case SubIndicatorKind.eastmoneyEmcPrimeInflow:
+    case SubIndicatorKind.eastmoneyPeTtm:
+    case SubIndicatorKind.eastmoneyPb:
+    case SubIndicatorKind.eastmoneyPsTtm:
+    case SubIndicatorKind.eastmoneyPeg:
+    case SubIndicatorKind.eastmoneyTotalMktCap:
+    case SubIndicatorKind.eastmoneyRise1Prob:
+    case SubIndicatorKind.eastmoneyRise5Prob:
+    case SubIndicatorKind.eastmoneyParticipation:
+    case SubIndicatorKind.eastmoneyPopularityRank:
+    case SubIndicatorKind.eastmoneyFocusIndex:
+    case SubIndicatorKind.eastmoneyFinEps:
+    case SubIndicatorKind.eastmoneyFinRoe:
+    case SubIndicatorKind.eastmoneyFinRevYoy:
+    case SubIndicatorKind.eastmoneyFinNpYoy:
+    case SubIndicatorKind.eastmoneyFinGrossMargin:
+    case SubIndicatorKind.eastmoneyFinDebtRatio:
+    case SubIndicatorKind.eastmoneyFinBps:
+    case SubIndicatorKind.eastmoneyPledgeRatio:
+    case SubIndicatorKind.eastmoneyHolderNum:
+    case SubIndicatorKind.eastmoneyHolderRatio:
+    case SubIndicatorKind.eastmoneyAvgHold:
+    case SubIndicatorKind.eastmoneyConsensusEps:
+    case SubIndicatorKind.eastmoneyConsensusRating:
+    case SubIndicatorKind.eastmoneyConsensusOrgNum:
+    case SubIndicatorKind.tvRecommend:
+    case SubIndicatorKind.tvMa:
+    case SubIndicatorKind.tvOsc:
+    case SubIndicatorKind.tvRec15m:
+    case SubIndicatorKind.tvRec1h:
+    case SubIndicatorKind.tvRec4h:
+    case SubIndicatorKind.tvRec1w:
+    case SubIndicatorKind.tvRec1m:
+    case SubIndicatorKind.baiduFloatShareRatio:
+      return null;
   }
 }
