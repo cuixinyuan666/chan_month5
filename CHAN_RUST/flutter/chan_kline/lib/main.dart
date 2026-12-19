@@ -6723,7 +6723,58 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
   /// 在树中的位置/深度变化且无 GlobalKey，Element 连同 State 会被整体重建，
   /// 十字线坐标、视口缩放等内部状态全部丢失（表现为 tooltip 一出现十字线就消失）。
   Widget _withTooltipDock(Widget child) {
-    if (_useAndroidInteraction) return child;
+    // 安卓交互模式：十字信息按屏幕方向停靠（横屏左侧 / 竖屏底部），参考桌面固定停靠。
+    // 结构在同一方向内恒定（只切 Offstage），保证 KlineChart 的 State 不被重建。
+    if (_useAndroidInteraction) {
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          final landscape =
+              MediaQuery.of(context).orientation == Orientation.landscape;
+          final w = constraints.maxWidth;
+          final h = constraints.maxHeight;
+          return ValueListenableBuilder<bool>(
+            valueListenable: _tooltipBridge.shown,
+            builder: (context, shown, _) {
+              if (landscape) {
+                // 横屏：左侧固定停靠，图表让位到右侧。
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Offstage(
+                      offstage: !shown,
+                      child: SizedBox(
+                        width: _tooltipPanelWidth,
+                        child: _buildDockedTooltipPanel(h),
+                      ),
+                    ),
+                    Expanded(child: child),
+                  ],
+                );
+              }
+              // 竖屏：底部固定停靠，扁矮区域横向滚动卡片。
+              final panelH = math.min(190.0, h * 0.34);
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(child: child),
+                  Offstage(
+                    offstage: !shown,
+                    child: SizedBox(
+                      height: panelH,
+                      child: _buildDockedTooltipPanel(
+                        panelH,
+                        axis: Axis.horizontal,
+                        maxWidth: w,
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
+          );
+        },
+      );
+    }
     return LayoutBuilder(
       builder: (context, constraints) {
         final h = constraints.maxHeight;
@@ -6750,27 +6801,41 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
     );
   }
 
-  /// 左侧停靠的 tooltip 子窗口内容（随十字线移动刷新行）
-  Widget _buildDockedTooltipPanel(double h) {
+  /// 停靠的 tooltip 子窗口内容（随十字线移动刷新行）。
+  /// [axis] 默认纵向（桌面/安卓横屏左侧）；安卓竖屏底部停靠传 horizontal。
+  Widget _buildDockedTooltipPanel(
+    double h, {
+    Axis axis = Axis.vertical,
+    double? maxWidth,
+  }) {
     return ValueListenableBuilder<List<CrosshairTooltipRow>>(
       valueListenable: _tooltipBridge.rows,
       builder: (context, rows, _) {
         final scrollController = _tooltipBridge.scrollController;
         if (scrollController == null) return const SizedBox.shrink();
+        final panelMaxW = maxWidth ?? _tooltipPanelWidth;
         return Container(
           decoration: BoxDecoration(
-            border: Border(
-              right: BorderSide(
-                color: AppPalette.rgb(0x33556677),
-                width: 1,
-              ),
-            ),
+            border: axis == Axis.horizontal
+                ? Border(
+                    top: BorderSide(
+                      color: AppPalette.rgb(0x33556677),
+                      width: 1,
+                    ),
+                  )
+                : Border(
+                    right: BorderSide(
+                      color: AppPalette.rgb(0x33556677),
+                      width: 1,
+                    ),
+                  ),
           ),
           child: CrosshairTooltipPanel(
             rows: rows,
             scrollController: scrollController,
-            maxWidth: _tooltipPanelWidth,
+            maxWidth: panelMaxW,
             maxHeight: h,
+            axis: axis,
             // 面板自己先关：各窗注入的关闭回调互相覆盖，点下去可能打到
             // 一个并不持有十字线的窗口，回调什么都不做。这里直接关面板，
             // 再通知各窗把共用的信息开关关掉。
@@ -7286,7 +7351,9 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
       // tooltip 停靠面板只有一块，但每个窗都要能往里写：
       // 鼠标跨到哪个窗，信息就换成那个窗所在层级的内容。
       tooltipBridge: _tooltipBridge,
-      dockTooltipPanel: !_useAndroidInteraction,
+      // 十字信息统一走桥接、由父层按方向停靠（桌面左侧 / 安卓横屏左侧 / 安卓竖屏底部）。
+      // 之前安卓为 false 走 chart 内部悬浮，现改为 true 关闭悬浮、改停靠。
+      dockTooltipPanel: true,
     );
     // 子窗口全屏按钮已迁到顶栏（下拉选目标子窗口）；窗格内不再放按钮，
     // K 标签统一贴格子右缘（由 LevelChartGrid 的 _PaneChrome 绘制）。

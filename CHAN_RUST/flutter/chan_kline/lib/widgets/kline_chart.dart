@@ -617,9 +617,7 @@ class _KlineChartState extends State<KlineChart> {
   int _wheelSelected = -1;
   /// 已从扇区滑出、进入对应操作模式时的动作（null=仍在选扇区）。
   WheelAction? _wheelAction;
-  /// 手指回到中心区 = 取消轮盘（本次长按不再触发任何扇区）。
-  bool _wheelCancelled = false;
-  /// 手指是否已离开过中心区：必须先离开再回来才算取消（避免向外滑动起点误判）。
+  /// 手指是否已离开过中心区（回中心仅清除高亮、允许再次滑出重选，不永久取消）。
   bool _wheelLeftCenter = false;
   /// 回中心判定半径：随当前轮盘半径变化。
   double get _wheelCancelRadius =>
@@ -631,9 +629,11 @@ class _KlineChartState extends State<KlineChart> {
   Offset? _wheelLastPos;
   /// 轮盘半径（按屏幕宽度自适应，通常为 GestureWheel.defaultRadius）。
   double _wheelRadius = GestureWheel.defaultRadius;
-  /// 扇区触发半径：与标签环（0.70R）对齐，手指到标签附近才触发。
-  double get _wheelTriggerRadius =>
-      _wheelRadius * GestureWheel.triggerRadiusFactor;
+  /// 确认区【内边界】=盘面小圆边缘（1.0R）。手指越过它进入小圆与外圈大圆之间的环带即触发。
+  double get _wheelConfirmRadius =>
+      _wheelRadius * GestureWheel.confirmRadiusFactor;
+  /// 手指当前是否落在确认环带内（小圆 1.0R 与大圆 confirmOuterFactor 之间），用于环带变绿。
+  bool _wheelInConfirmZone = false;
   /// 轮盘圆心（全屏 Overlay 坐标；方向判定仍用本地 _wheelCenter）。
   Offset _wheelGlobalCenter = Offset.zero;
   /// 轮盘的全屏 Overlay（避免在单个窗格 / 分窗格内被 Clip 裁掉）。
@@ -3347,8 +3347,8 @@ class _KlineChartState extends State<KlineChart> {
           _wheelGlobalCenter = d.globalPosition;
           _wheelSelected = -1;
           _wheelAction = null;
-          _wheelCancelled = false;
           _wheelLeftCenter = false;
+          _wheelInConfirmZone = false;
           _wheelLastPos = d.localPosition;
           _wheelPlotTop = _zonePlotTop;
           _wheelContentBottom = _zoneContentBottom;
@@ -3417,7 +3417,7 @@ class _KlineChartState extends State<KlineChart> {
         return const SizedBox.shrink();
       }
       final screen = MediaQuery.sizeOf(ctx);
-      final pad = _wheelRadius + 8;
+      final pad = _wheelRadius * GestureWheel.confirmOuterFactor + 8;
       final cx = _wheelGlobalCenter.dx
           .clamp(pad, math.max(pad, screen.width - pad))
           .toDouble();
@@ -3431,6 +3431,7 @@ class _KlineChartState extends State<KlineChart> {
           radius: _wheelRadius,
           crosshairEnabled: _crosshairEnabled,
           disabledIndices: _wheelDisabledIndices(),
+          inConfirmZone: _wheelInConfirmZone,
         ),
       );
     });
@@ -3471,21 +3472,18 @@ class _KlineChartState extends State<KlineChart> {
       final dy = pos.dy - _wheelCenter.dy;
       final dist = math.sqrt(dx * dx + dy * dy);
       final angleDeg = math.atan2(dy, dx) * 180 / math.pi;
-      // 离开中心区（>= cancel）：标记"已离开"，正常判扇区高亮。
-      // 回到中心区（< cancel）且此前离开过：撤回/取消。
-      if (dist >= _wheelCancelRadius) {
-        _wheelLeftCenter = true;
-      } else if (_wheelLeftCenter && !_wheelCancelled) {
-        // 离开过中心后又回到中心 = 取消本次轮盘。
-        _wheelCancelled = true;
-        if (mounted) setState(() => _wheelSelected = -1);
-        _refreshWheelOverlay();
+      // 回到中心区（< cancel）：只清除高亮、复位状态，仍允许再次滑出重新选择。
+      // 旧版把「回中心」当成永久取消（_wheelCancelled 一旦置位本次长按全废），
+      // 导致：跨扇区滑动时轨迹擦过中心就再无高亮/声音；退回中心后也无法重选。
+      if (dist < _wheelCancelRadius) {
+        _wheelLeftCenter = false;
+        if (_wheelInConfirmZone) _wheelInConfirmZone = false;
+        if (_wheelSelected != -1) {
+          if (mounted) setState(() => _wheelSelected = -1);
+          _refreshWheelOverlay();
+        }
         return;
       }
-      // 已取消：本次长按不再响应任何扇区，抬手即消失。
-      if (_wheelCancelled) return;
-      // 尚未离开中心（滑动起点）：忽略，不判扇区也不取消。
-      if (!_wheelLeftCenter) return;
       final idx = GestureWheel.indexFromAngle(angleDeg);
       if (idx != _wheelSelected) {
         if (mounted) setState(() => _wheelSelected = idx);
@@ -3494,8 +3492,15 @@ class _KlineChartState extends State<KlineChart> {
           MetalSfx.tick();
         }
       }
-      // 滑到标签环即触发；不可用扇区保持高亮但不执行、不播确认音。
-      if (dist >= _wheelTriggerRadius && idx >= 0) {
+      // 手指是否落在确认环带（小圆与大圆之间）：用于环带变绿反馈。
+      final nowInConfirm = dist >= _wheelConfirmRadius && idx >= 0;
+      if (nowInConfirm != _wheelInConfirmZone) {
+        _wheelInConfirmZone = nowInConfirm;
+        _refreshWheelOverlay();
+      }
+      // 两段式：扇区环内只高亮选中；滑入确认环带（越过小圆边缘）即确认执行。
+      // 不可用扇区保持高亮但不执行、不播确认音。
+      if (nowInConfirm) {
         final action = WheelAction.values[idx];
         if (_wheelActionEnabled(action)) _triggerWheelAction(action);
       }
@@ -3583,16 +3588,27 @@ class _KlineChartState extends State<KlineChart> {
       case WheelAction.horizontalZoom:
         // 左右滑：dx 映射横向缩放（复用 pinch 的 0.012 系数）。
         if (delta.dx.abs() > 0.3) {
+          _viewport.markUserAdjusted();
           _applyPinchZoomX(math.exp(-delta.dx * 0.012), pos.dx);
+          // KlineViewport 不是 ChangeNotifier，改完数值必须显式重绘才能跟手。
+          _scheduleRedraw();
         }
       case WheelAction.verticalZoom:
-        // 上下滑：dy 映射纵向缩放。
+        // 上下滑：dy 映射纵向缩放。第三个参数是绘图区高度 mainPlotH，
+        // 之前误传了顶部坐标 _wheelPlotTop（≈0），导致锚定价格算错、缩放忽大忽小。
         if (delta.dy.abs() > 0.3) {
+          final zoomMainPlotH = math.max(
+            1.0,
+            _wheelContentBottom - _wheelPlotTop,
+          );
+          _viewport.markUserAdjusted();
           _applyPinchZoomY(
             math.exp(-delta.dy * 0.012),
             pos.dy,
-            _wheelPlotTop,
+            zoomMainPlotH,
           );
+          // 立即重绘：手指滑多少 K 线当场缩放多少，不滞后、不放过头。
+          _scheduleRedraw();
         }
       case WheelAction.crosshairOnly:
       case WheelAction.crosshairInfo:

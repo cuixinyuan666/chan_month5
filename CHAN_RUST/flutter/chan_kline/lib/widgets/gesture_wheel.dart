@@ -5,22 +5,56 @@ import 'package:flutter/material.dart';
 import '../theme/app_palette.dart';
 
 /// 轮盘扇区定义（10 等分，屏幕坐标角度：0°=右，顺时针增大）。
-/// 每个扇区中心角与功能，由外部 [GestureWheel.sectorLabels] 提供文案。
+/// 声明顺序即扇区 index（=角度数组下标 = 文案下标）。布局原则：
+///   同类同色；有对立关系的扇区放在相隔 180°（index±5）的对角线上。
+///   - 竖向缩放(0/顶) ↔ 横向缩放(5/底)  —— 缩放对立
+///   - 退至首根(1)    ↔ 进至末根(6)    —— 走时首尾对立
+///   - 十字线(2)      ↔ 十字信息窗(7)  —— 同十字类对角
 enum WheelAction {
-  verticalZoom, // 上：竖向缩放
-  crosshairInfo, // 右上：十字线+信息窗
-  crosshairOnly, // 右偏上：十字线定位（十字线已开启时作为“关闭十字线”）
-  historyMove, // 右偏下：向后移动(轮盘冻结)
-  togglePlay, // 右下：播放/暂停
-  resetView, // 下：重置视图
-  restartFirst, // 左下：退至首根
-  horizontalZoom, // 左下：横向缩放
-  runToEnd, // 左：进至末根
-  openSettings, // 左上：设置
+  verticalZoom, // 0 顶(270°)：竖向缩放        [缩放/青]
+  restartFirst, // 1 右上(306°)：退至首根       [走时/橙]
+  crosshairOnly, // 2 右上(342°)：十字线(或关闭) [十字/紫]
+  historyMove, // 3 右下(18°)：向后移动(冻结)  [十字/紫]
+  togglePlay, // 4 右下(54°)：播放/暂停        [走时/橙]
+  horizontalZoom, // 5 底(90°)：横向缩放         [缩放/青] —— 与 0 对角
+  runToEnd, // 6 左下(126°)：进至末根        [走时/橙] —— 与 1 对角
+  crosshairInfo, // 7 左下(162°)：十字线+信息窗 [十字/紫] —— 与 2 对角
+  resetView, // 8 左上(198°)：重置视图        [视图/灰]
+  openSettings, // 9 左上(234°)：设置           [视图/灰]
 }
 
 /// 扇区数量（10 等分，每 36°）。
 const int kWheelSectorCount = 10;
+
+/// 扇区类别：同类使用同一颜色。
+enum WheelCategory {
+  zoom, // 缩放：竖向/横向缩放
+  traverse, // 走时：退首/进尾/播放暂停
+  crosshair, // 十字线：十字线/十字信息窗/向后移动
+  view, // 视图配置：重置视图/设置
+}
+
+/// 每个动作所属类别。
+const Map<WheelAction, WheelCategory> kWheelActionCategory = {
+  WheelAction.verticalZoom: WheelCategory.zoom,
+  WheelAction.horizontalZoom: WheelCategory.zoom,
+  WheelAction.restartFirst: WheelCategory.traverse,
+  WheelAction.runToEnd: WheelCategory.traverse,
+  WheelAction.togglePlay: WheelCategory.traverse,
+  WheelAction.crosshairOnly: WheelCategory.crosshair,
+  WheelAction.crosshairInfo: WheelCategory.crosshair,
+  WheelAction.historyMove: WheelCategory.crosshair,
+  WheelAction.resetView: WheelCategory.view,
+  WheelAction.openSettings: WheelCategory.view,
+};
+
+/// 类别主题色（明快霓虹色系：蓝/橙红/玫红/金黄，避开灰与紫）。
+Color wheelCategoryColor(WheelCategory c) => switch (c) {
+  WheelCategory.zoom => const Color(0xFF29B6FF), // 亮天蓝 —— 缩放
+  WheelCategory.traverse => const Color(0xFFFF6D3A), // 亮橙红 —— 走时
+  WheelCategory.crosshair => const Color(0xFFFF4081), // 亮玫红 —— 十字线
+  WheelCategory.view => const Color(0xFFFFD426), // 亮金黄 —— 视图配置
+};
 
 /// 长按中间区弹出的金属质感轮盘：仅负责绘制与扇区几何，手势由外部驱动。
 ///
@@ -34,9 +68,10 @@ class GestureWheel extends StatelessWidget {
     this.radius = defaultRadius,
     this.crosshairEnabled = false,
     this.disabledIndices = const <int>{},
+    this.inConfirmZone = false,
   });
 
-  /// 默认半径（逻辑像素）。
+  /// 默认半径（逻辑像素）= 盘面小圆半径。
   static const double defaultRadius = 130;
 
   /// 标签中心所在半径比例。
@@ -45,8 +80,15 @@ class GestureWheel extends StatelessWidget {
   /// 回到中心取消的判定半径比例。
   static const double cancelRadiusFactor = 0.35;
 
-  /// 滑到标签环触发扇区的半径比例（与标签中心 0.70 对齐）。
-  static const double triggerRadiusFactor = 0.72;
+  /// 确认区【内边界】比例（=盘面小圆边缘 1.0R）：手指越过小圆即进入确认区。
+  /// 扇区环（标签附近）内滑动只高亮、不执行，形成「先选扇区 → 再外滑确认」两段式。
+  static const double confirmRadiusFactor = 1.0;
+
+  /// 确认区【外边界】比例（外圈大圆）：小圆(1.0R)与大圆(此值)之间的环带即确认区。
+  static const double confirmOuterFactor = 1.36;
+
+  /// 手指当前是否落在确认环带内（环带变绿作为反馈）。
+  final bool inConfirmZone;
 
   /// 圆心（全屏坐标，由调用方保证在屏幕内）。
   final Offset center;
@@ -77,18 +119,18 @@ class GestureWheel extends StatelessWidget {
     234,
   ];
 
-  /// 扇区文案（精简，10 扇区空间有限）。
+  /// 扇区文案（精简，10 扇区空间有限）。顺序必须对应 [WheelAction] 声明顺序。
   static const List<String> sectorLabels = [
-    '竖向缩放',
-    '十字线\n信息窗',
-    '十字线',
-    '向后移动',
-    '播放/\n暂停',
-    '重置视图',
-    '退至首根',
-    '横向缩放',
-    '进至末根',
-    '设置',
+    '竖向缩放', // 0 顶
+    '退至首根', // 1
+    '十字线', // 2
+    '向后移动', // 3
+    '播放/\n暂停', // 4
+    '横向缩放', // 5 底
+    '进至末根', // 6
+    '十字线\n信息窗', // 7
+    '重置视图', // 8
+    '设置', // 9
   ];
 
   /// 角度(度)→最近扇区 index（每扇区覆盖中心 ±18°，无死区）。
@@ -115,6 +157,12 @@ class GestureWheel extends StatelessWidget {
     return sectorLabels[i];
   }
 
+  /// 扇区 index 对应的类别主题色（同类同色）。
+  static Color categoryColorAt(int i) {
+    final action = WheelAction.values[i];
+    return wheelCategoryColor(kWheelActionCategory[action]!);
+  }
+
   @override
   Widget build(BuildContext context) {
     final selectedDisabled =
@@ -123,14 +171,22 @@ class GestureWheel extends StatelessWidget {
       child: Stack(
         children: [
           Positioned(
-            left: center.dx - radius - 8,
-            top: center.dy - radius - 8,
+            left: center.dx - radius * GestureWheel.confirmOuterFactor - 8,
+            top: center.dy - radius * GestureWheel.confirmOuterFactor - 8,
             child: CustomPaint(
-              size: Size((radius + 8) * 2, (radius + 8) * 2),
+              size: Size(
+                (radius * GestureWheel.confirmOuterFactor + 8) * 2,
+                (radius * GestureWheel.confirmOuterFactor + 8) * 2,
+              ),
               painter: _WheelPainter(
                 radius: radius,
                 selectedIndex: selectedIndex,
                 selectedDisabled: selectedDisabled,
+                inConfirmZone: inConfirmZone,
+                sectorColors: [
+                  for (var i = 0; i < kWheelSectorCount; i++)
+                    GestureWheel.categoryColorAt(i),
+                ],
               ),
             ),
           ),
@@ -173,19 +229,24 @@ class GestureWheel extends StatelessWidget {
     // 10 扇区：标签框收窄到 50/54、高 28，保证相邻轴对齐矩形不再相交。
     final w = selected ? 54.0 : 50.0;
     const h = 28.0;
+    final catColor = categoryColorAt(i);
     final bgColor = selected
         ? (disabled
               ? Colors.white.withValues(alpha: 0.16)
-              : AppPalette.accent.withValues(alpha: 0.92))
-        : AppPalette.canvasBg.withValues(alpha: disabled ? 0.55 : 0.82);
-    final borderColor = selected
-        ? (disabled ? Colors.white38 : Colors.white)
-        : (disabled
-              ? AppPalette.border.withValues(alpha: 0.45)
-              : AppPalette.border);
+              : catColor.withValues(alpha: 0.96))
+        : Color.lerp(
+              const Color(0xFF0B1A3A), // 深宝石蓝底，衬明快盘面
+              catColor,
+              disabled ? 0.04 : 0.22,
+            )!
+            .withValues(alpha: disabled ? 0.62 : 0.95);
+    // 未选中时用类别色描边（同类同色一眼可辨）；选中时白边 + 类别色底。
+    final borderColor = disabled
+        ? AppPalette.border.withValues(alpha: 0.45)
+        : (selected ? Colors.white : catColor);
     final textColor = disabled
         ? AppPalette.textPrimary.withValues(alpha: 0.32)
-        : (selected ? Colors.white : AppPalette.textPrimary);
+        : Colors.white;
     return Positioned(
       left: x - w / 2,
       top: y - h / 2,
@@ -195,12 +256,15 @@ class GestureWheel extends StatelessWidget {
         height: h,
         decoration: BoxDecoration(
           color: bgColor,
-          border: Border.all(color: borderColor, width: selected ? 2 : 1),
+          border: Border.all(
+            color: borderColor,
+            width: selected ? 2.4 : 1.6,
+          ),
           borderRadius: BorderRadius.circular(7),
           boxShadow: selected && !disabled
               ? [
                   BoxShadow(
-                    color: AppPalette.accent.withValues(alpha: 0.6),
+                    color: catColor.withValues(alpha: 0.65),
                     blurRadius: 12,
                     spreadRadius: 2,
                   ),
@@ -230,11 +294,17 @@ class _WheelPainter extends CustomPainter {
     required this.radius,
     required this.selectedIndex,
     required this.selectedDisabled,
+    required this.sectorColors,
+    required this.inConfirmZone,
   });
 
   final double radius;
   final int selectedIndex;
   final bool selectedDisabled;
+  /// 每个扇区的类别色（同类同色）。
+  final List<Color> sectorColors;
+  /// 手指是否落在确认环带内（环带变绿）。
+  final bool inConfirmZone;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -249,16 +319,16 @@ class _WheelPainter extends CustomPainter {
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10),
     );
 
-    // 金属盘面：径向渐变（亮灰→深灰）
+    // 盘面：明快的青蓝径向渐变（中心亮青 → 边缘宝石蓝），无灰无紫。
     final grad = RadialGradient(
       center: const Alignment(-0.35, -0.45),
-      radius: 0.9,
+      radius: 0.92,
       colors: [
-        AppPalette.rgb(0xF0C8CDD4),
-        AppPalette.rgb(0xE09098A3),
-        AppPalette.rgb(0xD8565E68),
+        AppPalette.rgb(0xFF1DE9C8), // 中心：亮青绿
+        AppPalette.rgb(0xFF0EA5E9), // 中段：明蓝
+        AppPalette.rgb(0xFF1557B0), // 边缘：宝石蓝
       ],
-      stops: const [0.0, 0.55, 1.0],
+      stops: const [0.0, 0.5, 1.0],
     );
     canvas.drawCircle(
       c,
@@ -269,40 +339,77 @@ class _WheelPainter extends CustomPainter {
         ),
     );
 
+    // 每个扇区铺一层类别色淡底（同类同色，一眼可辨分组）。
+    for (var i = 0; i < kWheelSectorCount && i < sectorColors.length; i++) {
+      final start = (GestureWheel.sectorAngles[i] - 18) * math.pi / 180;
+      final isSel = i == selectedIndex;
+      final tint = Paint()
+        ..color = sectorColors[i].withValues(
+          alpha: isSel ? 0.42 : 0.16,
+        )
+        ..style = PaintingStyle.fill;
+      canvas.drawArc(
+        Rect.fromCircle(center: c, radius: radius - 1),
+        start,
+        36 * math.pi / 180,
+        true,
+        tint,
+      );
+    }
+
     // 扇区分隔线（10 条，每 36°）
     final sep = Paint()
-      ..color = Colors.white.withValues(alpha: 0.22)
-      ..strokeWidth = 1.5;
+      ..color = Colors.white.withValues(alpha: 0.38)
+      ..strokeWidth = 1.6;
     for (var i = 0; i < kWheelSectorCount; i++) {
       final a = (GestureWheel.sectorAngles[i] + 18) * math.pi / 180;
       canvas.drawLine(c, c + Offset(math.cos(a), math.sin(a)) * radius, sep);
     }
 
-    // 选中扇区高亮
-    if (selectedIndex >= 0 && selectedIndex < kWheelSectorCount) {
-      final start = GestureWheel.sectorAngles[selectedIndex] - 18;
-      final sweep = Paint()
-        ..color = selectedDisabled
-            ? Colors.white.withValues(alpha: 0.14)
-            : AppPalette.accent.withValues(alpha: 0.32)
-        ..style = PaintingStyle.fill;
-      canvas.drawArc(
-        Rect.fromCircle(center: c, radius: radius - 2),
-        start * math.pi / 180,
-        36 * math.pi / 180,
-        true,
-        sweep,
-      );
-    }
+    // 选中扇区已在上面的类别色淡底里以更高透明度(0.42)强调，这里不再叠加 accent 色。
 
-    // 高光边
+    // ── 确认区（同心环带）：小圆(盘面边缘 radius) 与 外圈大圆(outerR) 之间 ──
+    // 这是「确认区域」：手指滑入环带时环带整体变绿作为反馈，越过内边界即确认执行。
+    final innerR = radius * GestureWheel.confirmRadiusFactor; // 盘面小圆边缘
+    final outerR = radius * GestureWheel.confirmOuterFactor; // 外圈大圆
+    const confirmGreen = Color(0xFF3DDC84);
+    // 环带填充：默认淡绿半透明；手指进入时变成饱和亮绿。
+    final band = Paint()
+      ..color = inConfirmZone
+          ? confirmGreen.withValues(alpha: 0.62)
+          : confirmGreen.withValues(alpha: 0.20)
+      ..style = PaintingStyle.fill;
+    canvas.drawPath(
+      Path()
+        ..fillType = PathFillType.evenOdd
+        ..addOval(Rect.fromCircle(center: c, radius: outerR))
+        ..addOval(Rect.fromCircle(center: c, radius: innerR)),
+      band,
+    );
+    // 外圈大圆：虚线边界（进入时变绿加粗）。
+    _drawDashedCircle(
+      canvas,
+      c,
+      outerR,
+      Paint()
+        ..color = inConfirmZone
+            ? confirmGreen.withValues(alpha: 1.0)
+            : confirmGreen.withValues(alpha: 0.6)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = inConfirmZone ? 3 : 2,
+      dashLen: 11,
+      gapLen: 7,
+    );
+    // 内圈（小圆）边界描边：进入确认区时同为绿色。
     canvas.drawCircle(
       c,
-      radius,
+      innerR,
       Paint()
-        ..color = Colors.white.withValues(alpha: 0.5)
+        ..color = inConfirmZone
+            ? confirmGreen.withValues(alpha: 0.95)
+            : confirmGreen.withValues(alpha: 0.5)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 2,
+        ..strokeWidth = inConfirmZone ? 2.5 : 1.5,
     );
     // 内圈暗环
     canvas.drawCircle(
@@ -315,9 +422,33 @@ class _WheelPainter extends CustomPainter {
     );
   }
 
+  /// 用短弧段画虚线圆（确认环）。
+  void _drawDashedCircle(
+    Canvas canvas,
+    Offset c,
+    double r,
+    Paint paint, {
+    double dashLen = 9,
+    double gapLen = 7,
+  }) {
+    final rect = Rect.fromCircle(center: c, radius: r);
+    final step = dashLen + gapLen;
+    final count = (2 * math.pi * r / step).floor();
+    for (var i = 0; i < count; i++) {
+      canvas.drawArc(
+        rect,
+        (i * step) / r,
+        dashLen / r,
+        false,
+        paint,
+      );
+    }
+  }
+
   @override
   bool shouldRepaint(covariant _WheelPainter old) =>
       old.selectedIndex != selectedIndex ||
       old.radius != radius ||
-      old.selectedDisabled != selectedDisabled;
+      old.selectedDisabled != selectedDisabled ||
+      old.inConfirmZone != inConfirmZone;
 }

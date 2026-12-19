@@ -85,8 +85,8 @@ void main() {
     expect(find.byType(GestureWheel), findsOneWidget);
     expect(find.text('十字线'), findsOneWidget);
 
-    // 滑向右偏上（342°）触发“十字线”：轮盘隐藏，十字线保持开启。
-    await gesture.moveBy(const Offset(95, -31));
+    // 滑向右偏上（342°）越过最外围虚线确认环（>130px）触发“十字线”：轮盘隐藏，十字线保持开启。
+    await gesture.moveBy(const Offset(136, -44));
     await tester.pump();
     expect(find.byType(GestureWheel), findsNothing);
     await gesture.up();
@@ -97,8 +97,8 @@ void main() {
     expect(find.byType(GestureWheel), findsOneWidget);
     expect(find.text('关闭\n十字线'), findsOneWidget);
 
-    // 再滑到该扇区：关闭十字线，轮盘收起。
-    await gesture.moveBy(const Offset(95, -31));
+    // 再滑到该扇区（越过确认环）：关闭十字线，轮盘收起。
+    await gesture.moveBy(const Offset(136, -44));
     await tester.pump();
     expect(find.byType(GestureWheel), findsNothing);
     await gesture.up();
@@ -112,6 +112,46 @@ void main() {
     await gesture.up();
     await tester.pumpAndSettle();
     expect(find.byType(GestureWheel), findsNothing);
+  });
+
+  testWidgets('退回中心后可重新选择扇区（不永久锁死高亮/声音）', (tester) async {
+    const key = ValueKey('chart-recenter');
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(width: 400, height: 700, child: _chart(key: key)),
+        ),
+      ),
+    );
+    await tester.pump();
+    final center = tester.getCenter(find.byKey(key));
+
+    final gesture = await _longPress(tester, center);
+    expect(find.byType(GestureWheel), findsOneWidget);
+
+    // 滑到右偏上（342°=十字线扇区 index2），仍在扇区环内、未越过确认环：
+    // 只高亮，轮盘保持。
+    await gesture.moveBy(const Offset(78, -25));
+    await tester.pump();
+    var wheel = tester.widget<GestureWheel>(find.byType(GestureWheel));
+    expect(wheel.selectedIndex, 2);
+    expect(find.byType(GestureWheel), findsOneWidget);
+
+    // 退回中心：高亮清除，但轮盘不消失、不锁死。
+    await gesture.moveBy(const Offset(-78, 25));
+    await tester.pump();
+    wheel = tester.widget<GestureWheel>(find.byType(GestureWheel));
+    expect(wheel.selectedIndex, -1);
+    expect(find.byType(GestureWheel), findsOneWidget);
+
+    // 再次滑出到另一扇区（正下方 90°=横向缩放 index5）：必须能重新高亮。
+    await gesture.moveBy(const Offset(0, 82));
+    await tester.pump();
+    wheel = tester.widget<GestureWheel>(find.byType(GestureWheel));
+    expect(wheel.selectedIndex, 5);
+
+    await gesture.up();
+    await tester.pumpAndSettle();
   });
 
   testWidgets('不可用扇区置灰且不触发，长按取消会清理轮盘', (tester) async {
@@ -138,7 +178,7 @@ void main() {
       wheel.disabledIndices.contains(WheelAction.openSettings.index),
       isTrue,
     );
-    await gesture.moveBy(const Offset(-79, -61));
+    await gesture.moveBy(const Offset(-110, -85));
     await tester.pump();
     expect(find.byType(GestureWheel), findsOneWidget);
 
