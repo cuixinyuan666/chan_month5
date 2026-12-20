@@ -1284,8 +1284,53 @@ class _KlineChartState extends State<KlineChart> {
     final show = forceShown ?? _crosshairShowTooltip;
     b.shown.value = show;
     if (show && _crosshairBarIdx != null) {
-      b.rows.value = _tooltipRowsForBar(_crosshairBarIdx!);
+      var rows = _tooltipRowsForBar(_crosshairBarIdx!);
+      // 安卓横向停靠面板（tapFlashEnabled + 停靠）：第三方数据源没数据时补占位横线，
+      // 让「百度/东财/两融/龙虎榜/TV」这些类别始终占一块。
+      // 桌面/悬浮面板 tapFlashEnabled=false，不受影响。
+      if (widget.tapFlashEnabled && widget.dockTooltipPanel) {
+        rows = _withEmptySourcePlaceholders(rows, _crosshairBarIdx!);
+      }
+      b.rows.value = rows;
     }
+  }
+
+  /// 为没有生成任何行的第三方数据源补一条「类别: 【—】」占位行。
+  /// 用 label 前缀判断该类别在 [rows] 里是否已有真实数据行：
+  /// - 百度价位/全部 label 形如「百度xxx」；东财「东财xxx」；两融「两融xxx」
+  /// - 龙虎榜「龙虎榜」；TradingView 技术评级「TV评级」
+  /// 只要该类别一个真实行都没有，就插入一条占位，value 用 boxNum(null)=【—】。
+  List<CrosshairTooltipRow> _withEmptySourcePlaceholders(
+    List<CrosshairTooltipRow> rows,
+    int barIdx,
+  ) {
+    final hasLabel = <String, bool>{
+      '百度': false,
+      '东财': false,
+      '两融': false,
+      '龙虎榜': false,
+      'TV': false, // TradingView 技术评级，label 前缀形如「TV评级」
+    };
+    for (final r in rows) {
+      if (r.isSeparator || r.isStar) continue;
+      for (final k in hasLabel.keys.toList()) {
+        if (r.label.startsWith(k)) hasLabel[k] = true;
+      }
+    }
+    // 各类别的数据源是否加载（没加载必然没数据；加载了也可能当前根没匹配到值）。
+    // 这里统一以「rows 里有没有该类别的真实行」为准：没有就占位。
+    final placeholders = <CrosshairTooltipRow>[];
+    for (final k in hasLabel.keys) {
+      if (hasLabel[k] == false) {
+        placeholders.add(CrosshairTooltipRow.kv(k, CrosshairTooltipRow.boxNum(null)));
+      }
+    }
+    if (placeholders.isEmpty) return rows;
+    return [
+      ...rows,
+      const CrosshairTooltipRow.starSeparator(),
+      ...placeholders,
+    ];
   }
 
   // ───────────────────────── 层级分窗联动 ─────────────────────────
@@ -2026,6 +2071,14 @@ class _KlineChartState extends State<KlineChart> {
     if (_crosshairWheelFreeze) return;
     final ctrl = HardwareKeyboard.instance.isControlPressed;
     if (!ctrl) {
+      // 联动里仍有冻结点（来自其它窗的轮盘向后移动 / Ctrl 冻结）：
+      // 这是跨窗读历史态，不能因为本窗没按 Ctrl 就当成「本窗 Ctrl 冻结」清掉。
+      // 否则：K0 轮盘向后移动冻结后，点进 K1 跟线时会在这里解冻并广播
+      // dataFrozen=false，把全局冻结抹掉——表现为「切到 K1 后向后移动失效、
+      // 看不到 K1 层级在冻结时点的十字信息」。桌面靠鼠标渐进 hover 恰好
+      // 先以非主窗身份同步了冻结才接手，安卓 tap 瞬间接手则踩中此坑。
+      final s5 = widget.sync;
+      if (s5 != null && s5.crosshairDataFrozen) return;
       if (_crosshairFrozen) _endCrosshairFreeze(rebuild: rebuild);
       return;
     }
