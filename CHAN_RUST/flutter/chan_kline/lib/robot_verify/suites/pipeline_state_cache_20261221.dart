@@ -120,6 +120,14 @@ Object _bundleSignature(KlineCombineBundle bundle) => {
       .toList(),
 };
 
+Future<bool> _waitForCacheFile(File file) async {
+  for (var attempt = 0; attempt < 80; attempt++) {
+    if (file.existsSync() && file.lengthSync() > 0) return true;
+    await Future<void>.delayed(const Duration(milliseconds: 25));
+  }
+  return false;
+}
+
 Future<RobotVerifyPhase> runPipelineStateCache20261221InProcess({
   required String klineRoot,
 }) async {
@@ -139,6 +147,7 @@ Future<RobotVerifyPhase> runPipelineStateCache20261221InProcess({
   final temp = await Directory.systemTemp.createTemp('pipeline_cache_verify_');
   ChanPipelineSession? first;
   ChanPipelineSession? restored;
+  ChanPipelineSession? historical;
   try {
     final store = PipelineStateCacheStore.forDataset(
       dataRoot: temp.path,
@@ -160,11 +169,18 @@ Future<RobotVerifyPhase> runPipelineStateCache20261221InProcess({
       bridge: bridge,
     );
     first.syncTo(bars, visibleCount: 2);
-    final savedLen = bridge.pipelineSaveCache(
+    final saveQueued = bridge.pipelineSaveCacheAsync(
       first.handle,
       path: store.pathForLength(2),
       dataKey: store.dataKey,
+      expectedLen: 2,
     );
+    final asyncWriteFinished =
+        saveQueued && await _waitForCacheFile(File(store.pathForLength(2)));
+    check('cache_save_runs_on_bounded_native_worker', asyncWriteFinished, {
+      'queued': saveQueued,
+      'fileExists': File(store.pathForLength(2)).existsSync(),
+    });
     first.dispose();
     first = null;
 
@@ -190,7 +206,7 @@ Future<RobotVerifyPhase> runPipelineStateCache20261221InProcess({
       'lastFeatureIdx': restoredPrefix.barFeatures.isEmpty
           ? null
           : restoredPrefix.barFeatures.last.idx,
-      'savedLen': savedLen,
+      'savedLen': asyncWriteFinished ? 2 : 0,
     });
 
     final asOf = restored.syncTo(bars, visibleCount: 3);
@@ -226,11 +242,35 @@ Future<RobotVerifyPhase> runPipelineStateCache20261221InProcess({
       'restoredLevels': resumed.levels.length,
       'fullLevels': full.levels.length,
     });
+
+    final primaryBeforeAsOf = _bundleSignature(restored.cachedBundle);
+    historical = ChanPipelineSession.create(
+      truncationCheck: true,
+      earlyDynamicUnit: true,
+      preFirstHighHigh: true,
+      cacheStore: store,
+      datasetLength: bars.length,
+      bridge: bridge,
+    );
+    final historicalBundle = historical.bundleAtAsOf(bars, bars[2].idx);
+    final independentAsOf =
+        historicalBundle != null &&
+        historical.len == 3 &&
+        restored.len == bars.length &&
+        jsonEncode(_bundleSignature(restored.cachedBundle)) ==
+            jsonEncode(primaryBeforeAsOf);
+    check('historical_asof_does_not_rewind_primary_session', independentAsOf, {
+      'primaryLen': restored.len,
+      'historicalLen': historical.len,
+      'historicalLastIdx': historicalBundle?.barFeatures.last.idx,
+    });
   } catch (e) {
     check('pipeline_cache_inprocess_exception', false, {'error': '$e'});
   } finally {
     first?.dispose();
     restored?.dispose();
+    historical?.dispose();
+    await Future<void>.delayed(const Duration(milliseconds: 250));
     try {
       await temp.delete(recursive: true);
     } catch (_) {}

@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::ffi::{c_char, CStr, CString};
 use std::ptr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use chan_data::{
@@ -55,7 +56,7 @@ fn cstr_to_str<'a>(ptr: *const c_char) -> Option<&'a str> {
 
 /// 动态库协议号：必须与 Flutter `kChanFfiAbiVersion` 相同。
 /// 改管道 JSON / 冻结语义时两边一起加一，禁止静默混用旧库。
-pub const CHAN_FFI_ABI_VERSION: u32 = 7; // 2026-12-21：新增缠论流水线持久缓存接口
+pub const CHAN_FFI_ABI_VERSION: u32 = 8; // 2026-12-21：新增异步缠论缓存写盘
 
 /// 返回协议号（裸 u32，不走 JSON）。缺此符号=旧库，界面应停机。
 #[no_mangle]
@@ -471,6 +472,19 @@ fn pipeline_registry() -> &'static Mutex<PipelineRegistry> {
     })
 }
 
+fn pipeline_cache_save_busy() -> &'static AtomicBool {
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    &BUSY
+}
+
+struct PipelineCacheSaveBusyGuard;
+
+impl Drop for PipelineCacheSaveBusyGuard {
+    fn drop(&mut self) {
+        pipeline_cache_save_busy().store(false, Ordering::Release);
+    }
+}
+
 fn parse_pipeline_opt(raw: &str) -> Result<PipelineOptions, String> {
     if raw.trim().is_empty() || raw.trim() == "{}" {
         return Ok(PipelineOptions::default());
@@ -594,6 +608,84 @@ pub extern "C" fn chan_pipeline_save_cache(
         len: usize,
     }
     to_json_ok(Out { len: state.len() })
+}
+
+/// 快照复制后在原生 worker 上完成 JSON、gzip 和磁盘写入。
+/// 入参 `{ path, data_key, expected_len }`；同一时间最多运行一个写盘任务。
+#[no_mangle]
+pub extern "C" fn chan_pipeline_save_cache_async(
+    handle: u64,
+    cache_json: *const c_char,
+) -> *mut c_char {
+    #[derive(Deserialize)]
+    struct Req {
+        path: String,
+        data_key: String,
+        expected_len: usize,
+    }
+    #[derive(Serialize)]
+    struct Out {
+        queued: bool,
+        len: usize,
+    }
+
+    let Some(raw) = cstr_to_str(cache_json) else {
+        return to_json_err("pipeline cache 参数不能为空");
+    };
+    let req = match serde_json::from_str::<Req>(raw) {
+        Ok(v) => v,
+        Err(e) => return to_json_err(&format!("pipeline async cache 参数解析失败: {e}")),
+    };
+    if req.data_key.is_empty() || req.expected_len == 0 {
+        return to_json_err("pipeline async cache data_key / expected_len 无效");
+    }
+    if pipeline_cache_save_busy()
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return to_json_ok(Out {
+            queued: false,
+            len: req.expected_len,
+        });
+    }
+
+    let snapshot = {
+        let reg = match pipeline_registry().lock() {
+            Ok(g) => g,
+            Err(_) => {
+                pipeline_cache_save_busy().store(false, Ordering::Release);
+                return to_json_err("pipeline registry lock poisoned");
+            }
+        };
+        let Some(state) = reg.map.get(&handle) else {
+            pipeline_cache_save_busy().store(false, Ordering::Release);
+            return to_json_err(&format!("invalid pipeline handle: {handle}"));
+        };
+        if state.len() != req.expected_len {
+            pipeline_cache_save_busy().store(false, Ordering::Release);
+            return to_json_err(&format!(
+                "pipeline cache expected len {}, got {}",
+                req.expected_len,
+                state.len()
+            ));
+        }
+        state.clone()
+    };
+
+    let path = std::path::PathBuf::from(req.path);
+    let data_key = req.data_key;
+    let len = snapshot.len();
+    let spawn = std::thread::Builder::new()
+        .name("chan-pipeline-cache-save".into())
+        .spawn(move || {
+            let _busy = PipelineCacheSaveBusyGuard;
+            let _ = snapshot.save_cache_file(&path, &data_key);
+        });
+    if let Err(e) = spawn {
+        pipeline_cache_save_busy().store(false, Ordering::Release);
+        return to_json_err(&format!("pipeline cache worker 启动失败: {e}"));
+    }
+    to_json_ok(Out { queued: true, len })
 }
 
 /// 只恢复不超过 max_len 的同数据、同参数、同缓存版本检查点。

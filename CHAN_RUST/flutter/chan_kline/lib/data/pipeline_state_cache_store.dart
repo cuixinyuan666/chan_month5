@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:crypto/crypto.dart';
 
@@ -12,11 +14,16 @@ import '../models/kline_bar.dart';
 /// contain a PipelineState that ends at the filename's bar count; callers must
 /// choose a checkpoint at or before the requested as-of count.
 class PipelineStateCacheStore {
-  PipelineStateCacheStore._(this.directory, this.dataKey);
+  PipelineStateCacheStore._(this.rootDirectory, this.directory, this.dataKey);
 
   static const int formatVersion = 1;
   static const int maxBytesPerDataset = 256 * 1024 * 1024;
+  static const int maxBytesAcrossDatasets = 512 * 1024 * 1024;
+  static const Duration _orphanTempAge = Duration(days: 1);
+  static final Map<String, Timer> _pruneTimers = {};
+  static final Set<String> _pruningRoots = {};
 
+  final Directory rootDirectory;
   final Directory directory;
   final String dataKey;
 
@@ -56,13 +63,22 @@ class PipelineStateCacheStore {
           .toList(growable: false),
     };
     final key = sha256.convert(utf8.encode(jsonEncode(signature))).toString();
-    final path = <String>[
+    final rootPath = <String>[
       dataRoot,
       '.chan_pipeline_cache',
+    ].join(Platform.pathSeparator);
+    final path = <String>[
+      rootPath,
       'v$formatVersion',
       key,
     ].join(Platform.pathSeparator);
-    return PipelineStateCacheStore._(Directory(path), key);
+    final store = PipelineStateCacheStore._(
+      Directory(rootPath),
+      Directory(path),
+      key,
+    );
+    store.schedulePrune();
+    return store;
   }
 
   String pathForLength(int length) =>
@@ -110,38 +126,154 @@ class PipelineStateCacheStore {
     return candidates.map((item) => item.file).toList(growable: false);
   }
 
-  /// Prune only files in this cache directory, keeping the newest state when it
-  /// alone exceeds the per-dataset budget.
-  void prune() {
-    if (!directory.existsSync()) return;
-    final files = <({File file, int size, DateTime modified})>[];
-    try {
-      for (final entity in directory.listSync(followLinks: false)) {
-        if (entity is! File ||
-            !entity.uri.pathSegments.last.startsWith('state_')) {
-          continue;
-        }
-        final stat = entity.statSync();
-        files.add((file: entity, size: stat.size, modified: stat.modified));
+  /// Schedule global cache maintenance outside the UI isolate. The root has a
+  /// total byte budget across data fingerprints, and stale temporary files are
+  /// removed after one day so an interrupted write cannot accumulate forever.
+  void schedulePrune() {
+    final rootPath = rootDirectory.absolute.path;
+    _pruneTimers.remove(rootPath)?.cancel();
+    _pruneTimers[rootPath] = Timer(const Duration(seconds: 2), () async {
+      _pruneTimers.remove(rootPath);
+      if (_pruningRoots.contains(rootPath)) {
+        schedulePrune();
+        return;
       }
-      files.sort((a, b) => a.modified.compareTo(b.modified));
-      var total = files.fold<int>(0, (sum, item) => sum + item.size);
-      while (total > maxBytesPerDataset && files.length > 1) {
-        final oldest = files.removeAt(0);
-        oldest.file.deleteSync();
-        total -= oldest.size;
+      _pruningRoots.add(rootPath);
+      try {
+        await Isolate.run(
+          () => _prunePipelineCacheRoot(
+            rootPath,
+            maxBytesPerDataset,
+            maxBytesAcrossDatasets,
+            formatVersion,
+            _orphanTempAge.inMilliseconds,
+          ),
+        );
+      } catch (_) {
+        // Pruning is best effort; cache read/write failures are non-fatal.
+      } finally {
+        _pruningRoots.remove(rootPath);
       }
-    } catch (_) {
-      // A cache failure must never prevent the chart from calculating normally.
-    }
+    });
   }
 
   void remove(File file) {
     try {
-      if (file.absolute.path.startsWith(directory.absolute.path) &&
+      final root = directory.absolute.path;
+      final candidate = file.absolute.path;
+      if ((candidate == root ||
+              candidate.startsWith('$root${Platform.pathSeparator}')) &&
           file.existsSync()) {
         file.deleteSync();
       }
     } catch (_) {}
   }
+}
+
+void _prunePipelineCacheRoot(
+  String rootPath,
+  int perDatasetLimit,
+  int globalLimit,
+  int currentVersion,
+  int orphanTempAgeMs,
+) {
+  final root = Directory(rootPath);
+  if (!root.existsSync()) return;
+  final now = DateTime.now();
+
+  // Old format directories can no longer be restored; remove only versioned
+  // cache directories directly under this app-owned root.
+  try {
+    for (final entity in root.listSync(followLinks: false)) {
+      if (entity is! Directory) continue;
+      final name = entity.path
+          .split(Platform.pathSeparator)
+          .where((part) => part.isNotEmpty)
+          .last;
+      final match = RegExp(r'^v(\d+)$').firstMatch(name);
+      final version = int.tryParse(match?.group(1) ?? '');
+      if (version != null && version < currentVersion) {
+        entity.deleteSync(recursive: true);
+      }
+    }
+  } catch (_) {}
+
+  final files = <({File file, int size, DateTime modified, String group})>[];
+  try {
+    for (final entity in root.listSync(recursive: true, followLinks: false)) {
+      if (entity is! File) continue;
+      final stat = entity.statSync();
+      final name = entity.uri.pathSegments.last;
+      if (name.contains('.tmp-')) {
+        if (now.difference(stat.modified).inMilliseconds >= orphanTempAgeMs) {
+          try {
+            entity.deleteSync();
+          } catch (_) {}
+        }
+        continue;
+      }
+      if (!RegExp(r'^state_\d+\.json\.gz$').hasMatch(name)) continue;
+      files.add((
+        file: entity,
+        size: stat.size,
+        modified: stat.modified,
+        group: entity.parent.path,
+      ));
+    }
+  } catch (_) {
+    return;
+  }
+
+  final byDataset = <String, List<int>>{};
+  for (var i = 0; i < files.length; i++) {
+    byDataset.putIfAbsent(files[i].group, () => <int>[]).add(i);
+  }
+  final deleted = <String>{};
+  for (final indices in byDataset.values) {
+    indices.sort((a, b) => files[a].modified.compareTo(files[b].modified));
+    var total = indices.fold<int>(0, (sum, i) => sum + files[i].size);
+    while (total > perDatasetLimit && indices.length > 1) {
+      final index = indices.removeAt(0);
+      final entry = files[index];
+      try {
+        entry.file.deleteSync();
+        deleted.add(entry.file.path);
+        total -= entry.size;
+      } catch (_) {}
+    }
+  }
+
+  final remaining = <int>[];
+  for (var i = 0; i < files.length; i++) {
+    if (!deleted.contains(files[i].file.path) && files[i].file.existsSync()) {
+      remaining.add(i);
+    }
+  }
+  remaining.sort((a, b) => files[a].modified.compareTo(files[b].modified));
+  var total = remaining.fold<int>(0, (sum, i) => sum + files[i].size);
+  while (total > globalLimit && remaining.isNotEmpty) {
+    final index = remaining.removeAt(0);
+    final entry = files[index];
+    try {
+      entry.file.deleteSync();
+      total -= entry.size;
+    } catch (_) {}
+  }
+
+  // Remove empty hash/version directories left behind by LRU eviction.
+  try {
+    final dirs =
+        root
+            .listSync(recursive: true, followLinks: false)
+            .whereType<Directory>()
+            .toList()
+          ..sort((a, b) => b.path.length.compareTo(a.path.length));
+    for (final dir in dirs) {
+      try {
+        if (dir.existsSync() && dir.listSync(followLinks: false).isEmpty) {
+          dir.deleteSync();
+        }
+      } catch (_) {}
+    }
+  } catch (_) {}
 }

@@ -111,4 +111,46 @@ void main() {
     expect(store.shouldCheckpoint(26000, 26000), isTrue);
     expect(store.shouldCheckpoint(3, 4), isFalse);
   });
+
+  test('global prune clears old versions and stale temporary files', () async {
+    final temp = await Directory.systemTemp.createTemp(
+      'pipeline_state_cache_prune_',
+    );
+    try {
+      final staleVersion = Directory(
+        '${temp.path}${Platform.pathSeparator}.chan_pipeline_cache'
+        '${Platform.pathSeparator}v0${Platform.pathSeparator}old-key',
+      );
+      await staleVersion.create(recursive: true);
+      final oldVersionFile = File(
+        '${staleVersion.path}${Platform.pathSeparator}state_0000000002.json.gz',
+      );
+      await oldVersionFile.writeAsBytes([1, 2, 3]);
+
+      final store = PipelineStateCacheStore.forDataset(
+        dataRoot: temp.path,
+        code: 'test',
+        period: '1m',
+        bars: [_bar(0, 10)],
+        truncationCheck: true,
+        earlyDynamicUnit: true,
+        preFirstHighHigh: true,
+      );
+      await store.directory.create(recursive: true);
+      final staleTemp = File(
+        '${store.directory.path}${Platform.pathSeparator}'
+        'state_0000000003.json.tmp-old-process',
+      );
+      await staleTemp.writeAsBytes([4, 5, 6]);
+      await staleTemp.setLastModified(
+        DateTime.now().subtract(const Duration(days: 2)),
+      );
+
+      await Future<void>.delayed(const Duration(seconds: 3));
+      expect(staleVersion.existsSync(), isFalse);
+      expect(staleTemp.existsSync(), isFalse);
+    } finally {
+      await temp.delete(recursive: true);
+    }
+  });
 }

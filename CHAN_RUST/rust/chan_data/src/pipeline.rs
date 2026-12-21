@@ -580,7 +580,7 @@ struct ProvCache {
 }
 
 /// 单层状态（产出 N 段；输入单元为 N-1 段K线，N=1 时输入 1 分钟 K）
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct LevelState {
     level: i32,
     validity_check: bool,
@@ -1952,7 +1952,7 @@ fn collect_k0_struct_hits(
 /// 持久流水线状态（Phase 1）：跨步复用 LevelState/CombineEngine，逐根 `append`。
 /// 算法与 `run_pipeline` 同构；`run_pipeline` 保留为黄金参考路径（不改其原实现）。
 /// Phase 1 不优化 collect_*/ZS/BS：每步仍按当前前缀重算命中，只消除「每步从头重建引擎」。
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct PipelineState {
     opt: PipelineOptions,
     /// 已喂入 K0（collect/snapshot 需要全前缀）
@@ -2066,7 +2066,15 @@ impl PipelineState {
             fs::create_dir_all(parent)
                 .map_err(|e| format!("pipeline cache 目录创建失败: {e}"))?;
         }
-        let tmp = path.with_extension(format!("tmp-{}-{}", std::process::id(), self.len()));
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let tmp = path.with_extension(format!(
+            "tmp-{}-{}-{nonce}",
+            std::process::id(),
+            self.len()
+        ));
         fs::write(&tmp, bytes)
             .map_err(|e| format!("pipeline cache 临时文件写入失败: {e}"))?;
         fs::rename(&tmp, path).map_err(|e| {

@@ -306,6 +306,13 @@ class ChanBridge {
           )
           .asFunction();
 
+  late final Pointer<Utf8> Function(int, Pointer<Utf8>)
+  _pipelineSaveCacheAsync = _lib
+      .lookup<NativeFunction<Pointer<Utf8> Function(Uint64, Pointer<Utf8>)>>(
+        'chan_pipeline_save_cache_async',
+      )
+      .asFunction();
+
   late final Pointer<Utf8> Function(int, Pointer<Utf8>) _pipelineRestoreCache =
       _lib
           .lookup<
@@ -667,6 +674,31 @@ class ChanBridge {
     }
   }
 
+  /// Queue an exact state snapshot for native background serialization and I/O.
+  /// Returns false when another bounded cache write is already running.
+  bool pipelineSaveCacheAsync(
+    int handle, {
+    required String path,
+    required String dataKey,
+    required int expectedLen,
+  }) {
+    ensureInitialized();
+    final ptr = _toNative(
+      jsonEncode({
+        'path': path,
+        'data_key': dataKey,
+        'expected_len': expectedLen,
+      }),
+    );
+    try {
+      final data = _decode(_takeJson(_pipelineSaveCacheAsync(handle, ptr)));
+      final map = Map<String, dynamic>.from(data as Map);
+      return map['queued'] as bool? ?? false;
+    } finally {
+      if (ptr != nullptr) calloc.free(ptr);
+    }
+  }
+
   /// Restore only a state ending at or before [maxLen].
   ({bool restored, int len}) pipelineRestoreCache(
     int handle, {
@@ -811,6 +843,7 @@ class ChanPipelineSession {
   int _len = 0;
   bool _alive = true;
   Timer? _cacheSaveTimer;
+  Timer? _cacheRetryTimer;
   int? _pendingCacheSaveLen;
 
   /// 创建会话（Rust 侧 new PipelineState）
@@ -931,7 +964,9 @@ class ChanPipelineSession {
       }
     }
     if (low >= bars.length || bars[low].idx != asOf) return null;
-    return syncTo(bars, visibleCount: low + 1);
+    final targetLen = low + 1;
+    if (_len == 0) _restoreClosestCheckpoint(targetLen);
+    return syncTo(bars, visibleCount: targetLen);
   }
 
   bool _restoreClosestCheckpoint(int maxLen) {
@@ -970,20 +1005,34 @@ class ChanPipelineSession {
     });
   }
 
-  void _writeCacheState(PipelineStateCacheStore store, int len) {
+  void _writeCacheState(
+    PipelineStateCacheStore store,
+    int len, {
+    bool retryIfBusy = true,
+  }) {
     if (!_alive || len <= 0 || _len != len) return;
     try {
-      final savedLen = _bridge.pipelineSaveCache(
+      final queued = _bridge.pipelineSaveCacheAsync(
         handle,
         path: store.pathForLength(len),
         dataKey: store.dataKey,
+        expectedLen: len,
       );
-      if (savedLen == len) {
+      if (queued) {
         _pendingCacheSaveLen = null;
-        store.prune();
+        store.schedulePrune();
+        return;
       }
     } catch (_) {
       // Persistence is an optimization; normal in-memory calculation remains valid.
+      return;
+    }
+    if (retryIfBusy && _alive && _len == len) {
+      _pendingCacheSaveLen = len;
+      _cacheRetryTimer?.cancel();
+      _cacheRetryTimer = Timer(const Duration(milliseconds: 300), () {
+        _writeCacheState(store, len);
+      });
     }
   }
 
@@ -1022,10 +1071,11 @@ class ChanPipelineSession {
   void dispose() {
     if (!_alive) return;
     _cacheSaveTimer?.cancel();
+    _cacheRetryTimer?.cancel();
     final pendingLen = _pendingCacheSaveLen;
     final store = cacheStore;
     if (pendingLen != null && store != null) {
-      _writeCacheState(store, pendingLen);
+      _writeCacheState(store, pendingLen, retryIfBusy: false);
     }
     _alive = false;
     _bridge.pipelineFree(handle);

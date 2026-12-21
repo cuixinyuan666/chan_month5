@@ -461,6 +461,13 @@ class _KlineHomePageState extends State<KlineHomePage>
   int _pipelineSessionSourceLength = -1;
   String? _pipelineSessionCode;
   String? _pipelineSessionPeriod;
+  /// Historical crosshair reads use a separate Rust handle so they cannot rewind
+  /// the session that owns live stepping and the incremental presentation lookup.
+  ChanPipelineSession? _asOfPipelineSession;
+  List<KlineBar>? _asOfPipelineSourceBars;
+  int _asOfPipelineSourceLength = -1;
+  String? _asOfPipelineCode;
+  String? _asOfPipelinePeriod;
   /// 工作区全屏前的窗口矩形（还原用）
   Rect? _preWorkAreaBounds;
   DateTime _beginDate = _standardBeginDate;
@@ -3216,6 +3223,12 @@ class _KlineHomePageState extends State<KlineHomePage>
     _pipelineSessionSourceLength = -1;
     _pipelineSessionCode = null;
     _pipelineSessionPeriod = null;
+    _asOfPipelineSession?.dispose();
+    _asOfPipelineSession = null;
+    _asOfPipelineSourceBars = null;
+    _asOfPipelineSourceLength = -1;
+    _asOfPipelineCode = null;
+    _asOfPipelinePeriod = null;
   }
 
   /// 清空会话冻结历史：回首 K / 从 0 重跑走完前必须清，避免重复 merge 崩溃。
@@ -3237,18 +3250,7 @@ class _KlineHomePageState extends State<KlineHomePage>
         _pipelineSession!.preFirstHighHigh !=
             (_preFirstFractalMode == PreFirstFractalMode.highHigh)) {
       _disposePipelineSession();
-      final cacheStore = _dataRoot.isEmpty || (_selectedCode ?? '').isEmpty
-          ? null
-          : PipelineStateCacheStore.forDataset(
-              dataRoot: _dataRoot,
-              code: _selectedCode!,
-              period: _period,
-              bars: sourceBars,
-              truncationCheck: _truncationCheck,
-              earlyDynamicUnit: _earlyDynamicUnit,
-              preFirstHighHigh:
-                  _preFirstFractalMode == PreFirstFractalMode.highHigh,
-            );
+      final cacheStore = _pipelineCacheStoreFor(sourceBars);
       _pipelineSession = ChanPipelineSession.create(
         truncationCheck: _truncationCheck,
         earlyDynamicUnit: _earlyDynamicUnit,
@@ -3267,8 +3269,66 @@ class _KlineHomePageState extends State<KlineHomePage>
     return _pipelineSession!.syncTo(visible);
   }
 
-  KlineCombineBundle? _bundleForSessionAsOf(int asOf) =>
-      _pipelineSession?.bundleAtAsOf(_allBars, asOf);
+  PipelineStateCacheStore? _pipelineCacheStoreFor(List<KlineBar> bars) {
+    if (_dataRoot.isEmpty || (_selectedCode ?? '').isEmpty) return null;
+    return PipelineStateCacheStore.forDataset(
+      dataRoot: _dataRoot,
+      code: _selectedCode!,
+      period: _period,
+      bars: bars,
+      truncationCheck: _truncationCheck,
+      earlyDynamicUnit: _earlyDynamicUnit,
+      preFirstHighHigh: _preFirstFractalMode == PreFirstFractalMode.highHigh,
+    );
+  }
+
+  PipelineStateCacheStore? _cacheStoreForAsOf(List<KlineBar> bars) {
+    final primary = _pipelineSession;
+    if (primary != null &&
+        primary.isAlive &&
+        identical(_pipelineSessionSourceBars, bars) &&
+        _pipelineSessionSourceLength == bars.length &&
+        _pipelineSessionCode == _selectedCode &&
+        _pipelineSessionPeriod == _period &&
+        primary.truncationCheck == _truncationCheck &&
+        primary.earlyDynamicUnit == _earlyDynamicUnit &&
+        primary.preFirstHighHigh ==
+            (_preFirstFractalMode == PreFirstFractalMode.highHigh)) {
+      return primary.cacheStore;
+    }
+    return _pipelineCacheStoreFor(bars);
+  }
+
+  KlineCombineBundle? _bundleForSessionAsOf(int asOf) {
+    if (_allBars.isEmpty) return null;
+    final sourceBars = _allBars;
+    if (_asOfPipelineSession == null ||
+        !_asOfPipelineSession!.isAlive ||
+        !identical(_asOfPipelineSourceBars, sourceBars) ||
+        _asOfPipelineSourceLength != sourceBars.length ||
+        _asOfPipelineCode != _selectedCode ||
+        _asOfPipelinePeriod != _period ||
+        _asOfPipelineSession!.truncationCheck != _truncationCheck ||
+        _asOfPipelineSession!.earlyDynamicUnit != _earlyDynamicUnit ||
+        _asOfPipelineSession!.preFirstHighHigh !=
+            (_preFirstFractalMode == PreFirstFractalMode.highHigh)) {
+      _asOfPipelineSession?.dispose();
+      _asOfPipelineSession = ChanPipelineSession.create(
+        truncationCheck: _truncationCheck,
+        earlyDynamicUnit: _earlyDynamicUnit,
+        preFirstHighHigh:
+            _preFirstFractalMode == PreFirstFractalMode.highHigh,
+        cacheStore: _cacheStoreForAsOf(sourceBars),
+        datasetLength: sourceBars.length,
+        bridge: _bridge,
+      );
+      _asOfPipelineSourceBars = sourceBars;
+      _asOfPipelineSourceLength = sourceBars.length;
+      _asOfPipelineCode = _selectedCode;
+      _asOfPipelinePeriod = _period;
+    }
+    return _asOfPipelineSession!.bundleAtAsOf(sourceBars, asOf);
+  }
 
   /// 把当前步 History + Math 冻仓打进增量 Lookup（Painter 只消费这份）。
   void _syncPresentationLookup(List<KlineBar> bars, KlineCombineBundle bundle) {
