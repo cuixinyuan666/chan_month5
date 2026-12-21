@@ -21,6 +21,7 @@ import 'suites/indicator_search_opt_20260930.dart';
 import 'suites/jiyou_keypoint_20261001.dart';
 import 'suites/kn_lines_20261203.dart';
 import 'suites/kline_cache_20261216.dart';
+import 'suites/pipeline_state_cache_20261221.dart';
 import 'suites/k1_candle_gate_20261216.dart';
 import 'suites/k0_box_edge_fx_20261217.dart';
 import 'suites/open_tip_latest_frame_20261216.dart';
@@ -76,6 +77,11 @@ Future<List<RobotVerifyPhase>> runRobotVerifySuitePhases({
       );
     case kKlineCache20261216SuiteId:
       return runKlineCache20261216Phases(
+        klineRoot: klineRoot,
+        skipFlutterTest: skipFlutterTest,
+      );
+    case kPipelineStateCache20261221SuiteId:
+      return runPipelineStateCache20261221Phases(
         klineRoot: klineRoot,
         skipFlutterTest: skipFlutterTest,
       );

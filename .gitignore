@@ -82,6 +82,10 @@ CHAN_RUST/a_Data/.tdx_protocol_cache/
 a_Data/.default_quote.json
 CHAN_RUST/a_Data/.default_quote.json
 
+# 派生缠论流水线状态缓存（按完整 K 线数据、参数和逻辑版本隔离，可自动重算）
+a_Data/.chan_pipeline_cache/
+CHAN_RUST/a_Data/.chan_pipeline_cache/
+
 # K 线 CSV 缓存副本：2026-12-16 起由 APP 加载成功后写入本仓库目录（不自动 commit/push），
 # 随下次正常 commit + push 一起上传；其它机器 pull 后加载时直接读这份本地缓存。
 # 注意：这些文件会进公开仓库；不要往里放私有数据（test 自定义编辑内容已确认接受）。

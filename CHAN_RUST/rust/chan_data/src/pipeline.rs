@@ -11,8 +11,14 @@
 //! 进行中单元仍可只读探测上层合并态，但仅用于十字线/展示快照，不触发 `on_confirm`。
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::fs;
+use std::io::{Read, Write};
+use std::path::Path;
 use std::sync::Arc;
 
+use flate2::read::GzDecoder;
+use flate2::write::GzEncoder;
+use flate2::Compression;
 use serde::{Deserialize, Serialize};
 
 use crate::combine::{K0ConfirmSignal, KlineCombineFrame};
@@ -27,7 +33,7 @@ use crate::zs::{ZSConfig, ZSFrame, ZSIncEngine};
 
 
 /// 流水线选项
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PipelineOptions {
     /// 有效性校验开关：顶极值 > 底极值（最低限度；关闭则任意异向分型即配对）
     pub validity_check: bool,
@@ -182,7 +188,9 @@ pub struct LevelSnap {
     pub seed_box_x1: i32,
     pub seed_box_x2: i32,
     /// 种子框极值（high/low）
+    #[serde(with = "json_float")]
     pub seed_box_high: f64,
+    #[serde(with = "json_float")]
     pub seed_box_low: f64,
     /// 种子框分型方向（首个真实分型反向推断；UNKNOWN=未定）
     pub seed_fx: String,
@@ -196,6 +204,70 @@ pub struct LevelSnap {
     /// +1/-1=首分型前末组 hn,ln 相对种子 sit1/sit2；含/重叠为 0
     #[serde(default)]
     pub seed_leave_dir: i32,
+}
+
+/// serde_json maps non-finite floats to null, which cannot be deserialized into f64.
+/// LevelSnap uses NaN only as the absent seed-box marker; keep that marker losslessly.
+mod json_float {
+    use serde::de::{Error, Visitor};
+    use serde::{Deserializer, Serializer};
+    use std::fmt;
+
+    pub fn serialize<S>(value: &f64, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        if value.is_finite() {
+            serializer.serialize_f64(*value)
+        } else if value.is_nan() {
+            serializer.serialize_str("NaN")
+        } else if value.is_sign_positive() {
+            serializer.serialize_str("Infinity")
+        } else {
+            serializer.serialize_str("-Infinity")
+        }
+    }
+
+    pub fn deserialize<'de, D>(deserializer: D) -> Result<f64, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct FloatVisitor;
+
+        impl<'de> Visitor<'de> for FloatVisitor {
+            type Value = f64;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a number or a non-finite float marker")
+            }
+
+            fn visit_f64<E>(self, value: f64) -> Result<Self::Value, E> {
+                Ok(value)
+            }
+
+            fn visit_i64<E>(self, value: i64) -> Result<Self::Value, E> {
+                Ok(value as f64)
+            }
+
+            fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E> {
+                Ok(value as f64)
+            }
+
+            fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
+            where
+                E: Error,
+            {
+                match value {
+                    "NaN" => Ok(f64::NAN),
+                    "Infinity" => Ok(f64::INFINITY),
+                    "-Infinity" => Ok(f64::NEG_INFINITY),
+                    _ => Err(E::custom(format!("unknown float marker {value}"))),
+                }
+            }
+        }
+
+        deserializer.deserialize_any(FloatVisitor)
+    }
 }
 
 fn neg_one() -> i32 {
@@ -293,7 +365,7 @@ fn default_policy_seed() -> String {
 }
 
 /// K线合并逐步快照（兼容 merge_* / combine_* 字段）
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BarCombineSnap {
     pub inner_seq: i32,
     pub count: i32,
@@ -305,7 +377,7 @@ pub struct BarCombineSnap {
 }
 
 /// K1连线逐K兼容行
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
 pub struct BarSegRow {
     pub building_dir: i32,
     pub first_dir: i32,
@@ -483,7 +555,7 @@ fn make_unit_bar(
 }
 
 /// 最近已用端点分型（锚定配对基准）
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Anchor {
     fx: FxKind,
     confirm_x: i32,
@@ -498,7 +570,7 @@ struct Anchor {
 }
 
 /// 进行中单元区间极值缓存（anchor 极点 → 当步K，增量吸收）
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct ProvCache {
     x1: usize,
     last_x: usize,
@@ -508,6 +580,7 @@ struct ProvCache {
 }
 
 /// 单层状态（产出 N 段；输入单元为 N-1 段K线，N=1 时输入 1 分钟 K）
+#[derive(Serialize, Deserialize)]
 struct LevelState {
     level: i32,
     validity_check: bool,
@@ -1763,7 +1836,7 @@ fn k0_bars_to_segments(bars: &[KlineBar]) -> Vec<LevelSegment> {
 }
 
 /// K0 中枢/BS 帧（未钉 discovery x；与黄金 `build_k0_zs_and_bs1` 同构，供 bundle 复用）
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub(crate) struct K0ZsBsFrames {
     pub zs: Vec<ZSFrame>,
     pub buy1: Vec<crate::buy1::Buy1Frame>,
@@ -1879,6 +1952,7 @@ fn collect_k0_struct_hits(
 /// 持久流水线状态（Phase 1）：跨步复用 LevelState/CombineEngine，逐根 `append`。
 /// 算法与 `run_pipeline` 同构；`run_pipeline` 保留为黄金参考路径（不改其原实现）。
 /// Phase 1 不优化 collect_*/ZS/BS：每步仍按当前前缀重算命中，只消除「每步从头重建引擎」。
+#[derive(Serialize, Deserialize)]
 pub struct PipelineState {
     opt: PipelineOptions,
     /// 已喂入 K0（collect/snapshot 需要全前缀）
@@ -1897,6 +1971,26 @@ pub struct PipelineState {
     k0_frozen_sell1_x: HashMap<i64, i32>,
     /// K0 BSP verdict 终态冻结
     k0_verdict_store: HashMap<String, crate::bs_eval::BsVerdictFrame>,
+}
+
+/// Persistent state format. Bump when a structural rule, cached state layout, or
+/// option interpretation changes so older logical results can never be restored.
+pub const PIPELINE_STATE_CACHE_VERSION: u32 = 1;
+
+#[derive(Serialize, Deserialize)]
+struct PipelineStateCacheEnvelope {
+    version: u32,
+    data_key: String,
+    options_signature: String,
+    state: PipelineState,
+}
+
+#[derive(Serialize)]
+struct PipelineStateCacheEnvelopeRef<'a> {
+    version: u32,
+    data_key: &'a str,
+    options_signature: String,
+    state: &'a PipelineState,
 }
 
 impl PipelineState {
@@ -1935,6 +2029,88 @@ impl PipelineState {
     /// 已喂入 K0 前缀（只读）
     pub fn bars(&self) -> &[KlineBar] {
         &self.bars
+    }
+
+    fn options_signature(&self) -> Result<String, String> {
+        serde_json::to_string(&self.opt).map_err(|e| format!("选项签名失败: {e}"))
+    }
+
+    /// Save this exact as-of prefix to an app-owned compressed cache file.
+    pub fn save_cache_file(&self, path: &Path, data_key: &str) -> Result<(), String> {
+        if data_key.is_empty() {
+            return Err("pipeline cache data_key 不能为空".into());
+        }
+        if self.bar_level_snaps.len() != self.bars.len()
+            || self.bar_k_snaps.len() != self.bars.len()
+            || self.bar_seg_rows.len() != self.bars.len()
+            || self.bar_struct_hits.len() != self.bars.len()
+        {
+            return Err("pipeline cache 状态长度不一致".into());
+        }
+        let envelope = PipelineStateCacheEnvelopeRef {
+            version: PIPELINE_STATE_CACHE_VERSION,
+            data_key,
+            options_signature: self.options_signature()?,
+            state: self,
+        };
+        let json = serde_json::to_vec(&envelope)
+            .map_err(|e| format!("pipeline cache JSON 编码失败: {e}"))?;
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+        encoder
+            .write_all(&json)
+            .map_err(|e| format!("pipeline cache 压缩失败: {e}"))?;
+        let bytes = encoder
+            .finish()
+            .map_err(|e| format!("pipeline cache 压缩结束失败: {e}"))?;
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("pipeline cache 目录创建失败: {e}"))?;
+        }
+        let tmp = path.with_extension(format!("tmp-{}-{}", std::process::id(), self.len()));
+        fs::write(&tmp, bytes)
+            .map_err(|e| format!("pipeline cache 临时文件写入失败: {e}"))?;
+        fs::rename(&tmp, path).map_err(|e| {
+            let _ = fs::remove_file(&tmp);
+            format!("pipeline cache 文件替换失败: {e}")
+        })?;
+        Ok(())
+    }
+
+    /// Load only when format version, full dataset identity, and all options match.
+    pub fn load_cache_file(
+        path: &Path,
+        data_key: &str,
+        opt: &PipelineOptions,
+    ) -> Result<Option<Self>, String> {
+        if data_key.is_empty() || !path.is_file() {
+            return Ok(None);
+        }
+        let file = fs::File::open(path).map_err(|e| format!("pipeline cache 打开失败: {e}"))?;
+        let mut decoder = GzDecoder::new(file);
+        let mut json = Vec::new();
+        decoder
+            .read_to_end(&mut json)
+            .map_err(|e| format!("pipeline cache 解压失败: {e}"))?;
+        let envelope: PipelineStateCacheEnvelope = serde_json::from_slice(&json)
+            .map_err(|e| format!("pipeline cache JSON 解析失败: {e}"))?;
+        let expected_options = serde_json::to_string(opt)
+            .map_err(|e| format!("pipeline cache 选项签名失败: {e}"))?;
+        if envelope.version != PIPELINE_STATE_CACHE_VERSION
+            || envelope.data_key != data_key
+            || envelope.options_signature != expected_options
+        {
+            return Ok(None);
+        }
+        let state = envelope.state;
+        if state.options_signature()? != expected_options
+            || state.bar_level_snaps.len() != state.bars.len()
+            || state.bar_k_snaps.len() != state.bars.len()
+            || state.bar_seg_rows.len() != state.bars.len()
+            || state.bar_struct_hits.len() != state.bars.len()
+        {
+            return Ok(None);
+        }
+        Ok(Some(state))
     }
 
     /// 清空已喂入 K，保留选项（reset + replay 用）
@@ -2290,6 +2466,48 @@ mod tests {
                 metrics: serde_json::Map::new(),
             })
             .collect()
+    }
+
+    #[test]
+    fn persistent_state_cache_restores_only_matching_prefix_and_options() {
+        let bars = test4_bars();
+        let opt = PipelineOptions::default();
+        let mut original = PipelineState::new(opt.clone());
+        for bar in &bars[..2] {
+            original.append(bar.clone());
+        }
+        let temp = tempfile::tempdir().expect("temp cache directory");
+        let path = temp.path().join("prefix.json.gz");
+        original
+            .save_cache_file(&path, "dataset-test")
+            .expect("save prefix state");
+
+        let mut restored = PipelineState::load_cache_file(&path, "dataset-test", &opt)
+            .expect("read prefix state")
+            .expect("matching cache hit");
+        assert_eq!(restored.len(), 2, "cache must end at the saved prefix");
+        assert_eq!(restored.bars().last().map(|b| b.idx), Some(1));
+        assert!(PipelineState::load_cache_file(&path, "other-dataset", &opt)
+            .expect("mismatched key is a miss")
+            .is_none());
+        let changed_opt = PipelineOptions {
+            truncation_check: false,
+            ..opt.clone()
+        };
+        assert!(PipelineState::load_cache_file(&path, "dataset-test", &changed_opt)
+            .expect("mismatched options are a miss")
+            .is_none());
+
+        for bar in &bars[2..] {
+            restored.append(bar.clone());
+        }
+        let expected = crate::combine::build_kline_combine_bundle_with(&bars, &opt);
+        let actual = crate::combine::build_kline_combine_bundle_from_state(&mut restored);
+        assert_eq!(
+            serde_json::to_value(actual).expect("serialize resumed bundle"),
+            serde_json::to_value(expected).expect("serialize full bundle"),
+            "restored pipeline plus future-free suffix must equal full-prefix calculation",
+        );
     }
 
     fn ohlc(u: &LevelUnitBar) -> (i32, i32, f64, f64, f64, f64) {

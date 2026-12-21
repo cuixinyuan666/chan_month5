@@ -135,6 +135,11 @@ const Map<String, RobotVerifySuiteMeta> kRobotVerifySuiteMetas = {
     id: 'subwindow_step_candle_20261218',
     continuousStepFreeze: false,
   ),
+  // 2026-12-21 缠论流水线状态持久缓存 + as-of 检查点恢复（全层前缀对拍）。
+  'pipeline_state_cache_20261221': RobotVerifySuiteMeta(
+    id: 'pipeline_state_cache_20261221',
+    continuousStepFreeze: false,
+  ),
 };
 
 RobotVerifySuiteMeta? metaForSuite(String suiteId) =>

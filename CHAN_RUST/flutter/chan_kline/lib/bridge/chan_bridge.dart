@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
@@ -11,6 +12,7 @@ import '../models/pipeline_delta.dart';
 import '../models/presentation_cache.dart';
 import '../models/tick_quality.dart';
 import '../widgets/kline_chip.dart';
+import '../data/pipeline_state_cache_store.dart';
 import 'chan_ffi_abi.dart';
 
 export 'chan_ffi_abi.dart';
@@ -294,6 +296,24 @@ class ChanBridge {
         'chan_pipeline_free',
       )
       .asFunction();
+
+  late final Pointer<Utf8> Function(int, Pointer<Utf8>) _pipelineSaveCache =
+      _lib
+          .lookup<
+              NativeFunction<
+                  Pointer<Utf8> Function(Uint64, Pointer<Utf8>)>>(
+            'chan_pipeline_save_cache',
+          )
+          .asFunction();
+
+  late final Pointer<Utf8> Function(int, Pointer<Utf8>) _pipelineRestoreCache =
+      _lib
+          .lookup<
+              NativeFunction<
+                  Pointer<Utf8> Function(Uint64, Pointer<Utf8>)>>(
+            'chan_pipeline_restore_cache',
+          )
+          .asFunction();
 
   late final Pointer<Utf8> Function(Pointer<Utf8>) _chipProfile = _lib
       .lookup<NativeFunction<Pointer<Utf8> Function(Pointer<Utf8>)>>(
@@ -630,6 +650,46 @@ class ChanBridge {
     return (map['len'] as num).toInt();
   }
 
+  /// Write the current exact prefix to an app-owned compressed cache file.
+  int pipelineSaveCache(
+    int handle, {
+    required String path,
+    required String dataKey,
+  }) {
+    ensureInitialized();
+    final ptr = _toNative(jsonEncode({'path': path, 'data_key': dataKey}));
+    try {
+      final data = _decode(_takeJson(_pipelineSaveCache(handle, ptr)));
+      final map = Map<String, dynamic>.from(data as Map);
+      return (map['len'] as num?)?.toInt() ?? 0;
+    } finally {
+      if (ptr != nullptr) calloc.free(ptr);
+    }
+  }
+
+  /// Restore only a state ending at or before [maxLen].
+  ({bool restored, int len}) pipelineRestoreCache(
+    int handle, {
+    required String path,
+    required String dataKey,
+    required int maxLen,
+  }) {
+    ensureInitialized();
+    final ptr = _toNative(
+      jsonEncode({'path': path, 'data_key': dataKey, 'max_len': maxLen}),
+    );
+    try {
+      final data = _decode(_takeJson(_pipelineRestoreCache(handle, ptr)));
+      final map = Map<String, dynamic>.from(data as Map);
+      return (
+        restored: map['restored'] as bool? ?? false,
+        len: (map['len'] as num?)?.toInt() ?? 0,
+      );
+    } finally {
+      if (ptr != nullptr) calloc.free(ptr);
+    }
+  }
+
   void pipelineFree(int handle) {
     ensureInitialized();
     try {
@@ -729,6 +789,8 @@ class ChanPipelineSession {
     this.earlyDynamicUnit, {
     this.preFirstHighHigh = true,
     this.preferDelta = true,
+    this.cacheStore,
+    this.datasetLength = 0,
   });
 
   final ChanBridge _bridge;
@@ -740,12 +802,16 @@ class ChanPipelineSession {
 
   /// false=全程 Full Snapshot（对照路径）；true=首包 Full + 后续 Delta。
   final bool preferDelta;
+  final PipelineStateCacheStore? cacheStore;
+  final int datasetLength;
   /// 走完循环可跳过 k1 分析等纯展示表；冻段/合并框仍解析（比例/节奏与单步同口径）。
   /// 末根关掉，补齐 k1 展示字段。
   bool slimDeltaStructure = false;
   final PresentationCache cache = PresentationCache();
   int _len = 0;
   bool _alive = true;
+  Timer? _cacheSaveTimer;
+  int? _pendingCacheSaveLen;
 
   /// 创建会话（Rust 侧 new PipelineState）
   factory ChanPipelineSession.create({
@@ -753,6 +819,9 @@ class ChanPipelineSession {
     bool earlyDynamicUnit = true,
     bool preFirstHighHigh = true,
     bool preferDelta = true,
+    PipelineStateCacheStore? cacheStore,
+    int datasetLength = 0,
+    int initialMaxLen = 0,
     ChanBridge? bridge,
   }) {
     final b = bridge ?? ChanBridge.instance;
@@ -761,14 +830,37 @@ class ChanPipelineSession {
       earlyDynamicUnit: earlyDynamicUnit,
       preFirstHighHigh: preFirstHighHigh,
     );
-    return ChanPipelineSession._(
+    final session = ChanPipelineSession._(
       b,
       h,
       truncationCheck,
       earlyDynamicUnit,
       preFirstHighHigh: preFirstHighHigh,
       preferDelta: preferDelta,
+      cacheStore: cacheStore,
+      datasetLength: datasetLength,
     );
+    if (cacheStore != null && initialMaxLen > 0) {
+      for (final file in cacheStore.stateFilesAtMost(initialMaxLen)) {
+        try {
+          final restored = b.pipelineRestoreCache(
+            h,
+            path: file.path,
+            dataKey: cacheStore.dataKey,
+            maxLen: initialMaxLen,
+          );
+          if (restored.restored) {
+            session._len = restored.len;
+            session.cache.seedFromFull(b.pipelineSnapshot(h));
+            break;
+          }
+          cacheStore.remove(file);
+        } catch (_) {
+          cacheStore.remove(file);
+        }
+      }
+    }
+    return session;
   }
 
   int get len => _len;
@@ -782,28 +874,117 @@ class ChanPipelineSession {
   }
 
   /// 同步到可见前缀：短则优先当步仓，无仓才 reset+replay；长则继续 append。
-  KlineCombineBundle syncTo(List<KlineBar> visible) {
+  KlineCombineBundle syncTo(
+    List<KlineBar> visible, {
+    int? visibleCount,
+  }) {
     if (!_alive) {
       throw StateError('PipelineSession 已 dispose');
     }
-    if (visible.isEmpty) {
+    final targetLen = visibleCount ?? visible.length;
+    if (targetLen < 0 || targetLen > visible.length) {
+      throw RangeError.range(targetLen, 0, visible.length, 'visibleCount');
+    }
+    if (targetLen == 0) {
       if (_len > 0) {
         _resetLocal();
       }
       return KlineCombineBundle.empty();
     }
-    if (_len > visible.length) {
-      final asOf = visible.last.idx;
+    if (_len > targetLen) {
+      final asOf = visible[targetLen - 1].idx;
       final snap = cache.snapshotAt(asOf, withBarFeatures: true);
       if (snap != null) {
         return snap;
       }
-      _resetLocal();
+      final restored = _restoreClosestCheckpoint(targetLen);
+      if (!restored) _resetLocal();
     }
-    while (_len < visible.length) {
+    while (_len < targetLen) {
       _appendOne(visible[_len]);
+      final store = cacheStore;
+      if (store != null &&
+          store.shouldCheckpoint(_len, datasetLength) &&
+          !store.hasStateAtLength(_len)) {
+        _writeCacheState(store, _len);
+      }
+    }
+    final store = cacheStore;
+    if (_len == targetLen && !(store?.hasStateAtLength(_len) ?? false)) {
+      _scheduleCacheSave();
     }
     return cache.bundle;
+  }
+
+  /// Resolve an exact as-of prefix without copying the full bar list. A restored
+  /// checkpoint always ends at or before the target, then only the suffix replays.
+  KlineCombineBundle? bundleAtAsOf(List<KlineBar> bars, int asOf) {
+    if (asOf < 0 || bars.isEmpty) return null;
+    var low = 0;
+    var high = bars.length;
+    while (low < high) {
+      final mid = low + ((high - low) >> 1);
+      if (bars[mid].idx < asOf) {
+        low = mid + 1;
+      } else {
+        high = mid;
+      }
+    }
+    if (low >= bars.length || bars[low].idx != asOf) return null;
+    return syncTo(bars, visibleCount: low + 1);
+  }
+
+  bool _restoreClosestCheckpoint(int maxLen) {
+    final store = cacheStore;
+    if (store == null) return false;
+    for (final file in store.stateFilesAtMost(maxLen)) {
+      try {
+        final restored = _bridge.pipelineRestoreCache(
+          handle,
+          path: file.path,
+          dataKey: store.dataKey,
+          maxLen: maxLen,
+        );
+        if (restored.restored && restored.len <= maxLen) {
+          _len = restored.len;
+          cache.seedFromFull(_bridge.pipelineSnapshot(handle));
+          return true;
+        }
+        store.remove(file);
+      } catch (_) {
+        store.remove(file);
+      }
+    }
+    return false;
+  }
+
+  void _scheduleCacheSave() {
+    final store = cacheStore;
+    if (store == null || _len <= 0) return;
+    final lenAtSchedule = _len;
+    _pendingCacheSaveLen = lenAtSchedule;
+    _cacheSaveTimer?.cancel();
+    _cacheSaveTimer = Timer(const Duration(milliseconds: 900), () {
+      if (!_alive || _len != lenAtSchedule) return;
+      _writeCacheState(store, lenAtSchedule);
+    });
+  }
+
+  void _writeCacheState(PipelineStateCacheStore store, int len) {
+    if (!_alive || len <= 0 || _len != len) return;
+    try {
+      final savedLen = _bridge.pipelineSaveCache(
+        handle,
+        path: store.pathForLength(len),
+        dataKey: store.dataKey,
+      );
+      if (savedLen == len) {
+        _pendingCacheSaveLen = null;
+        store.prune();
+      }
+    } catch (_) {
+      // Persistence is an optimization; normal in-memory calculation remains valid.
+    }
   }
 
   void _appendOne(KlineBar bar) {
@@ -840,6 +1021,12 @@ class ChanPipelineSession {
 
   void dispose() {
     if (!_alive) return;
+    _cacheSaveTimer?.cancel();
+    final pendingLen = _pendingCacheSaveLen;
+    final store = cacheStore;
+    if (pendingLen != null && store != null) {
+      _writeCacheState(store, pendingLen);
+    }
     _alive = false;
     _bridge.pipelineFree(handle);
     _len = 0;

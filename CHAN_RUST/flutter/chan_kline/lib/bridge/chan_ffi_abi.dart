@@ -1,6 +1,6 @@
 /// 界面期望的动态库协议号。必须与 Rust `CHAN_FFI_ABI_VERSION` 相同。
 /// 改管道 JSON / 冻结语义时两边一起加一，禁止静默混用旧库。
-const int kChanFfiAbiVersion = 6; // 2026-12-16：新增流通股本/换手率接口 chan_load_float_shares
+const int kChanFfiAbiVersion = 7; // 2026-12-21：新增缠论流水线持久缓存接口
 
 /// 计算库缺失或版本对不上：界面停机，不继续算出另一套点。
 class ChanFfiVersionException implements Exception {

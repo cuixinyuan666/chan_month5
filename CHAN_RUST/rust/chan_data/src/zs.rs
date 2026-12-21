@@ -425,6 +425,7 @@ pub fn build_zs_for_levels(levels: &[LevelBundleOut], cfg: &ZSConfig) -> Vec<Vec
 }
 
 /// 增量引擎占位：batch `find_zs` 与 export 对齐
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ZSIncEngine {
     level: i32,
     cfg: ZSConfig,

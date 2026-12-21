@@ -131,6 +131,7 @@ import 'package:chan_kline/theme/app_palette.dart';
 import 'package:chan_kline/theme/theme_settings_store.dart';
 import 'settings/default_quote_store.dart';
 import 'data/kline_cache_store.dart';
+import 'data/pipeline_state_cache_store.dart';
 import 'data/crawler_levels.dart';
 import 'data/crawler_margin.dart';
 import 'data/crawler_billboard.dart';
@@ -456,6 +457,10 @@ class _KlineHomePageState extends State<KlineHomePage>
   int _resetViewSerial = 0;
   /// Phase 1.5：Rust PipelineState 会话句柄（Flutter 不存核心 state）
   ChanPipelineSession? _pipelineSession;
+  List<KlineBar>? _pipelineSessionSourceBars;
+  int _pipelineSessionSourceLength = -1;
+  String? _pipelineSessionCode;
+  String? _pipelineSessionPeriod;
   /// 工作区全屏前的窗口矩形（还原用）
   Rect? _preWorkAreaBounds;
   DateTime _beginDate = _standardBeginDate;
@@ -3207,6 +3212,10 @@ class _KlineHomePageState extends State<KlineHomePage>
   void _disposePipelineSession() {
     _pipelineSession?.dispose();
     _pipelineSession = null;
+    _pipelineSessionSourceBars = null;
+    _pipelineSessionSourceLength = -1;
+    _pipelineSessionCode = null;
+    _pipelineSessionPeriod = null;
   }
 
   /// 清空会话冻结历史：回首 K / 从 0 重跑走完前必须清，避免重复 merge 崩溃。
@@ -3216,23 +3225,50 @@ class _KlineHomePageState extends State<KlineHomePage>
 
   /// 取与可见前缀同步的 bundle：前进 append；步退优先当步仓，无仓才 reset+replay
   KlineCombineBundle _bundleForVisible(List<KlineBar> visible) {
+    final sourceBars = _allBars.isNotEmpty ? _allBars : visible;
     if (_pipelineSession == null ||
         !_pipelineSession!.isAlive ||
+        !identical(_pipelineSessionSourceBars, sourceBars) ||
+        _pipelineSessionSourceLength != sourceBars.length ||
+        _pipelineSessionCode != _selectedCode ||
+        _pipelineSessionPeriod != _period ||
         _pipelineSession!.truncationCheck != _truncationCheck ||
         _pipelineSession!.earlyDynamicUnit != _earlyDynamicUnit ||
         _pipelineSession!.preFirstHighHigh !=
             (_preFirstFractalMode == PreFirstFractalMode.highHigh)) {
       _disposePipelineSession();
+      final cacheStore = _dataRoot.isEmpty || (_selectedCode ?? '').isEmpty
+          ? null
+          : PipelineStateCacheStore.forDataset(
+              dataRoot: _dataRoot,
+              code: _selectedCode!,
+              period: _period,
+              bars: sourceBars,
+              truncationCheck: _truncationCheck,
+              earlyDynamicUnit: _earlyDynamicUnit,
+              preFirstHighHigh:
+                  _preFirstFractalMode == PreFirstFractalMode.highHigh,
+            );
       _pipelineSession = ChanPipelineSession.create(
         truncationCheck: _truncationCheck,
         earlyDynamicUnit: _earlyDynamicUnit,
         preFirstHighHigh:
             _preFirstFractalMode == PreFirstFractalMode.highHigh,
+        cacheStore: cacheStore,
+        datasetLength: sourceBars.length,
+        initialMaxLen: visible.length,
         bridge: _bridge,
       );
+      _pipelineSessionSourceBars = sourceBars;
+      _pipelineSessionSourceLength = sourceBars.length;
+      _pipelineSessionCode = _selectedCode;
+      _pipelineSessionPeriod = _period;
     }
     return _pipelineSession!.syncTo(visible);
   }
+
+  KlineCombineBundle? _bundleForSessionAsOf(int asOf) =>
+      _pipelineSession?.bundleAtAsOf(_allBars, asOf);
 
   /// 把当前步 History + Math 冻仓打进增量 Lookup（Painter 只消费这份）。
   void _syncPresentationLookup(List<KlineBar> bars, KlineCombineBundle bundle) {
@@ -7419,7 +7455,7 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
       stepRhythmHistoryByKn: _stepFreeze.stepRhythmHistoryByKn,
       lineSlopeHistoryByKn: _stepFreeze.lineSlopeHistoryByKn,
       lookupEngine: _pipelineSession?.cache.lookupEngine,
-      sessionAsOfBundle: (asOf) => _pipelineSession?.cache.snapshotAt(asOf),
+      sessionAsOfBundle: _bundleForSessionAsOf,
       mainIndicators: split ? _splitMainIndicators : _mainIndicators,
       onMainIndicatorsChanged:
           split ? _applySplitMainIndicators : _applyMainIndicators,

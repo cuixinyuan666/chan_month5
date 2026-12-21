@@ -2,8 +2,10 @@
 //! 自洽性质：新组诞生瞬间即可判定中组分型且后续吸收不破坏（Down 组只降、Up 组只升），
 //! 因此"确认即冻结"与末态等价，天然满足逐K当下、禁止未来函数。
 
+use serde::{Deserialize, Serialize};
+
 /// 合并方向（对齐旧 KLINE_DIR 语义）
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MergeDir {
     Up,
     Down,
@@ -11,7 +13,7 @@ pub enum MergeDir {
 }
 
 /// 分型类型
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FxKind {
     Top,
     Bottom,
@@ -38,7 +40,7 @@ impl FxKind {
 }
 
 /// 可合并单元（层级无关；x 统一锚定 1 分钟 K 索引；uid 为本层单元序号，要求连续递增）
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MergeUnit {
     pub uid: i64,
     pub x1: i32,
@@ -48,7 +50,7 @@ pub struct MergeUnit {
 }
 
 /// 合并组（若干单元包含合并后的高低框）
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MergedGroup {
     pub high: f64,
     pub low: f64,
@@ -394,7 +396,7 @@ impl MergedGroup {
 }
 
 /// 首分型前首框包含吸收的取价口径（2026-11-19 用户口径，全层同构）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PreFirstMergeMode {
     /// 高高：high/low 都取最大（历史默认）。
     HighHigh,
@@ -409,7 +411,7 @@ impl Default for PreFirstMergeMode {
 }
 
 /// 包含合并引擎：增量喂入单元，产出合并组与三元素分型事件
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CombineEngine {
     groups: Vec<MergedGroup>,
     /// 种子框模式开关（历史开关，保留兼容）：

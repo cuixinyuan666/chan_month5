@@ -55,7 +55,7 @@ fn cstr_to_str<'a>(ptr: *const c_char) -> Option<&'a str> {
 
 /// 动态库协议号：必须与 Flutter `kChanFfiAbiVersion` 相同。
 /// 改管道 JSON / 冻结语义时两边一起加一，禁止静默混用旧库。
-pub const CHAN_FFI_ABI_VERSION: u32 = 6; // 2026-12-16：新增流通股本/换手率接口 chan_load_float_shares
+pub const CHAN_FFI_ABI_VERSION: u32 = 7; // 2026-12-21：新增缠论流水线持久缓存接口
 
 /// 返回协议号（裸 u32，不走 JSON）。缺此符号=旧库，界面应停机。
 #[no_mangle]
@@ -513,18 +513,137 @@ pub extern "C" fn chan_pipeline_create(opt_json: *const c_char) -> *mut c_char {
         Ok(o) => o,
         Err(e) => return to_json_err(&e),
     };
+    #[derive(Deserialize, Default)]
+    struct CacheArgs {
+        cache_path: Option<String>,
+        cache_key: Option<String>,
+        #[serde(default)]
+        max_len: Option<usize>,
+    }
+    let cache_args = match serde_json::from_str::<CacheArgs>(raw) {
+        Ok(v) => v,
+        Err(e) => return to_json_err(&format!("pipeline cache 参数解析失败: {e}")),
+    };
+    let mut state = PipelineState::new(opt.clone());
+    let mut cache_hit = false;
+    if let (Some(path), Some(key)) = (&cache_args.cache_path, &cache_args.cache_key) {
+        if let Ok(Some(loaded)) = PipelineState::load_cache_file(
+            std::path::Path::new(path),
+            key,
+            &opt,
+        ) {
+            let within_limit = cache_args.max_len.map(|m| loaded.len() <= m).unwrap_or(true);
+            if within_limit {
+                state = loaded;
+                cache_hit = true;
+            }
+        }
+    }
     let mut reg = match pipeline_registry().lock() {
         Ok(g) => g,
         Err(_) => return to_json_err("pipeline registry lock poisoned"),
     };
     let handle = reg.next_id;
     reg.next_id = reg.next_id.wrapping_add(1).max(1);
-    reg.map.insert(handle, PipelineState::new(opt));
+    let len = state.len();
+    reg.map.insert(handle, state);
     #[derive(Serialize)]
     struct Out {
         handle: u64,
+        len: usize,
+        cache_hit: bool,
     }
-    to_json_ok(Out { handle })
+    to_json_ok(Out {
+        handle,
+        len,
+        cache_hit,
+    })
+}
+
+/// 将当前流水线状态原子写入 app-owned gzip JSON 缓存。
+/// 入参 `{ path, data_key }`；状态只包含已经 append 的前缀。
+#[no_mangle]
+pub extern "C" fn chan_pipeline_save_cache(
+    handle: u64,
+    cache_json: *const c_char,
+) -> *mut c_char {
+    #[derive(Deserialize)]
+    struct Req {
+        path: String,
+        data_key: String,
+    }
+    let Some(raw) = cstr_to_str(cache_json) else {
+        return to_json_err("pipeline cache 参数不能为空");
+    };
+    let req = match serde_json::from_str::<Req>(raw) {
+        Ok(v) => v,
+        Err(e) => return to_json_err(&format!("pipeline cache 参数解析失败: {e}")),
+    };
+    let reg = match pipeline_registry().lock() {
+        Ok(g) => g,
+        Err(_) => return to_json_err("pipeline registry lock poisoned"),
+    };
+    let Some(state) = reg.map.get(&handle) else {
+        return to_json_err(&format!("invalid pipeline handle: {handle}"));
+    };
+    if let Err(e) = state.save_cache_file(std::path::Path::new(&req.path), &req.data_key) {
+        return to_json_err(&e);
+    }
+    #[derive(Serialize)]
+    struct Out {
+        len: usize,
+    }
+    to_json_ok(Out { len: state.len() })
+}
+
+/// 只恢复不超过 max_len 的同数据、同参数、同缓存版本检查点。
+#[no_mangle]
+pub extern "C" fn chan_pipeline_restore_cache(
+    handle: u64,
+    cache_json: *const c_char,
+) -> *mut c_char {
+    #[derive(Deserialize)]
+    struct Req {
+        path: String,
+        data_key: String,
+        max_len: usize,
+    }
+    let Some(raw) = cstr_to_str(cache_json) else {
+        return to_json_err("pipeline cache 参数不能为空");
+    };
+    let req = match serde_json::from_str::<Req>(raw) {
+        Ok(v) => v,
+        Err(e) => return to_json_err(&format!("pipeline cache 参数解析失败: {e}")),
+    };
+    let mut reg = match pipeline_registry().lock() {
+        Ok(g) => g,
+        Err(_) => return to_json_err("pipeline registry lock poisoned"),
+    };
+    let Some(state) = reg.map.get_mut(&handle) else {
+        return to_json_err(&format!("invalid pipeline handle: {handle}"));
+    };
+    let opt = state.options().clone();
+    let loaded = PipelineState::load_cache_file(
+        std::path::Path::new(&req.path),
+        &req.data_key,
+        &opt,
+    )
+    .ok()
+    .flatten()
+    .filter(|s| s.len() <= req.max_len);
+    let restored = loaded.is_some();
+    if let Some(loaded) = loaded {
+        *state = loaded;
+    }
+    #[derive(Serialize)]
+    struct Out {
+        restored: bool,
+        len: usize,
+    }
+    to_json_ok(Out {
+        restored,
+        len: state.len(),
+    })
 }
 
 /// 逐根 append。入参 JSON：单根 KlineBar 或 `{ "bar": {...} }`。
