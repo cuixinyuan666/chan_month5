@@ -12,5 +12,7 @@ void main() {
       reason: '请重编并覆盖 windows/native/chan_ffi.dll 后再测',
     );
     expect(ChanBridge.instance.supportsAppendDelta, isTrue);
+    expect(ChanBridge.instance.supportsAppendSparse, isTrue);
+    expect(ChanBridge.instance.supportsAppendBatch, isTrue);
   });
 }

@@ -239,6 +239,90 @@ pub fn find_sell_n_with_active(
     out
 }
 
+/// K0 在线：只计算当前末个中枢的 N 类买点帧（保留所有能链到末框的起点）。
+pub fn find_buy_n_tail(
+    zs_list: &[ZS],
+    segs: &[LevelSegment],
+    level: i32,
+    active_idx: Option<i64>,
+) -> Vec<BuyNFrame> {
+    let mut out = Vec::new();
+    if zs_list.len() < 3 || segs.is_empty() {
+        return out;
+    }
+    let target = zs_list.len() - 1;
+    let mut seq = 0i32;
+    for origin in 1..target {
+        if !zs_below_prev(&zs_list[origin], &zs_list[origin - 1]) {
+            continue;
+        }
+        let mut prev_i = origin;
+        let mut cls = 3i32;
+        for k in (origin + 1)..=target {
+            if !zs_above_prev(&zs_list[k], &zs_list[prev_i]) {
+                break;
+            }
+            if k == target {
+                label_buy_box(
+                    &mut out,
+                    &mut seq,
+                    &zs_list[k],
+                    target as i32,
+                    cls,
+                    segs,
+                    level,
+                    active_idx,
+                );
+            }
+            prev_i = k;
+            cls += 1;
+        }
+    }
+    out
+}
+
+/// K0 在线：只计算当前末个中枢的 N 类卖点帧（保留所有能链到末框的起点）。
+pub fn find_sell_n_tail(
+    zs_list: &[ZS],
+    segs: &[LevelSegment],
+    level: i32,
+    active_idx: Option<i64>,
+) -> Vec<SellNFrame> {
+    let mut out = Vec::new();
+    if zs_list.len() < 3 || segs.is_empty() {
+        return out;
+    }
+    let target = zs_list.len() - 1;
+    let mut seq = 0i32;
+    for origin in 1..target {
+        if !zs_above_prev(&zs_list[origin], &zs_list[origin - 1]) {
+            continue;
+        }
+        let mut prev_i = origin;
+        let mut cls = 3i32;
+        for k in (origin + 1)..=target {
+            if !zs_below_prev(&zs_list[k], &zs_list[prev_i]) {
+                break;
+            }
+            if k == target {
+                label_sell_box(
+                    &mut out,
+                    &mut seq,
+                    &zs_list[k],
+                    target as i32,
+                    cls,
+                    segs,
+                    level,
+                    active_idx,
+                );
+            }
+            prev_i = k;
+            cls += 1;
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

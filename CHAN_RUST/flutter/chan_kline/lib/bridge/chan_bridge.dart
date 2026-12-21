@@ -273,6 +273,52 @@ class ChanBridge {
     return _pipelineAppendDeltaFn != null;
   }
 
+  Pointer<Utf8> Function(int, Pointer<Utf8>)? _pipelineAppendSparseFn;
+  bool _appendSparseLookupDone = false;
+
+  void _ensureAppendSparseLookup() {
+    if (_appendSparseLookupDone) return;
+    _appendSparseLookupDone = true;
+    try {
+      _pipelineAppendSparseFn = _lib
+          .lookup<NativeFunction<Pointer<Utf8> Function(Uint64, Pointer<Utf8>)>>(
+            'chan_pipeline_append_sparse',
+          )
+          .asFunction();
+    } catch (_) {
+      _pipelineAppendSparseFn = null;
+    }
+  }
+
+  bool get supportsAppendSparse {
+    ensureInitialized();
+    _ensureAppendSparseLookup();
+    return _pipelineAppendSparseFn != null;
+  }
+
+  Pointer<Utf8> Function(int, Pointer<Utf8>)? _pipelineAppendBatchFn;
+  bool _appendBatchLookupDone = false;
+
+  void _ensureAppendBatchLookup() {
+    if (_appendBatchLookupDone) return;
+    _appendBatchLookupDone = true;
+    try {
+      _pipelineAppendBatchFn = _lib
+          .lookup<NativeFunction<Pointer<Utf8> Function(Uint64, Pointer<Utf8>)>>(
+            'chan_pipeline_append_batch',
+          )
+          .asFunction();
+    } catch (_) {
+      _pipelineAppendBatchFn = null;
+    }
+  }
+
+  bool get supportsAppendBatch {
+    ensureInitialized();
+    _ensureAppendBatchLookup();
+    return _pipelineAppendBatchFn != null;
+  }
+
   late final Pointer<Utf8> Function(int) _pipelineSnapshot = _lib
       .lookup<NativeFunction<Pointer<Utf8> Function(Uint64)>>(
         'chan_pipeline_snapshot',
@@ -639,6 +685,55 @@ class ChanBridge {
     }
   }
 
+  /// 稀疏步进 append：返回 bar_feature + 变化字段后缀补丁。
+  PipelineDelta pipelineAppendSparseDelta(int handle, KlineBar bar) {
+    ensureInitialized();
+    _ensureAppendSparseLookup();
+    final fn = _pipelineAppendSparseFn;
+    if (fn == null) {
+      throw StateError('chan_ffi 无 chan_pipeline_append_sparse，请重编动态库');
+    }
+    final ptr = _toNative(jsonEncode(bar.toJson()));
+    try {
+      final data = _decode(_takeJson(fn(handle, ptr)));
+      return PipelineDelta.fromJson(Map<String, dynamic>.from(data as Map));
+    } finally {
+      if (ptr != nullptr) calloc.free(ptr);
+    }
+  }
+
+  /// 批量 append 历史前缀：一次 FFI 喂入多根，返回 {len, bundle?}。
+  ({int len, KlineCombineBundle? bundle}) pipelineAppendBatch(
+    int handle,
+    List<KlineBar> bars, {
+    bool withBundle = false,
+  }) {
+    ensureInitialized();
+    _ensureAppendBatchLookup();
+    final fn = _pipelineAppendBatchFn;
+    if (fn == null) {
+      throw StateError('chan_ffi 无 chan_pipeline_append_batch，请重编动态库');
+    }
+    final payload = <String, dynamic>{
+      'bars': bars.map((b) => b.toJson()).toList(growable: false),
+      'with_bundle': withBundle,
+    };
+    final ptr = _toNative(jsonEncode(payload));
+    try {
+      final data = _decode(_takeJson(fn(handle, ptr)));
+      final map = Map<String, dynamic>.from(data as Map);
+      final rawBundle = map['bundle'];
+      return (
+        len: (map['len'] as num?)?.toInt() ?? 0,
+        bundle: rawBundle is Map
+            ? KlineCombineBundle.fromJson(Map<String, dynamic>.from(rawBundle))
+            : null,
+      );
+    } finally {
+      if (ptr != nullptr) calloc.free(ptr);
+    }
+  }
+
   KlineCombineBundle pipelineSnapshot(int handle) {
     ensureInitialized();
     final data = _decode(_takeJson(_pipelineSnapshot(handle)));
@@ -933,16 +1028,48 @@ class ChanPipelineSession {
       final restored = _restoreClosestCheckpoint(targetLen);
       if (!restored) _resetLocal();
     }
+    final store = cacheStore;
+    if (targetLen - _len >= 64 && _bridge.supportsAppendBatch) {
+      try {
+        while (_len < targetLen) {
+          var chunkEnd = targetLen;
+          if (store != null) {
+            final nextCp = store.nextCheckpointAfter(
+              _len,
+              targetLen,
+              datasetLength > 0 ? datasetLength : targetLen,
+            );
+            if (nextCp != null && nextCp < targetLen) chunkEnd = nextCp;
+          }
+          final wantBundle = chunkEnd == targetLen;
+          final res = _bridge.pipelineAppendBatch(
+            handle,
+            visible.sublist(_len, chunkEnd),
+            withBundle: wantBundle,
+          );
+          _len = res.len;
+          if (wantBundle) {
+            cache.seedFromFull(res.bundle!);
+          }
+          if (store != null &&
+              store.shouldCheckpoint(_len, datasetLength) &&
+              !store.hasStateAtLength(_len)) {
+            _writeCacheState(store, _len);
+          }
+        }
+      } catch (_) {
+        // 批量接口异常：重置后走兼容逐根链路，保证状态一致。
+        _resetLocal();
+      }
+    }
     while (_len < targetLen) {
       _appendOne(visible[_len]);
-      final store = cacheStore;
       if (store != null &&
           store.shouldCheckpoint(_len, datasetLength) &&
           !store.hasStateAtLength(_len)) {
         _writeCacheState(store, _len);
       }
     }
-    final store = cacheStore;
     if (_len == targetLen && !(store?.hasStateAtLength(_len) ?? false)) {
       _scheduleCacheSave();
     }
@@ -1043,11 +1170,13 @@ class ChanPipelineSession {
         cache.len == _len;
     if (canDelta) {
       try {
-        final d = _bridge.pipelineAppendDelta(
-          handle,
-          bar,
-          slim: slimDeltaStructure,
-        );
+        final d = _bridge.supportsAppendSparse
+            ? _bridge.pipelineAppendSparseDelta(handle, bar)
+            : _bridge.pipelineAppendDelta(
+                handle,
+                bar,
+                slim: slimDeltaStructure,
+              );
         cache.mergeDelta(d);
         _len += 1;
         return;

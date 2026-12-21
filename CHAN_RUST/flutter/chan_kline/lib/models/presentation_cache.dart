@@ -6,6 +6,7 @@ import 'kline_combine_bundle.dart';
 import 'pre_first_fractal_mode.dart';
 import 'bar_crosshair_feature.dart';
 import 'pipeline_delta.dart';
+import 'sparse_delta_apply.dart';
 import '../compute/adjacent_ratio_compute.dart';
 import '../compute/class1_bs_compute.dart';
 import '../compute/class2_bs_compute.dart';
@@ -161,6 +162,25 @@ class PresentationCache {
   }
 
   void mergeDelta(PipelineDelta d) {
+    if (d.sparse) {
+      if (d.idx != _feats.length) {
+        throw StateError(
+          'sparse delta.idx=${d.idx} 必须等于当前 bar_features.len=${_feats.length}',
+        );
+      }
+      if (d.barFeature.idx != d.idx) {
+        throw StateError(
+          'bar_feature.idx=${d.barFeature.idx} 必须等于 delta.idx=${d.idx}',
+        );
+      }
+      _feats.add(d.barFeature);
+      _bundle = applySparseDeltaStructure(
+        _bundle,
+        d.sparseStructure!,
+      ).withBarFeatures(_feats);
+      _rememberAsOf(_bundle);
+      return;
+    }
     if (d.idx == _feats.length) {
       _feats.add(d.barFeature);
       _bundle = d.structure.withBarFeatures(_feats);

@@ -5030,6 +5030,22 @@ class _KlineHomePageState extends State<KlineHomePage>
       _disposePipelineSession();
     }
     try {
+      // 大数据量快速路径：一次性走完不再逐根导出整份历史/逐根重算冻结。
+      // Rust 批量 append + 稀疏步进已在底层增量维护；这里直接同步到末态，
+      // 再按末态做一次展示冻结合并，避免 1 万根时的 O(n²) 主线程卡死。
+      if (mlSampler == null && total > 512) {
+        _longOpHint.value = '一次性走完 $total 根（批量加速）…';
+        await Future<void>.delayed(Duration.zero);
+        if (!mounted) return;
+        _stepIdx = end;
+        final bundle = _bundleForVisible(_allBars);
+        if (bundle.defaultK0Policy == 'purged') {
+          _defaultK0Purged = true;
+        }
+        _rebuildCombine();
+        _logCombineSummary(prefix: '一次性走完(批量)');
+        return;
+      }
       final growing =
           start > 0 ? _allBars.sublist(0, start) : <KlineBar>[];
       final sess = _pipelineSession;

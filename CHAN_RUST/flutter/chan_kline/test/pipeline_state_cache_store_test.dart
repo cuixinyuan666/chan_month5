@@ -110,6 +110,10 @@ void main() {
     expect(store.shouldCheckpoint(6499, 26000), isFalse);
     expect(store.shouldCheckpoint(26000, 26000), isTrue);
     expect(store.shouldCheckpoint(3, 4), isFalse);
+    expect(store.nextCheckpointAfter(0, 26000, 26000), 3250);
+    expect(store.nextCheckpointAfter(3250, 26000, 26000), 6500);
+    expect(store.nextCheckpointAfter(24375, 26000, 26000), isNull);
+    expect(store.nextCheckpointAfter(0, 4, 4), isNull);
   });
 
   test('global prune clears old versions and stale temporary files', () async {

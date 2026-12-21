@@ -56,7 +56,7 @@ fn cstr_to_str<'a>(ptr: *const c_char) -> Option<&'a str> {
 
 /// 动态库协议号：必须与 Flutter `kChanFfiAbiVersion` 相同。
 /// 改管道 JSON / 冻结语义时两边一起加一，禁止静默混用旧库。
-pub const CHAN_FFI_ABI_VERSION: u32 = 8; // 2026-12-21：新增异步缠论缓存写盘
+pub const CHAN_FFI_ABI_VERSION: u32 = 10; // 2026-12-21：新增稀疏步进 Delta 与批量 append
 
 /// 返回协议号（裸 u32，不走 JSON）。缺此符号=旧库，界面应停机。
 #[no_mangle]
@@ -593,11 +593,11 @@ pub extern "C" fn chan_pipeline_save_cache(
         Ok(v) => v,
         Err(e) => return to_json_err(&format!("pipeline cache 参数解析失败: {e}")),
     };
-    let reg = match pipeline_registry().lock() {
+    let mut reg = match pipeline_registry().lock() {
         Ok(g) => g,
         Err(_) => return to_json_err("pipeline registry lock poisoned"),
     };
-    let Some(state) = reg.map.get(&handle) else {
+    let Some(state) = reg.map.get_mut(&handle) else {
         return to_json_err(&format!("invalid pipeline handle: {handle}"));
     };
     if let Err(e) = state.save_cache_file(std::path::Path::new(&req.path), &req.data_key) {
@@ -649,15 +649,15 @@ pub extern "C" fn chan_pipeline_save_cache_async(
         });
     }
 
-    let snapshot = {
-        let reg = match pipeline_registry().lock() {
+    let mut snapshot = {
+        let mut reg = match pipeline_registry().lock() {
             Ok(g) => g,
             Err(_) => {
                 pipeline_cache_save_busy().store(false, Ordering::Release);
                 return to_json_err("pipeline registry lock poisoned");
             }
         };
-        let Some(state) = reg.map.get(&handle) else {
+        let Some(state) = reg.map.get_mut(&handle) else {
             pipeline_cache_save_busy().store(false, Ordering::Release);
             return to_json_err(&format!("invalid pipeline handle: {handle}"));
         };
@@ -669,6 +669,7 @@ pub extern "C" fn chan_pipeline_save_cache_async(
                 state.len()
             ));
         }
+        state.ensure_k0_verdict_frames();
         state.clone()
     };
 
@@ -758,6 +759,92 @@ pub extern "C" fn chan_pipeline_append(handle: u64, bar_json: *const c_char) -> 
     };
     state.append(bar);
     to_json_ok(build_kline_combine_bundle_from_state(state))
+}
+
+/// 批量 append 历史 K 线：一次 FFI 调用喂入多根，避免逐根 JSON/合并开销。
+/// 入参 JSON：`{ "bars": [...], "with_bundle": bool }` 或直接 `[...]`。
+/// `with_bundle=true` 只返回末态完整 bundle；中间批可传 false，仅同步 Rust 状态。
+#[no_mangle]
+pub extern "C" fn chan_pipeline_append_batch(
+    handle: u64,
+    batch_json: *const c_char,
+) -> *mut c_char {
+    #[derive(Deserialize)]
+    struct Req {
+        bars: Vec<KlineBar>,
+        #[serde(default = "default_true")]
+        with_bundle: bool,
+    }
+    fn default_true() -> bool {
+        true
+    }
+    #[derive(Serialize)]
+    struct Out {
+        len: usize,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        bundle: Option<chan_data::KlineCombineBundle>,
+    }
+    let Some(raw) = cstr_to_str(batch_json) else {
+        return to_json_err("batch_json 不能为空");
+    };
+    let trimmed = raw.trim_start();
+    let (bars, with_bundle) = if trimmed.starts_with('[') {
+        (match serde_json::from_str::<Vec<KlineBar>>(raw) {
+            Ok(v) => v,
+            Err(e) => return to_json_err(&format!("batch_json 解析失败: {e}")),
+        }, true)
+    } else {
+        let req = match serde_json::from_str::<Req>(raw) {
+            Ok(v) => v,
+            Err(e) => return to_json_err(&format!("batch_json 解析失败: {e}")),
+        };
+        (req.bars, req.with_bundle)
+    };
+    let mut reg = match pipeline_registry().lock() {
+        Ok(g) => g,
+        Err(_) => return to_json_err("pipeline registry lock poisoned"),
+    };
+    let Some(state) = reg.map.get_mut(&handle) else {
+        return to_json_err(&format!("invalid pipeline handle: {handle}"));
+    };
+    for bar in bars {
+        state.append(bar);
+    }
+    let bundle = if with_bundle {
+        let b = build_kline_combine_bundle_from_state(state);
+        state.prime_sparse_base(&b);
+        Some(b)
+    } else {
+        None
+    };
+    to_json_ok(Out {
+        len: state.len(),
+        bundle,
+    })
+}
+
+/// 稀疏步进：只返回 bar_feature + 变化字段的后缀补丁（`sparse:true`）。
+/// 旧全量 `chan_pipeline_append_delta` 保留兼容；新会话优先走本接口。
+#[no_mangle]
+pub extern "C" fn chan_pipeline_append_sparse(
+    handle: u64,
+    bar_json: *const c_char,
+) -> *mut c_char {
+    let Some(raw) = cstr_to_str(bar_json) else {
+        return to_json_err("bar_json 不能为空");
+    };
+    let bar = match parse_one_bar(raw) {
+        Ok(b) => b,
+        Err(e) => return to_json_err(&e),
+    };
+    let mut reg = match pipeline_registry().lock() {
+        Ok(g) => g,
+        Err(_) => return to_json_err("pipeline registry lock poisoned"),
+    };
+    let Some(state) = reg.map.get_mut(&handle) else {
+        return to_json_err(&format!("invalid pipeline handle: {handle}"));
+    };
+    to_json_ok(state.append_sparse_delta(bar))
 }
 
 /// 逐根 append，返回 `PipelineDelta`（历史 bar_features 不重复发送）。

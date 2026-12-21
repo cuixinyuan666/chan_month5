@@ -16,7 +16,7 @@ import '../models/kline_bar.dart';
 class PipelineStateCacheStore {
   PipelineStateCacheStore._(this.rootDirectory, this.directory, this.dataKey);
 
-  static const int formatVersion = 1;
+  static const int formatVersion = 2;
   static const int maxBytesPerDataset = 256 * 1024 * 1024;
   static const int maxBytesAcrossDatasets = 512 * 1024 * 1024;
   static const Duration _orphanTempAge = Duration(days: 1);
@@ -96,6 +96,18 @@ class PipelineStateCacheStore {
     if (datasetLength < 256) return false;
     final interval = (datasetLength + 7) ~/ 8;
     return length % interval == 0;
+  }
+
+  /// Next sparse checkpoint length strictly after [afterLen] and below [maxLen].
+  /// Used by batched replay so intermediate checkpoints are still produced.
+  int? nextCheckpointAfter(int afterLen, int maxLen, int datasetLength) {
+    if (maxLen <= afterLen || datasetLength < 256) return null;
+    final interval = (datasetLength + 7) ~/ 8;
+    if (interval <= 0) return null;
+    var next = ((afterLen ~/ interval) + 1) * interval;
+    if (next <= afterLen) next += interval;
+    if (next <= maxLen && next < datasetLength) return next;
+    return null;
   }
 
   /// Candidate state files in descending length order, never later than [maxLen].

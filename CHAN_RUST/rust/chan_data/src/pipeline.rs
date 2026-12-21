@@ -67,7 +67,7 @@ impl Default for PipelineOptions {
 }
 
 /// N 段分型确认（冻结历史，写入后不回改）
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct LevelConfirm {
     /// 确认当步 1 分钟 K 索引
     pub x: i32,
@@ -91,7 +91,7 @@ pub struct LevelConfirm {
 }
 
 /// N 段（锚定配对产物；端点=分型极点 1 分钟 K）
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct LevelSegment {
     pub idx: i64,
     /// 向上=1，向下=-1
@@ -133,7 +133,7 @@ pub struct LevelSegment {
 }
 
 /// N 段 K 线（x 锚定 1 分钟 K；OHLC=区间开收+极值，volume=区间和）
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct LevelUnitBar {
     pub idx: i64,
     pub dir: i32,
@@ -311,7 +311,7 @@ impl LevelSnap {
 }
 
 /// 每层全量输出
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct LevelBundleOut {
     pub level: i32,
     pub confirms: Vec<LevelConfirm>,
@@ -634,6 +634,15 @@ struct LevelState {
     verdict_store: HashMap<String, crate::bs_eval::BsVerdictFrame>,
     /// 本层已喂入的永久输入单元（首框合成取开/收用；2026-11-28）
     inputs: Vec<LevelUnitBar>,
+    /// 在线命中缓存：已冻结段的中枢流（与 segments 同步）
+    #[serde(skip)]
+    hit_stream: Option<crate::zs::ZsStream>,
+    /// 在线命中缓存：冻结段 + 当步 active 伪段连续缓冲
+    #[serde(skip)]
+    hit_segs: Vec<LevelSegment>,
+    /// hit_segs 中已冻结段个数（其后可选 1 个 active 伪段）
+    #[serde(skip)]
+    hit_buf_confirmed: usize,
 }
 
 /// 有效性校验：顶极值 > 底极值（最低限度，可配置关闭）
@@ -689,6 +698,9 @@ impl LevelState {
             frozen_sell2_x: HashMap::new(),
             verdict_store: HashMap::new(),
             inputs: Vec::new(),
+            hit_stream: None,
+            hit_segs: Vec::new(),
+            hit_buf_confirmed: 0,
         }
     }
 
@@ -835,17 +847,164 @@ impl LevelState {
     ) -> (Vec<BarZsHit>, Vec<BarBs1Hit>) {
         let active_unit = self.active_unit_now(bars, bar_x);
         let n_confirmed = self.segments.len();
-        let segs_for_zs =
-            crate::zs::segments_with_optional_active(&self.segments, active_unit.as_ref());
         let display_zs_level = self.level + 1;
-        // 离开才定型：禁「无 active 时强制末枢 is_sure」末态补丁
+        let active_idx = active_unit.as_ref().map(|u| u.idx);
+
+        // 冻结段 + 当步 active 的连续缓冲：只追加新冻段、替换尾部 active，不整表 clone。
+        if self.hit_buf_confirmed > n_confirmed {
+            self.hit_segs.clear();
+            self.hit_buf_confirmed = 0;
+        }
+        if self.hit_segs.len() > self.hit_buf_confirmed {
+            self.hit_segs.truncate(self.hit_buf_confirmed);
+        }
+        if self.hit_buf_confirmed < n_confirmed {
+            self.hit_segs
+                .extend_from_slice(&self.segments[self.hit_buf_confirmed..]);
+            self.hit_buf_confirmed = n_confirmed;
+        }
+        if let Some(u) = active_unit.as_ref() {
+            self.hit_segs.push(crate::zs::unit_to_segment(u));
+        }
+
+        // 已确认段中枢流与 segments 同步（通常一次同步；新增多段/恢复后自动重建）。
+        let stream_wrong_len = self
+            .hit_stream
+            .as_ref()
+            .map(|s| s.len() != n_confirmed)
+            .unwrap_or(true);
+        if stream_wrong_len {
+            if let Some(st) = self.hit_stream.as_mut() {
+                st.sync(&self.segments);
+                if st.len() != n_confirmed {
+                    st.rebuild(&self.segments);
+                }
+            } else {
+                let mut st = crate::zs::ZsStream::new(display_zs_level, self.zs_config);
+                st.rebuild(&self.segments);
+                self.hit_stream = Some(st);
+            }
+        }
+        let stream_tick = self
+            .hit_stream
+            .as_ref()
+            .map(|s| s.tick())
+            .unwrap_or(0.01);
+        let mut tick = stream_tick;
+        if let Some(u) = active_unit.as_ref() {
+            let d = (u.high - u.low).abs();
+            if d > 1e-12 && d < tick {
+                tick = d;
+            }
+        }
+        // active 使全表最小 tick 变小：退回全量路径（极少数小振幅数据），保证同构。
+        if (tick - stream_tick).abs() > 1e-15 {
+            return self.collect_struct_hits_full(bars, bar_x, active_unit.as_ref(), display_zs_level);
+        }
+
+        let (tail, base) = {
+            let zlist = self
+                .hit_stream
+                .as_ref()
+                .map(|s| s.zs_list())
+                .unwrap_or(&[]);
+            crate::zs::display_tail_with_active(
+                zlist,
+                &self.hit_segs,
+                n_confirmed,
+                display_zs_level,
+                &self.zs_config,
+                tick,
+            )
+        };
+
+        let mut buy1 =
+            crate::buy1::find_buy1_tail(&tail, &self.hit_segs, display_zs_level, active_idx);
+        let mut sell1 =
+            crate::buy1::find_sell1_tail(&tail, &self.hit_segs, display_zs_level, active_idx);
+        let mut buy2 =
+            crate::buy2::find_buy2_tail(&tail, &self.hit_segs, display_zs_level, active_idx);
+        let mut sell2 =
+            crate::buy2::find_sell2_tail(&tail, &self.hit_segs, display_zs_level, active_idx);
+        for f in &mut buy1 {
+            f.x = *self.frozen_buy1_x.entry(f.seg_idx).or_insert(f.x);
+        }
+        for f in &mut sell1 {
+            f.x = *self.frozen_sell1_x.entry(f.seg_idx).or_insert(f.x);
+        }
+        for f in &mut buy2 {
+            f.x = *self.frozen_buy2_x.entry(f.seg_idx).or_insert(f.x);
+        }
+        for f in &mut sell2 {
+            f.x = *self.frozen_sell2_x.entry(f.seg_idx).or_insert(f.x);
+        }
+
+        let mut zs_hits = Vec::new();
+        if let Some(z) = tail.last() {
+            if let (Some(&first_mi), Some(&last_mi)) =
+                (z.member_segs.first(), z.member_segs.last())
+            {
+                if let (Some(first), Some(last)) =
+                    (self.hit_segs.get(first_mi), self.hit_segs.get(last_mi))
+                {
+                    let x1 = first.begin_pole_x.min(last.begin_pole_x);
+                    let x2 = first.end_pole_x.max(last.end_pole_x);
+                    if x1 <= bar_x && bar_x <= x2 {
+                        zs_hits.push(BarZsHit {
+                            kn: display_zs_level,
+                            seq: (base + tail.len() - 1) as i32,
+                            high: z.zg,
+                            low: z.zd,
+                            is_sure: z.is_sure,
+                        });
+                    }
+                }
+            }
+        }
+        let mut bs1_hits = Vec::new();
+        for f in &buy1 {
+            if f.x == bar_x {
+                bs1_hits.push(BarBs1Hit {
+                    kn: display_zs_level,
+                    side: "B".to_string(),
+                    label: f.label.clone(),
+                    x: f.x,
+                    price: f.price,
+                });
+            }
+        }
+        for f in &sell1 {
+            if f.x == bar_x {
+                bs1_hits.push(BarBs1Hit {
+                    kn: display_zs_level,
+                    side: "S".to_string(),
+                    label: f.label.clone(),
+                    x: f.x,
+                    price: f.price,
+                });
+            }
+        }
+        (zs_hits, bs1_hits)
+    }
+
+    /// 全量兜底路径（tick 变化等极少数情况），与旧实现同构。
+    fn collect_struct_hits_full(
+        &mut self,
+        _bars: &[KlineBar],
+        bar_x: i32,
+        active_unit: Option<&LevelUnitBar>,
+        display_zs_level: i32,
+    ) -> (Vec<BarZsHit>, Vec<BarBs1Hit>) {
+        let n_confirmed = self.segments.len();
+        let segs_for_zs =
+            crate::zs::segments_with_optional_active(&self.segments, active_unit);
         let zs_list = crate::zs::find_zs_with_confirmed(
             &segs_for_zs,
             display_zs_level,
             &self.zs_config,
             n_confirmed,
         );
-        let active_idx = active_unit.as_ref().map(|u| u.idx);
+        let active_idx = active_unit.map(|u| u.idx);
         let zs_frames =
             crate::zs::zs_frames_from_list(&zs_list, &segs_for_zs, display_zs_level);
         let mut buy1 = crate::buy1::find_buy1_with_active(
@@ -1792,47 +1951,225 @@ fn dynamic_head_stamp_pass(
 }
 
 /// 原生分钟K → 段（每根一段；与 combine::kline_bars_to_segments 同构，避循环依赖）
-fn k0_bars_to_segments(bars: &[KlineBar]) -> Vec<LevelSegment> {
-    let mut out = Vec::with_capacity(bars.len());
-    for (i, b) in bars.iter().enumerate() {
-        let dir = if i == 0 {
-            1
-        } else {
-            let p = &bars[i - 1];
-            let mid = (b.high + b.low) / 2.0;
-            let p_mid = (p.high + p.low) / 2.0;
-            if mid >= p_mid {
-                1
-            } else {
-                -1
-            }
-        };
-        let x = b.idx;
-        out.push(LevelSegment {
-            idx: i as i64,
-            dir,
-            begin_confirm_x: x,
-            end_confirm_x: x,
-            begin_pole_x: x,
-            end_pole_x: x,
-            open: b.open,
-            high: b.high,
-            low: b.low,
-            close: b.close,
-            volume: b.volume,
-            begin_fractal_x1: x,
-            begin_fractal_x2: x,
-            end_fractal_x1: x,
-            end_fractal_x2: x,
-            begin_fractal_high: b.high,
-            begin_fractal_low: b.low,
-            end_fractal_high: b.high,
-            end_fractal_low: b.low,
-            is_bootstrap: false,
-            is_promoted_default: false,
-        });
+fn k0_segment_at(bars: &[KlineBar], i: usize) -> LevelSegment {
+    let b = &bars[i];
+    let dir = if i == 0 {
+        1
+    } else {
+        let p = &bars[i - 1];
+        let mid = (b.high + b.low) / 2.0;
+        let p_mid = (p.high + p.low) / 2.0;
+        if mid >= p_mid { 1 } else { -1 }
+    };
+    let x = b.idx;
+    LevelSegment {
+        idx: i as i64,
+        dir,
+        begin_confirm_x: x,
+        end_confirm_x: x,
+        begin_pole_x: x,
+        end_pole_x: x,
+        open: b.open,
+        high: b.high,
+        low: b.low,
+        close: b.close,
+        volume: b.volume,
+        begin_fractal_x1: x,
+        begin_fractal_x2: x,
+        end_fractal_x1: x,
+        end_fractal_x2: x,
+        begin_fractal_high: b.high,
+        begin_fractal_low: b.low,
+        end_fractal_high: b.high,
+        end_fractal_low: b.low,
+        is_bootstrap: false,
+        is_promoted_default: false,
     }
-    out
+}
+
+fn k0_bars_to_segments(bars: &[KlineBar]) -> Vec<LevelSegment> {
+    (0..bars.len()).map(|i| k0_segment_at(bars, i)).collect()
+}
+
+/// K0 在线缓存：逐根段表 + 增量中枢流；重启/恢复后首次 append 自动整段重建。
+#[derive(Clone, Default)]
+struct K0OnlineCache {
+    segs: Vec<LevelSegment>,
+    zs: Option<crate::zs::ZsStream>,
+    seg_zone: HashMap<i64, usize>,
+    seg_known: Vec<i32>,
+    seg_known_sorted: bool,
+    zs_generation: u64,
+}
+
+impl K0OnlineCache {
+    fn rebuild_maps(&mut self) {
+        self.seg_zone.clear();
+        self.seg_known.clear();
+        let Some(st) = self.zs.as_ref() else {
+            self.seg_known_sorted = true;
+            return;
+        };
+        for (zi, zs) in st.zs_list().iter().enumerate() {
+            for &mi in &zs.member_segs {
+                if let Some(seg) = self.segs.get(mi) {
+                    self.seg_zone.entry(seg.idx).or_insert(zi);
+                }
+            }
+        }
+        self.seg_known = self
+            .segs
+            .iter()
+            .map(|s| s.end_confirm_x.max(s.end_pole_x))
+            .collect();
+        self.seg_known_sorted = self.seg_known.windows(2).all(|w| w[0] <= w[1]);
+        self.zs_generation = st.generation();
+    }
+
+    fn sync(&mut self, bars: &[KlineBar], zs_cfg: &ZSConfig) {
+        if self.segs.len() > bars.len() {
+            self.segs.clear();
+            self.zs = None;
+            self.seg_zone.clear();
+            self.seg_known.clear();
+            self.zs_generation = 0;
+        }
+        if self.segs.len() < bars.len() {
+            let old_segs_len = self.segs.len();
+            for i in old_segs_len..bars.len() {
+                self.segs.push(k0_segment_at(bars, i));
+            }
+            if self.zs.is_none() {
+                self.zs = Some(crate::zs::ZsStream::from_segs(&self.segs, 0, *zs_cfg));
+            } else if let Some(st) = self.zs.as_mut() {
+                st.sync(&self.segs);
+            }
+            let gen = self.zs.as_ref().map(|s| s.generation()).unwrap_or(0);
+            if self.seg_known.len() != old_segs_len || gen != self.zs_generation {
+                self.rebuild_maps();
+            } else {
+                let zi = self
+                    .zs
+                    .as_ref()
+                    .map(|s| s.zs_list().len().saturating_sub(1))
+                    .unwrap_or(0);
+                for i in old_segs_len..self.segs.len() {
+                    let seg = &self.segs[i];
+                    self.seg_known
+                        .push(seg.end_confirm_x.max(seg.end_pole_x));
+                    self.seg_zone.insert(seg.idx, zi);
+                }
+                self.seg_known_sorted = self.seg_known.windows(2).all(|w| w[0] <= w[1]);
+            }
+        }
+    }
+}
+
+/// 在线 K0：末中枢增量中枢流 + 六路尾帧，只更新当步命中与 verdict 仓。
+/// 完整 K0 帧表延迟到 snapshot/cache 时一次导出，语义与全量路径一致。
+fn collect_k0_struct_hits_fast(
+    bars: &[KlineBar],
+    bar_x: i32,
+    zs_cfg: &ZSConfig,
+    frozen_buy1_x: &mut HashMap<i64, i32>,
+    frozen_sell1_x: &mut HashMap<i64, i32>,
+    verdict_store: &mut HashMap<String, crate::bs_eval::BsVerdictFrame>,
+    cache: &mut K0OnlineCache,
+) -> (Vec<BarZsHit>, Vec<BarBs1Hit>) {
+    if bars.is_empty() || bar_x < 0 {
+        return (Vec::new(), Vec::new());
+    }
+    cache.sync(bars, zs_cfg);
+    let segs = &cache.segs;
+    let Some(zs_stream) = cache.zs.as_ref() else {
+        return (Vec::new(), Vec::new());
+    };
+    let zs_list = zs_stream.zs_list();
+    if zs_list.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let asof = bars.last().map(|b| b.idx).unwrap_or(-1);
+    let mut buy1 = crate::buy1::find_buy1_tail(zs_list, segs, 0, None);
+    let mut sell1 = crate::buy1::find_sell1_tail(zs_list, segs, 0, None);
+    let buy2 = crate::buy2::find_buy2_tail(zs_list, segs, 0, None);
+    let sell2 = crate::buy2::find_sell2_tail(zs_list, segs, 0, None);
+    let buy_n = crate::buy_n::find_buy_n_tail(zs_list, segs, 0, None);
+    let sell_n = crate::buy_n::find_sell_n_tail(zs_list, segs, 0, None);
+    crate::bs_eval::judge_k0_frames_update_tail_cached(
+        asof, zs_list, segs, &buy1, &sell1, &buy2, &sell2, &buy_n, &sell_n,
+        verdict_store, None, &cache.seg_zone, &cache.seg_known, cache.seg_known_sorted,
+    );
+
+    let mut zs_hits = Vec::new();
+    let zi = zs_list.len() - 1;
+    let z = &zs_list[zi];
+    if let (Some(&first_mi), Some(&last_mi)) = (z.member_segs.first(), z.member_segs.last()) {
+        if let (Some(first), Some(last)) = (segs.get(first_mi), segs.get(last_mi)) {
+            let x1 = first.begin_pole_x.min(last.begin_pole_x);
+            let x2 = first.end_pole_x.max(last.end_pole_x);
+            if x1 <= bar_x && bar_x <= x2 {
+                zs_hits.push(BarZsHit {
+                    kn: 0,
+                    seq: zi as i32,
+                    high: z.zg,
+                    low: z.zd,
+                    is_sure: z.is_sure,
+                });
+            }
+        }
+    }
+
+    let mut bs1_hits = Vec::new();
+    for f in &mut buy1 {
+        let fx = *frozen_buy1_x.entry(f.seg_idx).or_insert(f.x);
+        f.x = fx;
+        if fx == bar_x {
+            bs1_hits.push(BarBs1Hit {
+                kn: 0,
+                side: "B".to_string(),
+                label: f.label.clone(),
+                x: fx,
+                price: f.price,
+            });
+        }
+    }
+    for f in &mut sell1 {
+        let fx = *frozen_sell1_x.entry(f.seg_idx).or_insert(f.x);
+        f.x = fx;
+        if fx == bar_x {
+            bs1_hits.push(BarBs1Hit {
+                kn: 0,
+                side: "S".to_string(),
+                label: f.label.clone(),
+                x: fx,
+                price: f.price,
+            });
+        }
+    }
+    (zs_hits, bs1_hits)
+}
+
+/// 全量 K0 帧表（不重判 verdict；从既有 store 导出稳定排序结果）。
+fn compute_k0_full_frames_no_judge(
+    bars: &[KlineBar],
+    zs_cfg: &ZSConfig,
+    store: &HashMap<String, crate::bs_eval::BsVerdictFrame>,
+) -> K0ZsBsFrames {
+    if bars.is_empty() {
+        return K0ZsBsFrames::default();
+    }
+    let segs = k0_bars_to_segments(bars);
+    let zs_list = crate::zs::find_zs(&segs, 0, zs_cfg);
+    K0ZsBsFrames {
+        zs: crate::zs::zs_frames_from_list(&zs_list, &segs, 0),
+        buy1: crate::buy1::find_buy1(&zs_list, &segs, 0),
+        sell1: crate::buy1::find_sell1(&zs_list, &segs, 0),
+        buy2: crate::buy2::find_buy2(&zs_list, &segs, 0),
+        sell2: crate::buy2::find_sell2(&zs_list, &segs, 0),
+        buy_n: crate::buy_n::find_buy_n(&zs_list, &segs, 0),
+        sell_n: crate::buy_n::find_sell_n(&zs_list, &segs, 0),
+        bs_verdict: crate::bs_eval::sorted_verdict_frames(store),
+    }
 }
 
 /// K0 中枢/BS 帧（未钉 discovery x；与黄金 `build_k0_zs_and_bs1` 同构，供 bundle 复用）
@@ -1887,6 +2224,40 @@ pub(crate) fn compute_k0_zs_bs_with_store(
     }
 }
 
+/// 在线 K0：只推进跨步 verdict 仓，不排序/克隆完整 verdict 帧表。
+/// 完整 `bs_verdict` 由 `PipelineState::ensure_k0_verdict_frames` 在快照/缓存时一次导出。
+fn compute_k0_online_frames(
+    bars: &[KlineBar],
+    zs_cfg: &ZSConfig,
+    store: &mut HashMap<String, crate::bs_eval::BsVerdictFrame>,
+) -> K0ZsBsFrames {
+    if bars.is_empty() {
+        return K0ZsBsFrames::default();
+    }
+    let segs = k0_bars_to_segments(bars);
+    let zs_list = crate::zs::find_zs(&segs, 0, zs_cfg);
+    let buy1 = crate::buy1::find_buy1(&zs_list, &segs, 0);
+    let sell1 = crate::buy1::find_sell1(&zs_list, &segs, 0);
+    let buy2 = crate::buy2::find_buy2(&zs_list, &segs, 0);
+    let sell2 = crate::buy2::find_sell2(&zs_list, &segs, 0);
+    let buy_n = crate::buy_n::find_buy_n(&zs_list, &segs, 0);
+    let sell_n = crate::buy_n::find_sell_n(&zs_list, &segs, 0);
+    let asof = bars.last().map(|b| b.idx).unwrap_or(-1);
+    crate::bs_eval::judge_k0_frames_update_tail(
+        asof, &zs_list, &segs, &buy1, &sell1, &buy2, &sell2, &buy_n, &sell_n, store, None,
+    );
+    K0ZsBsFrames {
+        zs: crate::zs::zs_frames_from_list(&zs_list, &segs, 0),
+        buy1,
+        sell1,
+        buy2,
+        sell2,
+        buy_n,
+        sell_n,
+        bs_verdict: Vec::new(),
+    }
+}
+
 /// K0 原生中枢/一类BS 当步命中（kn=0）；discovery x 钉死，与结构层同构写入 bar_features
 /// 顺带产出未钉 x 的 K0 帧，供 bundle 复用，避免再跑一遍 find_zs/BS。
 fn collect_k0_struct_hits(
@@ -1902,7 +2273,7 @@ fn collect_k0_struct_hits(
     }
     let end = (bar_x as usize).min(bars.len() - 1);
     let prefix = &bars[..=end];
-    let frames = compute_k0_zs_bs_with_store(prefix, zs_cfg, verdict_store);
+    let frames = compute_k0_online_frames(prefix, zs_cfg, verdict_store);
     let mut buy1 = frames.buy1.clone();
     let mut sell1 = frames.sell1.clone();
     for f in &mut buy1 {
@@ -1971,11 +2342,20 @@ pub struct PipelineState {
     k0_frozen_sell1_x: HashMap<i64, i32>,
     /// K0 BSP verdict 终态冻结
     k0_verdict_store: HashMap<String, crate::bs_eval::BsVerdictFrame>,
+    /// K0 `bs_verdict` 表待从 store 排序导出（批量/逐根热路径不每步重排）
+    #[serde(skip)]
+    k0_verdict_dirty: bool,
+    /// 在线 K0 增量缓存（段表 + 中枢流；恢复后首次 append 自动重建）
+    #[serde(skip)]
+    k0_online: K0OnlineCache,
+    /// 稀疏 Delta 上一步结构基线（仅 FFI 步进使用；不落盘）
+    #[serde(skip)]
+    pub(crate) sparse_prev: Option<crate::delta::PipelineDeltaStructure>,
 }
 
 /// Persistent state format. Bump when a structural rule, cached state layout, or
 /// option interpretation changes so older logical results can never be restored.
-pub const PIPELINE_STATE_CACHE_VERSION: u32 = 1;
+pub const PIPELINE_STATE_CACHE_VERSION: u32 = 2;
 
 #[derive(Serialize, Deserialize)]
 struct PipelineStateCacheEnvelope {
@@ -2009,6 +2389,9 @@ impl PipelineState {
             k0_frozen_buy1_x: HashMap::new(),
             k0_frozen_sell1_x: HashMap::new(),
             k0_verdict_store: HashMap::new(),
+            k0_verdict_dirty: false,
+            k0_online: K0OnlineCache::default(),
+            sparse_prev: None,
         }
     }
 
@@ -2036,10 +2419,11 @@ impl PipelineState {
     }
 
     /// Save this exact as-of prefix to an app-owned compressed cache file.
-    pub fn save_cache_file(&self, path: &Path, data_key: &str) -> Result<(), String> {
+    pub fn save_cache_file(&mut self, path: &Path, data_key: &str) -> Result<(), String> {
         if data_key.is_empty() {
             return Err("pipeline cache data_key 不能为空".into());
         }
+        self.ensure_k0_verdict_frames();
         if self.bar_level_snaps.len() != self.bars.len()
             || self.bar_k_snaps.len() != self.bars.len()
             || self.bar_seg_rows.len() != self.bars.len()
@@ -2214,15 +2598,16 @@ impl PipelineState {
 
         let mut zs_hits = Vec::new();
         let mut bs1_hits = Vec::new();
-        let (z0, b0, k0_frames) = collect_k0_struct_hits(
+        let (z0, b0) = collect_k0_struct_hits_fast(
             &self.bars,
             bar_x,
             &self.opt.zs_config,
             &mut self.k0_frozen_buy1_x,
             &mut self.k0_frozen_sell1_x,
             &mut self.k0_verdict_store,
+            &mut self.k0_online,
         );
-        self.k0_zs_bs = k0_frames;
+        self.k0_verdict_dirty = true;
         zs_hits.extend(z0);
         bs1_hits.extend(b0);
         for lv in self.levels.iter_mut() {
@@ -2247,6 +2632,7 @@ impl PipelineState {
     /// 非消费快照：会话仍存活，供 FFI 每步返回 bundle（Phase 1.5）
     /// `bar_*` 只 Arc 共享，不再全历史 clone。
     pub fn snapshot(&mut self) -> PipelineResult {
+        self.ensure_k0_verdict_frames();
         self.ensure_bar_features();
         PipelineResult {
             levels: self.export_levels(),
@@ -2311,6 +2697,19 @@ impl PipelineState {
         Arc::clone(&self.bar_features)
     }
 
+    pub fn ensure_k0_verdict_frames(&mut self) {
+        if !self.k0_verdict_dirty {
+            return;
+        }
+        self.k0_zs_bs = compute_k0_full_frames_no_judge(
+            &self.bars,
+            &self.opt.zs_config,
+            &self.k0_verdict_store,
+        );
+        self.k0_verdict_dirty = false;
+    }
+
+    /// 保证 K0 完整帧可用后克隆（供 bundle 组装）。
     pub(crate) fn k0_zs_bs_clone(&self) -> K0ZsBsFrames {
         self.k0_zs_bs.clone()
     }

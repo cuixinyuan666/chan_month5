@@ -309,14 +309,6 @@ fn zs_event_x(zs: &ZS, segs: &[LevelSegment]) -> i32 {
         .unwrap_or(0)
 }
 
-fn zs_containing_seg<'a>(zs_list: &'a [ZS], segs: &[LevelSegment], seg_idx: i64) -> Option<(usize, &'a ZS)> {
-    zs_list.iter().enumerate().find(|(_, z)| {
-        z.member_segs.iter().any(|&mi| {
-            segs.get(mi).map(|s| s.idx == seg_idx).unwrap_or(false)
-        })
-    })
-}
-
 /// 一类/二类同框保护极值：买=已见最低，卖=已见最高（只看 bsp_x 当时已可见成员）。
 fn box_extreme_at(
     zs: &ZS,
@@ -363,17 +355,21 @@ fn judge_one(
     segs: &[LevelSegment],
     asof: i32,
     active_idx: Option<i64>,
+    zone_by_seg: &HashMap<i64, usize>,
+    seg_known: &[i32],
+    seg_known_sorted: bool,
 ) -> (Option<Hit>, Option<Hit>) {
     if asof < ev.x {
         return (None, None);
     }
-    let Some((zi, this_zs)) = zs_containing_seg(zs_list, segs, ev.seg_idx) else {
+    let Some(&zi) = zone_by_seg.get(&ev.seg_idx) else {
         return (None, None);
     };
+    let this_zs = &zs_list[zi];
 
     let mut success: Option<Hit> = None;
     let mut failure: Option<Hit> = None;
-    let bump_ok = |slot: &mut Option<Hit>, hit: Hit| {
+    let bumps = |slot: &mut Option<Hit>, hit: Hit| {
         if hit.x < ev.x || hit.x > asof {
             return;
         }
@@ -403,7 +399,7 @@ fn judge_one(
                 if s.idx == ev.seg_idx {
                     continue;
                 }
-                let hx = seg_known_x(s);
+                let hx = seg_known.get(mi).copied().unwrap_or_else(|| seg_known_x(s));
                 if hx <= ev.x || hx > asof {
                     continue;
                 }
@@ -412,7 +408,7 @@ fn judge_one(
                     BsSide::Sell => s.high > prot && !approx_eq(s.high, prot),
                 };
                 if broken {
-                    bump_ok(
+                    bumps(
                         &mut failure,
                         Hit {
                             x: hx.max(ev.x),
@@ -430,57 +426,77 @@ fn judge_one(
 
     // 全类：后续非本框成员段相对本框 ZG/ZD 的离开。不要求新 ZS 已形成/定型。
     // 买：升破 ZG=顺向确认，跌破 ZD=反向证伪；卖镜像。本框延伸成员不是离开。
-    let member_set: std::collections::HashSet<usize> =
-        this_zs.member_segs.iter().copied().collect();
-    for (si, s) in segs.iter().enumerate() {
-        if member_set.contains(&si) {
+    let start = if seg_known_sorted {
+        seg_known.partition_point(|&x| x <= ev.x)
+    } else {
+        0
+    };
+    let mut first_seg_hit_x: Option<i32> = None;
+    for (si, s) in segs.iter().enumerate().skip(start) {
+        let hx = seg_known.get(si).copied().unwrap_or_else(|| seg_known_x(s));
+        if hx <= ev.x {
             continue;
         }
-        let hx = seg_known_x(s);
-        if hx <= ev.x || hx > asof {
+        if hx > asof {
+            if seg_known_sorted {
+                break;
+            }
+            continue;
+        }
+        if let Some(fx) = first_seg_hit_x {
+            if hx > fx {
+                break;
+            }
+        }
+        if this_zs.member_segs.contains(&si) {
             continue;
         }
         let above = s.high > this_zs.zg && !approx_eq(s.high, this_zs.zg);
         let below = s.low < this_zs.zd && !approx_eq(s.low, this_zs.zd);
+        let at_x = hx.max(ev.x);
         match ev.side {
             BsSide::Buy => {
                 if above {
-                    bump_ok(
+                    bumps(
                         &mut success,
                         Hit {
-                            x: hx.max(ev.x),
+                            x: at_x,
                             reason: "leave_above_zg".to_string(),
                         },
                     );
+                    first_seg_hit_x = Some(first_seg_hit_x.map_or(at_x, |v| v.min(at_x)));
                 }
                 if below {
-                    bump_ok(
+                    bumps(
                         &mut failure,
                         Hit {
-                            x: hx.max(ev.x),
+                            x: at_x,
                             reason: "leave_below_zd".to_string(),
                         },
                     );
+                    first_seg_hit_x = Some(first_seg_hit_x.map_or(at_x, |v| v.min(at_x)));
                 }
             }
             BsSide::Sell => {
                 if below {
-                    bump_ok(
+                    bumps(
                         &mut success,
                         Hit {
-                            x: hx.max(ev.x),
+                            x: at_x,
                             reason: "leave_below_zd".to_string(),
                         },
                     );
+                    first_seg_hit_x = Some(first_seg_hit_x.map_or(at_x, |v| v.min(at_x)));
                 }
                 if above {
-                    bump_ok(
+                    bumps(
                         &mut failure,
                         Hit {
-                            x: hx.max(ev.x),
+                            x: at_x,
                             reason: "leave_above_zg".to_string(),
                         },
                     );
+                    first_seg_hit_x = Some(first_seg_hit_x.map_or(at_x, |v| v.min(at_x)));
                 }
             }
         }
@@ -500,7 +516,7 @@ fn judge_one(
         match ev.side {
             BsSide::Buy => {
                 if above {
-                    bump_ok(
+                    bumps(
                         &mut success,
                         Hit {
                             x: hx.max(ev.x),
@@ -509,7 +525,7 @@ fn judge_one(
                     );
                 }
                 if below {
-                    bump_ok(
+                    bumps(
                         &mut failure,
                         Hit {
                             x: hx.max(ev.x),
@@ -521,7 +537,7 @@ fn judge_one(
             BsSide::Sell => {
                 // 卖镜像：下移=顺向成功，上移=反向失败
                 if below {
-                    bump_ok(
+                    bumps(
                         &mut success,
                         Hit {
                             x: hx.max(ev.x),
@@ -530,7 +546,7 @@ fn judge_one(
                     );
                 }
                 if above {
-                    bump_ok(
+                    bumps(
                         &mut failure,
                         Hit {
                             x: hx.max(ev.x),
@@ -578,7 +594,118 @@ fn apply_hits(frame: &mut BsVerdictFrame, success: Option<Hit>, failure: Option<
     }
 }
 
-/// 单层入口：K0/K1/…/KN 共用。store 跨步冻结终态。
+/// 单层入口：K0/K1/…/KN 共用。只推进跨步 verdict 仓，不克隆/排序全表。
+/// 结果帧在需要时由 `sorted_verdict_frames` 一次导出（批量/快照路径不再每步重排）。
+pub fn judge_level_update(
+    asof: i32,
+    zs_list: &[ZS],
+    segs: &[LevelSegment],
+    live_events: &[BsEvent],
+    store: &mut HashMap<String, BsVerdictFrame>,
+    active_idx: Option<i64>,
+) {
+    if asof < 0 {
+        return;
+    }
+    let mut zone_by_seg: HashMap<i64, usize> = HashMap::new();
+    for (zi, zs) in zs_list.iter().enumerate() {
+        for &mi in &zs.member_segs {
+            if let Some(seg) = segs.get(mi) {
+                zone_by_seg.entry(seg.idx).or_insert(zi);
+            }
+        }
+    }
+    let seg_known: Vec<i32> = segs.iter().map(seg_known_x).collect();
+    let seg_known_sorted = seg_known.windows(2).all(|w| w[0] <= w[1]);
+
+    let mut live_keys: std::collections::HashSet<String> =
+        std::collections::HashSet::with_capacity(live_events.len());
+    for ev in live_events {
+        if ev.x > asof || ev.seg_idx < 0 {
+            continue;
+        }
+        let k = ev.stable_key();
+        live_keys.insert(k.clone());
+        if !store.contains_key(&k) {
+            store.insert(k.clone(), pending_frame(ev));
+        }
+        let is_terminal = store
+            .get(&k)
+            .map(|f| f.state_enum().is_terminal())
+            .unwrap_or(false);
+        if is_terminal {
+            continue;
+        }
+        let (ok, bad) = judge_one(
+            ev,
+            zs_list,
+            segs,
+            asof,
+            active_idx,
+            &zone_by_seg,
+            &seg_known,
+            seg_known_sorted,
+        );
+        if let Some(frame) = store.get_mut(&k) {
+            apply_hits(frame, ok, bad);
+        }
+    }
+
+    // 已入库但本步 live 未再吐出的 BSP：仍用原字段继续判（不回写 BSP）。
+    if live_keys.len() < store.len() {
+        let pending_keys: Vec<String> = store
+            .iter()
+            .filter(|(k, v)| !v.state_enum().is_terminal() && !live_keys.contains(*k))
+            .map(|(k, _)| k.clone())
+            .collect();
+        for k in pending_keys {
+            let ev = {
+                let Some(f) = store.get(&k) else { continue };
+                let Some(side) = BsSide::from_str(&f.side) else { continue };
+                BsEvent {
+                    side,
+                    cls: f.cls,
+                    seq: 0,
+                    zs_seq: f.zs_seq,
+                    x: f.bsp_x,
+                    price: f.price,
+                    label: f.label.clone(),
+                    seg_idx: f.seg_idx,
+                    level: f.level,
+                }
+            };
+            let (ok, bad) = judge_one(
+                &ev,
+                zs_list,
+                segs,
+                asof,
+                active_idx,
+                &zone_by_seg,
+                &seg_known,
+                seg_known_sorted,
+            );
+            if let Some(frame) = store.get_mut(&k) {
+                apply_hits(frame, ok, bad);
+            }
+        }
+    }
+}
+
+/// 从 verdict 仓导出稳定顺序的完整帧表（仅快照/导出调用）。
+pub fn sorted_verdict_frames(store: &HashMap<String, BsVerdictFrame>) -> Vec<BsVerdictFrame> {
+    let mut out: Vec<BsVerdictFrame> = store.values().cloned().collect();
+    out.sort_by(|a, b| {
+        a.bsp_x
+            .cmp(&b.bsp_x)
+            .then(a.level.cmp(&b.level))
+            .then(a.cls.cmp(&b.cls))
+            .then(a.side.cmp(&b.side))
+            .then(a.seg_idx.cmp(&b.seg_idx))
+            .then(a.label.cmp(&b.label))
+    });
+    out
+}
+
 pub fn judge_level(
     asof: i32,
     zs_list: &[ZS],
@@ -587,33 +714,147 @@ pub fn judge_level(
     store: &mut HashMap<String, BsVerdictFrame>,
     active_idx: Option<i64>,
 ) -> Vec<BsVerdictFrame> {
-    let mut live_keys = std::collections::HashSet::new();
-    for ev in live_events {
+    judge_level_update(asof, zs_list, segs, live_events, store, active_idx);
+    sorted_verdict_frames(store)
+}
+
+/// 便捷：无跨步仓的一次性评判（asof 前缀自洽；终态仍按首次事件冻结）。
+pub fn judge_bsp(
+    asof: i32,
+    zs_list: &[ZS],
+    segs: &[LevelSegment],
+    live_events: &[BsEvent],
+    active_idx: Option<i64>,
+) -> Vec<BsVerdictFrame> {
+    let mut store = HashMap::new();
+    judge_level(asof, zs_list, segs, live_events, &mut store, active_idx)
+}
+
+fn collect_bs_events_for_zone(
+    buy1: &[Buy1Frame],
+    sell1: &[Sell1Frame],
+    buy2: &[Buy2Frame],
+    sell2: &[Sell2Frame],
+    buy_n: &[BuyNFrame],
+    sell_n: &[SellNFrame],
+    zs_seq: i32,
+) -> Vec<BsEvent> {
+    let mut out = Vec::new();
+    if zs_seq < 0 {
+        return out;
+    }
+    out.extend(
+        buy1.iter()
+            .filter(|f| f.zs_seq == zs_seq)
+            .filter_map(event_from_buy1),
+    );
+    out.extend(
+        sell1.iter()
+            .filter(|f| f.zs_seq == zs_seq)
+            .filter_map(event_from_sell1),
+    );
+    out.extend(
+        buy2.iter()
+            .filter(|f| f.zs_seq == zs_seq)
+            .filter_map(event_from_buy2),
+    );
+    out.extend(
+        sell2.iter()
+            .filter(|f| f.zs_seq == zs_seq)
+            .filter_map(event_from_sell2),
+    );
+    out.extend(
+        buy_n.iter()
+            .filter(|f| f.zs_seq == zs_seq)
+            .filter_map(event_from_buy_n),
+    );
+    out.extend(
+        sell_n.iter()
+            .filter(|f| f.zs_seq == zs_seq)
+            .filter_map(event_from_sell_n),
+    );
+    out
+}
+
+/// K0 在线热路径：新增 BSP 只可能来自当前末个中枢（旧中枢已定型，帧表稳定）；
+/// 其余待定事件直接遍历 verdict 仓重判。语义与全量 `judge_frames_update` 等价。
+pub fn judge_k0_frames_update_tail(
+    asof: i32,
+    zs_list: &[ZS],
+    segs: &[LevelSegment],
+    buy1: &[Buy1Frame],
+    sell1: &[Sell1Frame],
+    buy2: &[Buy2Frame],
+    sell2: &[Sell2Frame],
+    buy_n: &[BuyNFrame],
+    sell_n: &[SellNFrame],
+    store: &mut HashMap<String, BsVerdictFrame>,
+    active_idx: Option<i64>,
+) {
+    let mut zone_by_seg: HashMap<i64, usize> = HashMap::new();
+    for (zi, zs) in zs_list.iter().enumerate() {
+        for &mi in &zs.member_segs {
+            if let Some(seg) = segs.get(mi) {
+                zone_by_seg.entry(seg.idx).or_insert(zi);
+            }
+        }
+    }
+    let seg_known: Vec<i32> = segs.iter().map(seg_known_x).collect();
+    let seg_known_sorted = seg_known.windows(2).all(|w| w[0] <= w[1]);
+    judge_k0_frames_update_tail_cached(
+        asof,
+        zs_list,
+        segs,
+        buy1,
+        sell1,
+        buy2,
+        sell2,
+        buy_n,
+        sell_n,
+        store,
+        active_idx,
+        &zone_by_seg,
+        &seg_known,
+        seg_known_sorted,
+    );
+}
+
+/// K0 末中枢事件增量 + 全仓待定复判，复用调用方维护的 seg→中枢映射与已知 x 表。
+pub fn judge_k0_frames_update_tail_cached(
+    asof: i32,
+    zs_list: &[ZS],
+    segs: &[LevelSegment],
+    buy1: &[Buy1Frame],
+    sell1: &[Sell1Frame],
+    buy2: &[Buy2Frame],
+    sell2: &[Sell2Frame],
+    buy_n: &[BuyNFrame],
+    sell_n: &[SellNFrame],
+    store: &mut HashMap<String, BsVerdictFrame>,
+    active_idx: Option<i64>,
+    zone_by_seg: &HashMap<i64, usize>,
+    seg_known: &[i32],
+    seg_known_sorted: bool,
+) {
+    if asof < 0 {
+        return;
+    }
+    let tail_zs = zs_list.len().saturating_sub(1) as i32;
+    let tail_events =
+        collect_bs_events_for_zone(buy1, sell1, buy2, sell2, buy_n, sell_n, tail_zs);
+    for ev in &tail_events {
         if ev.x > asof || ev.seg_idx < 0 {
             continue;
         }
         let k = ev.stable_key();
-        live_keys.insert(k.clone());
-        store.entry(k).or_insert_with(|| pending_frame(ev));
+        if !store.contains_key(&k) {
+            store.insert(k, pending_frame(ev));
+        }
     }
 
-    for ev in live_events {
-        if ev.x > asof || ev.seg_idx < 0 {
-            continue;
-        }
-        let k = ev.stable_key();
-        let Some(frame) = store.get_mut(&k) else { continue };
-        if frame.state_enum().is_terminal() {
-            continue;
-        }
-        let (ok, bad) = judge_one(ev, zs_list, segs, asof, active_idx);
-        apply_hits(frame, ok, bad);
-    }
-
-    // 已入库但本步 live 未再吐出的 BSP：仍用原字段继续判（不回写 BSP）。
     let pending_keys: Vec<String> = store
         .iter()
-        .filter(|(k, v)| !v.state_enum().is_terminal() && !live_keys.contains(*k))
+        .filter(|(_, v)| !v.state_enum().is_terminal())
         .map(|(k, _)| k.clone())
         .collect();
     for k in pending_keys {
@@ -632,35 +873,39 @@ pub fn judge_level(
                 level: f.level,
             }
         };
-        let (ok, bad) = judge_one(&ev, zs_list, segs, asof, active_idx);
+        let (ok, bad) = judge_one(
+            &ev,
+            zs_list,
+            segs,
+            asof,
+            active_idx,
+            zone_by_seg,
+            seg_known,
+            seg_known_sorted,
+        );
         if let Some(frame) = store.get_mut(&k) {
             apply_hits(frame, ok, bad);
         }
     }
-
-    let mut out: Vec<BsVerdictFrame> = store.values().cloned().collect();
-    out.sort_by(|a, b| {
-        a.bsp_x
-            .cmp(&b.bsp_x)
-            .then(a.level.cmp(&b.level))
-            .then(a.cls.cmp(&b.cls))
-            .then(a.side.cmp(&b.side))
-            .then(a.seg_idx.cmp(&b.seg_idx))
-            .then(a.label.cmp(&b.label))
-    });
-    out
 }
 
-/// 便捷：无跨步仓时的一次性评判（asof 前缀自洽；终态仍按首次事件冻结）。
-pub fn judge_bsp(
+/// 推进跨步判定仓，不构造完整输出（在线 append 热路径用）。
+#[allow(dead_code)]
+pub fn judge_frames_update(
     asof: i32,
     zs_list: &[ZS],
     segs: &[LevelSegment],
-    live_events: &[BsEvent],
+    buy1: &[Buy1Frame],
+    sell1: &[Sell1Frame],
+    buy2: &[Buy2Frame],
+    sell2: &[Sell2Frame],
+    buy_n: &[BuyNFrame],
+    sell_n: &[SellNFrame],
+    store: &mut HashMap<String, BsVerdictFrame>,
     active_idx: Option<i64>,
-) -> Vec<BsVerdictFrame> {
-    let mut store = HashMap::new();
-    judge_level(asof, zs_list, segs, live_events, &mut store, active_idx)
+) {
+    let events = collect_bs_events(buy1, sell1, buy2, sell2, buy_n, sell_n);
+    judge_level_update(asof, zs_list, segs, &events, store, active_idx);
 }
 
 /// 从六路帧评判一层（K0 与 K1+ 同一入口）。
