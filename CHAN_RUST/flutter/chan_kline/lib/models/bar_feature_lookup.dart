@@ -23,7 +23,6 @@ import '../compute/kn_volume_series_compute.dart';
 import '../compute/adjacent_ratio_compute.dart';
 import '../compute/line_slope_compute.dart';
 import '../compute/fx_extend_line_compute.dart';
-import '../compute/wnmr_segment_compute.dart';
 import '../compute/fx_pole_snug_compute.dart';
 import '../compute/trend_line_compute.dart';
 import '../compute/trend_model_compute.dart';
@@ -521,6 +520,8 @@ class BarFeatureLookup {
     List<ZSFrame> zsK0Frames = const [],
     /// tip 三类+上界（与 catalog maxBsClass 同口径；默认至少 9）
     int maxBsClass = 9,
+    /// 可选外部共享展示轨（与本步 ratio/rhythm 等复用同一次重算）。
+    DisplayTrackComputer? displayTrackOverride,
   }) {
     final trendModelConfig = mathIndicatorConfig.asTrendModel;
     final byIdx = <int, Map<String, dynamic>>{};
@@ -1112,50 +1113,58 @@ class BarFeatureLookup {
         if (lv.level > maxLevel) maxLevel = lv.level;
       }
       final maxD = maxLevel;
+      // 技术线族（三极/对弦/对弦平移/贴合）统一走「一次扫窗、逐柱取槽位」轨迹：
+      // 旧实现逐柱重排极点并重建全部窗组，8452 根数据是 O(n²) 级卡死主因。
       for (var dkn = 0; dkn <= maxD; dkn++) {
-        for (final b in bars) {
+        final tripleSeries = calcTripleTrajectorySeries(
+          displayKn: dkn,
+          bars: bars,
+          k0Confirms: k0Confirms,
+          levels: levels,
+          asOf: asOf,
+        );
+        final quadSeries = calcQuadPairTrajectorySeries(
+          displayKn: dkn,
+          bars: bars,
+          k0Confirms: k0Confirms,
+          levels: levels,
+          asOf: asOf,
+        );
+        final chordSeries = calcChordTranslatedTrajectorySeries(
+          displayKn: dkn,
+          bars: bars,
+          k0Confirms: k0Confirms,
+          levels: levels,
+          asOf: asOf,
+        );
+        for (var bi = 0; bi < bars.length; bi++) {
+          final b = bars[bi];
           if (asOf != null && b.idx > asOf) continue;
-          final poles = collectLevelFxPoles(
-            displayKn: dkn,
-            bars: bars,
-            k0Confirms: k0Confirms,
-            levels: levels,
-            asOf: b.idx,
-          );
-          // tip 读数=延长线落到本根 K0 的价格（非斜率）
-          final tPx = triplePriceReadout(
-            calcAllTripleGroups(poles),
-            atX: b.idx,
-            focusX: b.idx,
-          );
-          // 顶底对弦：与十字信息、主图轨迹同一入口（价 + 窗组标记）
-          final quadGroups = calcAllQuadGroups(poles);
-          final qTop = quadTopSlot(quadGroups, atX: b.idx, focusX: b.idx);
-          final qBot = quadBottomSlot(quadGroups, atX: b.idx, focusX: b.idx);
           final row = byIdx.putIfAbsent(b.idx, () => {'idx': b.idx});
           final sub = row.putIfAbsent('sub', () => <String, dynamic>{})
               as Map<String, dynamic>;
+          final tPx = bi < tripleSeries.length ? tripleSeries[bi]?.price : null;
           if (tPx != null) sub['fx_triple_price_$dkn'] = tPx;
-          if (qTop.price != null) {
-            sub['fx_quad_top_price_$dkn'] = qTop.price;
-            sub['fx_quad_top_span_$dkn'] = qTop.span;
+          final q = bi < quadSeries.length ? quadSeries[bi] : null;
+          if (q != null) {
+            if (q.topPrice != null) {
+              sub['fx_quad_top_price_$dkn'] = q.topPrice;
+              sub['fx_quad_top_span_$dkn'] = q.span;
+            }
+            if (q.bottomPrice != null) {
+              sub['fx_quad_bottom_price_$dkn'] = q.bottomPrice;
+              sub['fx_quad_bottom_span_$dkn'] = q.span;
+            }
           }
-          if (qBot.price != null) {
-            sub['fx_quad_bottom_price_$dkn'] = qBot.price;
-            sub['fx_quad_bottom_span_$dkn'] = qBot.span;
-          }
-          // 对弦平移线：与十字信息、主图轨迹同一入口（价 + 窗组标记）
-          final chord = chordTranslatedSlot(
-            calcAllChordTranslatedGroups(poles),
-            atX: b.idx,
-            focusX: b.idx,
-          );
-          if (chord.price != null) {
+          final chord = bi < chordSeries.length ? chordSeries[bi] : null;
+          if (chord != null) {
             sub['fx_chord_translated_price_$dkn'] = chord.price;
             sub['fx_chord_translated_span_$dkn'] = chord.span;
           }
         }
       }
+      // 无脑买入线段：相邻两段缺口标记只依赖相邻段，一次扫完即可；
+      // 旧实现逐柱重扫全部已可见段（O(n²)）。
       for (var dkn = 0; dkn <= maxD; dkn++) {
         LevelBundle? bundle;
         for (final lv in levels) {
@@ -1166,38 +1175,87 @@ class BarFeatureLookup {
         }
         final segments = bundle?.segments ?? const <LevelSegmentN>[];
         if (segments.length < 2) continue;
-        for (final b in bars) {
+        for (var si = 0; si + 1 < segments.length; si++) {
+          final prev = segments[si];
+          final next = segments[si + 1];
+          final String side;
+          final double price;
+          if (prev.high < next.low) {
+            side = 'buy';
+            price = next.low;
+          } else if (prev.low > next.high) {
+            side = 'sell';
+            price = next.high;
+          } else {
+            continue;
+          }
+          // 与旧逻辑同口径：标记在 prev.endConfirmX 当柱显示，且该柱时下一段也已可见。
+          final markX = prev.endConfirmX;
+          if (asOf != null && markX > asOf) continue;
+          if (next.endConfirmX > markX) continue;
+          final row = byIdx[markX];
+          if (row == null) continue;
+          final sub = row.putIfAbsent('sub', () => <String, dynamic>{})
+              as Map<String, dynamic>;
+          sub[side == 'buy'
+              ? 'wnmr_segment_buy_$dkn'
+              : 'wnmr_segment_sell_$dkn'] = price;
+        }
+      }
+      // 底/顶极贴合线：与主图轨迹共用一次扫版的 trajectory（旧实现逐柱重算版本）。
+      final trendMaxD = maxLevel >= 1 ? maxLevel - 1 : -1;
+      for (var dkn = 0; dkn <= trendMaxD; dkn++) {
+        final bottomSeries = calcBottomSnugTrajectorySeries(
+          displayKn: dkn,
+          bars: bars,
+          k0Confirms: k0Confirms,
+          levels: levels,
+          asOf: asOf,
+        );
+        final topSeries = calcTopSnugTrajectorySeries(
+          displayKn: dkn,
+          bars: bars,
+          k0Confirms: k0Confirms,
+          levels: levels,
+          asOf: asOf,
+        );
+        for (var bi = 0; bi < bars.length; bi++) {
+          final b = bars[bi];
           if (asOf != null && b.idx > asOf) continue;
+          final bottom =
+              bi < bottomSeries.length ? bottomSeries[bi] : null;
+          final top = bi < topSeries.length ? topSeries[bi] : null;
+          if (bottom == null && top == null) continue;
           final row = byIdx.putIfAbsent(b.idx, () => {'idx': b.idx});
           final sub = row.putIfAbsent('sub', () => <String, dynamic>{})
               as Map<String, dynamic>;
-          final visible = [
-            for (final s in segments)
-              if (s.endConfirmX <= b.idx) s,
-          ];
-          for (final mark in wnmrSegmentMarks(visible)) {
-            if (mark.barIndex != b.idx) continue;
-            final key = mark.side == 'buy'
-                ? 'wnmr_segment_buy_$dkn'
-                : 'wnmr_segment_sell_$dkn';
-            sub[key] = mark.price;
+          if (bottom != null) {
+            sub['fx_bottom_snug_price_$dkn'] = bottom.price;
+            sub['fx_bottom_snug_span_$dkn'] = bottom.tag;
+          }
+          if (top != null) {
+            sub['fx_top_snug_price_$dkn'] = top.price;
+            sub['fx_top_snug_span_$dkn'] = top.tag;
           }
         }
       }
-      // 趋势线：父层=displayKn+1（structure），dkn 最大 structureMax-1
-      final trendMaxD = maxLevel >= 1 ? maxLevel - 1 : -1;
+      // 趋势线：父层=displayKn+1（structure），dkn 最大 structureMax-1；
+      // 一次扫全图，按父段确认/活跃父段增量拟合（旧逐柱重算 O(n³) 已废）。
       for (var dkn = 0; dkn <= trendMaxD; dkn++) {
-        for (final b in bars) {
+        final trendSeries = calcTrendLineTrajectorySeries(
+          displayKn: dkn,
+          bars: bars,
+          barFeatures: barFeatures,
+          levels: levels,
+          asOf: asOf,
+        );
+        for (var bi = 0; bi < bars.length; bi++) {
+          final tl = bi < trendSeries.length ? trendSeries[bi] : null;
+          if (tl == null || (tl.support == null && tl.resistance == null)) {
+            continue;
+          }
+          final b = bars[bi];
           if (asOf != null && b.idx > asOf) continue;
-          final tl = trendLinePriceReadout(
-            calcTrendLineGroupsForLevel(
-              displayKn: dkn,
-              levels: levels,
-              asOf: b.idx,
-            ),
-            atX: b.idx,
-            focusX: b.idx,
-          );
           final row = byIdx.putIfAbsent(b.idx, () => {'idx': b.idx});
           final sub = row.putIfAbsent('sub', () => <String, dynamic>{})
               as Map<String, dynamic>;
@@ -1206,45 +1264,6 @@ class BarFeatureLookup {
           }
           if (tl.resistance != null) {
             sub['trend_resist_price_$dkn'] = tl.resistance;
-          }
-        }
-      }
-      // 底/顶极贴合线：与十字信息、主图绘制同一入口（价格 + 父段标记）
-      for (var dkn = 0; dkn <= trendMaxD; dkn++) {
-        for (final b in bars) {
-          if (asOf != null && b.idx > asOf) continue;
-          final bottom = bottomSnugSlot(
-            calcBottomSnugGroupsForLevel(
-              displayKn: dkn,
-              bars: bars,
-              k0Confirms: k0Confirms,
-              levels: levels,
-              asOf: b.idx,
-            ),
-            atX: b.idx,
-            focusX: b.idx,
-          );
-          final top = topSnugSlot(
-            calcTopSnugGroupsForLevel(
-              displayKn: dkn,
-              bars: bars,
-              k0Confirms: k0Confirms,
-              levels: levels,
-              asOf: b.idx,
-            ),
-            atX: b.idx,
-            focusX: b.idx,
-          );
-          final row = byIdx.putIfAbsent(b.idx, () => {'idx': b.idx});
-          final sub = row.putIfAbsent('sub', () => <String, dynamic>{})
-              as Map<String, dynamic>;
-          if (bottom.price != null) {
-            sub['fx_bottom_snug_price_$dkn'] = bottom.price;
-            sub['fx_bottom_snug_span_$dkn'] = bottom.span;
-          }
-          if (top.price != null) {
-            sub['fx_top_snug_price_$dkn'] = top.price;
-            sub['fx_top_snug_span_$dkn'] = top.span;
           }
         }
       }
@@ -1306,6 +1325,19 @@ class BarFeatureLookup {
       }
 
       // MACD/BOLL/RSI/KDJ/Demark：优先读会话冻结仓
+      final displayTrack = displayTrackOverride ??
+          DisplayTrackComputer(
+        bars: bars,
+        levels: levels,
+        barFeatures: barFeatures,
+        combineFrames: combineFrames,
+        k1CombineFrames: k1CombineFrames,
+        segAsOf: asOf,
+        subWindow: subWindow,
+        earlyDynamicUnit: earlyDynamicUnit,
+        preFirstFractalMode: preFirstFractalMode,
+        truncationCheck: truncationCheck,
+      );
       for (var dkn = 0; dkn <= maxLevel; dkn++) {
         final classicFrozenMacd = mathFreezeStore?.macd(dkn);
         final classicFrozenBoll = mathFreezeStore?.boll(dkn);
@@ -1339,67 +1371,62 @@ class BarFeatureLookup {
           asOf: asOf,
         );
         // 回归通道不读冻结仓：基准=父层连线最后一段，随父层端点实时重算
-        final displayTrack = DisplayTrackComputer(
-          bars: bars,
-          levels: levels,
-          barFeatures: barFeatures,
-          combineFrames: combineFrames,
-          k1CombineFrames: k1CombineFrames,
-          segAsOf: asOf,
-          subWindow: subWindow,
-          earlyDynamicUnit: earlyDynamicUnit,
-          preFirstFractalMode: preFirstFractalMode,
-          truncationCheck: truncationCheck,
-        );
-        final regress = computeRegressionChannelForLevel(
-          displayKn: dkn,
-          bars: bars,
-          levels: levels,
-          barFeatures: barFeatures,
-          liveJudgments: collectFractalJudgmentEvents(
-            kn: dkn + 1,
+        final hasParentLevel = levels.any((lv) => lv.level == dkn + 1);
+        final historyForRegress = judgmentHistoryByKn[dkn + 1];
+        final liveJudge = historyForRegress != null &&
+                historyForRegress.isNotEmpty
+            ? (asOf == null
+                ? historyForRegress
+                : [
+                    for (final e in historyForRegress)
+                      if (e.x <= asOf) e,
+                  ])
+            : collectFractalJudgmentEvents(
+                kn: dkn + 1,
+                bars: bars,
+                levels: levels,
+                barFeatures: barFeatures,
+                asOf: asOf,
+                truncationCheck: truncationCheck,
+              );
+        final RegressionChannelK0Series regress;
+        if (!hasParentLevel) {
+          regress = RegressionChannelK0Series(
+            mid: const <double?>[],
+            up: const <double?>[],
+            down: const <double?>[],
+          );
+        } else {
+          final frames = displayTrack.displayFrames(dkn + 1);
+          final units = displayTrack.poleUnitsOfLevel(dkn + 1);
+          regress = computeRegressionChannelForLevel(
+            displayKn: dkn,
             bars: bars,
             levels: levels,
             barFeatures: barFeatures,
+            liveJudgments: liveJudge,
+            k: mathIndicatorConfig.regressK,
             asOf: asOf,
-            truncationCheck: truncationCheck,
-          ),
-          k: mathIndicatorConfig.regressK,
-          asOf: asOf,
-          displayFrames: displayTrack.displayFrames(dkn + 1),
-          poleUnits: displayTrack.poleUnitsOfLevel(dkn + 1),
-        );
+            displayFrames: frames,
+            poleUnits: units,
+          );
+        }
         // 回归通道历史轨迹（逐柱「当时那一段」）：与十字同一入口，
         // 末态视图逐柱现算（不冻结）；回看早于末根时只算当前段，避免 O(n²) 卡顿。
         final fullView = asOf == null || asOf >= bars.length - 1;
         RegressionChannelHistory? regressHist;
         if (fullView && bars.isNotEmpty) {
-          regressHist = computeRegressionChannelHistoryForLevel(
+          regressHist = computeRegressionChannelHistoryFast(
             displayKn: dkn,
             bars: bars,
             levels: levels,
-            barFeatures: barFeatures,
             k: mathIndicatorConfig.regressK,
-            judgmentsAt: (x) => collectFractalJudgmentEvents(
-              kn: dkn + 1,
-              bars: bars,
-              levels: levels,
-              barFeatures: barFeatures,
-              asOf: x,
-              truncationCheck: truncationCheck,
-            ),
-            displayTrackAt: (x) => DisplayTrackComputer(
-              bars: bars,
-              levels: levels,
-              barFeatures: barFeatures,
-              combineFrames: combineFrames,
-              k1CombineFrames: k1CombineFrames,
-              segAsOf: x,
-              subWindow: subWindow,
-              earlyDynamicUnit: earlyDynamicUnit,
-              preFirstFractalMode: preFirstFractalMode,
-              truncationCheck: truncationCheck,
-            ),
+            displayFrames: displayTrack.displayFrames(dkn + 1),
+            poleUnits: displayTrack.poleUnitsOfLevel(dkn + 1),
+            judgmentEvents: liveJudge,
+            barFeatures: barFeatures,
+            truncationCheck: truncationCheck,
+            preFirstFractalMode: preFirstFractalMode,
           );
         }
         for (final b in bars) {

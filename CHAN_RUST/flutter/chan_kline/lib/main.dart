@@ -641,6 +641,8 @@ class _KlineHomePageState extends State<KlineHomePage>
   bool _chipBarsMemoMode = false;
   /// 笔数分布配置（主图左侧；同 JSON 嵌套 tickDist）
   TickDistConfig _tickDistConfig = const TickDistConfig();
+  /// 筹码峰冻结仓后台分片补齐代号：换股/清仓/配置变更时自增，旧任务自动退出。
+  int _chipPeakBackfillGen = 0;
   TelegramSettings _telegramSettings = const TelegramSettings();
   // MARKET_PATCH_20261208：行情获取模式 / 上市日起前 N 笔 / 手输过的代码
   MarketSettings _marketSettings = const MarketSettings();
@@ -659,6 +661,12 @@ class _KlineHomePageState extends State<KlineHomePage>
   TickDistConfig get _sessionTickDistConfig => _tickDistSessionAllowed
       ? _tickDistConfig
       : _tickDistConfig.copyWith(enabled: false, peakLineEnabled: false);
+
+  /// 主图是否会消费筹码峰/笔数峰冻结仓；关掉筹码与笔数且未选筹码峰主图指标时不补算。
+  bool get _needsChipPeakStore =>
+      _sessionChipConfig.enabled ||
+      _sessionTickDistConfig.enabled ||
+      _mainIndicators.any((i) => i.kind.isChipPeak);
 
   Set<SubChartIndicator> get _sessionSubIndicators {
     if (_chipTickDepsAllowed) return _subIndicators;
@@ -1706,6 +1714,7 @@ class _KlineHomePageState extends State<KlineHomePage>
           // 陈浩缓存也靠 identityHashCode 命中，避免每步全量重建。
           chipBars: _chipBars,
           asOf: i,
+          ingestChip: false,
         );
         _mergeDivergenceFreeze(
           bundle,
@@ -1716,6 +1725,13 @@ class _KlineHomePageState extends State<KlineHomePage>
       } catch (_) {
         break;
       }
+    }
+    if (_needsChipPeakStore) {
+      _startChipPeakBackfill(
+        asOf: end,
+        bars: _chipBars,
+        tickBars: _allBars.sublist(0, end + 1),
+      );
     }
   }
 
@@ -1731,6 +1747,7 @@ class _KlineHomePageState extends State<KlineHomePage>
     final baseChanged = cfg.baseMode != _chipConfig.baseMode;
     final decayChanged = cfg.decayEnabled != _chipConfig.decayEnabled ||
         (cfg.decayK - _chipConfig.decayK).abs() > 1e-9;
+    final enabledTurnedOn = !_chipConfig.enabled && cfg.enabled;
     _panelUi(() => _chipConfig = cfg);
     await ChipSettingsStore.save(cfg, tickDist: _tickDistConfig);
     if (baseChanged) {
@@ -1748,14 +1765,28 @@ class _KlineHomePageState extends State<KlineHomePage>
     }
     if (stepChanged || rankChanged || decayChanged) {
       _clearChipCaches();
-      if (_hasSession && _stepIdx >= 0 && _visibleBars.isNotEmpty) {
-        _ingestAllChipPeakSchemes(
+      if (_hasSession &&
+          _stepIdx >= 0 &&
+          _visibleBars.isNotEmpty &&
+          _needsChipPeakStore) {
+        _startChipPeakBackfill(
           asOf: _stepIdx,
           bars: _chipBars,
-          tickBars: _visibleBars,
-          bucketStep: cfg.bucketStep,
+          tickBars: _allBars.sublist(0, _stepIdx + 1),
+          chipConfig: cfg,
         );
       }
+    } else if (enabledTurnedOn &&
+        _hasSession &&
+        _stepIdx >= 0 &&
+        _visibleBars.isNotEmpty &&
+        _needsChipPeakStore) {
+      _startChipPeakBackfill(
+        asOf: _stepIdx,
+        bars: _chipBars,
+        tickBars: _allBars.sublist(0, _stepIdx + 1),
+        chipConfig: cfg,
+      );
     }
   }
 
@@ -1796,6 +1827,7 @@ class _KlineHomePageState extends State<KlineHomePage>
   }
 
   void _clearChipCaches() {
+    _chipPeakBackfillGen++;
     ChenhaoSeriesCache.clear();
     ChipProfileCompute.clearCache();
     TickDistProfileCompute.clearCache();
@@ -1962,20 +1994,50 @@ class _KlineHomePageState extends State<KlineHomePage>
     return [for (var i = 0; i < n; i++) kept[i].withIdx(i - n)];
   }
 
-  /// 口径切换后：从 0 到当前步重新冻结筹码峰（每步只带该步可见区间）。
+  /// 口径切换后：从 0 到当前步重新冻结筹码峰；分批后台补齐，避免主线程一次卡死。
   void _refreezeChipPeaksFromStart() {
     final end = _stepIdx;
-    if (end < 0 || _allBars.isEmpty) return;
+    _chipPeakBackfillGen++;
     _stepFreeze.chipPeakStore.clear();
-    final chipBars = _chipBars;
-    for (var i = 0; i <= end; i++) {
-      _ingestAllChipPeakSchemes(
-        asOf: i,
-        bars: chipBars,
-        tickBars: _allBars.sublist(0, i + 1),
-        bucketStep: _chipConfig.bucketStep,
-      );
-    }
+    if (end < 0 || _allBars.isEmpty || !_needsChipPeakStore) return;
+    _startChipPeakBackfill(
+      asOf: end,
+      bars: _chipBars,
+      tickBars: _allBars.sublist(0, end + 1),
+    );
+  }
+
+  /// 后台分片补齐 0..asOf 的筹码/笔数峰冻结仓；每片让出事件循环，界面不被同步长循环占死。
+  void _startChipPeakBackfill({
+    required int asOf,
+    List<KlineBar>? bars,
+    List<KlineBar>? tickBars,
+    ChipConfig? chipConfig,
+    int chunk = 32,
+  }) {
+    if (!_needsChipPeakStore || asOf < 0 || _allBars.isEmpty) return;
+    final cfg = chipConfig ?? _chipConfig;
+    final chipBars = bars ?? _chipBarsWith(_allBars.sublist(0, asOf + 1));
+    final ticks = tickBars ?? _allBars.sublist(0, asOf + 1);
+    final gen = ++_chipPeakBackfillGen;
+    unawaited(() async {
+      for (var start = 0; start <= asOf; start += chunk) {
+        if (!mounted || gen != _chipPeakBackfillGen || !_needsChipPeakStore) {
+          return;
+        }
+        final upto = start + chunk - 1 > asOf ? asOf : start + chunk - 1;
+        _ingestAllChipPeakSchemes(
+          asOf: upto,
+          bars: chipBars,
+          tickBars: ticks,
+          bucketStep: cfg.bucketStep,
+          chipConfig: cfg,
+          fromX: start,
+        );
+        await Future<void>.delayed(Duration.zero);
+      }
+      if (mounted && gen == _chipPeakBackfillGen) setState(() {});
+    }());
   }
 
   /// 一次性写入空间序 / 量级序 / 纯量级三套编号方案（按 scheme 分区，互不覆盖）。
@@ -1984,19 +2046,33 @@ class _KlineHomePageState extends State<KlineHomePage>
     required List<KlineBar> bars,
     required double bucketStep,
     List<KlineBar>? tickBars,
+    ChipConfig? chipConfig,
+    int fromX = 0,
   }) {
     StepFreezeMerger.ingestAllChipPeakSchemes(
       state: _stepFreeze,
       asOf: asOf,
       bars: bars,
       tickBars: tickBars ?? bars,
-      chipConfig: _chipConfig,
+      chipConfig: chipConfig ?? _chipConfig,
+      fromX: fromX,
     );
   }
 
   Future<void> _updateTickDistConfig(TickDistConfig cfg) async {
+    final turnedOn = !_tickDistConfig.enabled && cfg.enabled;
     _panelUi(() => _tickDistConfig = cfg);
     await ChipSettingsStore.save(_chipConfig, tickDist: cfg);
+    if (turnedOn &&
+        _hasSession &&
+        _stepIdx >= 0 &&
+        _allBars.isNotEmpty &&
+        _needsChipPeakStore) {
+      _startChipPeakBackfill(
+        asOf: _stepIdx,
+        tickBars: _allBars.sublist(0, _stepIdx + 1),
+      );
+    }
   }
 
   /// 设置面板与主界面同步刷新（底部抽屉内开关即时可见）
@@ -2043,6 +2119,7 @@ class _KlineHomePageState extends State<KlineHomePage>
       windowManager.removeListener(this);
     }
     _keepAlive.detach();
+    _chipPeakBackfillGen++;
     _playTimer?.cancel();
     _stepBackTimer?.cancel();
     _longOpHint.dispose();
@@ -3233,6 +3310,7 @@ class _KlineHomePageState extends State<KlineHomePage>
 
   /// 清空会话冻结历史：回首 K / 从 0 重跑走完前必须清，避免重复 merge 崩溃。
   void _clearSessionFreezeHistory() {
+    _chipPeakBackfillGen++;
     _stepFreeze.clear();
   }
 
@@ -3331,10 +3409,19 @@ class _KlineHomePageState extends State<KlineHomePage>
   }
 
   /// 把当前步 History + Math 冻仓打进增量 Lookup（Painter 只消费这份）。
-  void _syncPresentationLookup(List<KlineBar> bars, KlineCombineBundle bundle) {
+  void _syncPresentationLookup(
+    List<KlineBar> bars,
+    KlineCombineBundle bundle, {
+    DisplayTrackComputer? displayTrack,
+  }) {
     final sess = _pipelineSession;
     if (sess == null || !sess.isAlive) return;
     final maxKn = chartMaxKn(levels: bundle.levels, k0Lines: bundle.k0Lines);
+    final _subSet = buildSubIndicatorCatalog(
+      maxKn,
+      truncationCheck: _truncationCheck,
+      maxBsClass: _maxBsClass,
+    ).toSet();
     sess.cache.syncLookup(
       bars: bars,
       buy1HistoryByKn: _stepFreeze.buy1HistoryByKn,
@@ -3349,11 +3436,7 @@ class _KlineHomePageState extends State<KlineHomePage>
       judgmentHistoryByKn: _stepFreeze.judgmentHistoryByKn,
       zsJudgmentHistoryByKn: _stepFreeze.zsJudgmentHistoryByKn,
       zsConfirmHistoryByKn: _stepFreeze.zsConfirmHistoryByKn,
-      subIndicators: buildSubIndicatorCatalog(
-        maxKn,
-        truncationCheck: _truncationCheck,
-        maxBsClass: _maxBsClass,
-      ).toSet(),
+      subIndicators: _subSet,
       truncationCheck: _truncationCheck,
       preFirstFractalMode: _preFirstFractalMode,
       preFirstFractalSubWindow: LevelWindowSettingsStore.enabled,
@@ -3362,6 +3445,7 @@ class _KlineHomePageState extends State<KlineHomePage>
       mathFreezeStore: _stepFreeze.mathFreezeStore,
       diverFreezeStore: _stepFreeze.diverFreezeStore,
       maxBsClass: _maxBsClass,
+      displayTrack: displayTrack,
     );
   }
 
@@ -4208,6 +4292,7 @@ class _KlineHomePageState extends State<KlineHomePage>
         _stepFreeze.stepRhythmStateByKn.clear();
         _stepFreeze.mathFreezeStore.clear();
         _stepFreeze.diverFreezeStore.clear();
+        _chipPeakBackfillGen++;
         _stepFreeze.chipPeakStore.clear();
         _stepFreeze.knClockTimeline.clear();
         _stepFreeze.knClockSeenUnits.clear();
@@ -4317,6 +4402,7 @@ class _KlineHomePageState extends State<KlineHomePage>
         _stepFreeze.stepRhythmStateByKn.clear();
         _stepFreeze.mathFreezeStore.clear();
         _stepFreeze.diverFreezeStore.clear();
+        _chipPeakBackfillGen++;
         _stepFreeze.chipPeakStore.clear();
         _stepFreeze.knClockTimeline.clear();
         _stepFreeze.knClockSeenUnits.clear();
@@ -4445,6 +4531,7 @@ class _KlineHomePageState extends State<KlineHomePage>
     KlineCombineBundle bundle, {
     List<KlineBar>? bars,
     bool copyForPaint = true,
+    DisplayTrackComputer? displayTrack,
   }) {
     StepFreezeMerger.mergeRatioAndRhythm(
       state: _stepFreeze,
@@ -4455,6 +4542,7 @@ class _KlineHomePageState extends State<KlineHomePage>
       copyForPaint: copyForPaint,
       earlyDynamicUnit: _earlyDynamicUnit,
       preFirstFractalMode: _preFirstFractalMode,
+      displayTrackOverride: displayTrack,
     );
   }
 
@@ -4536,7 +4624,10 @@ class _KlineHomePageState extends State<KlineHomePage>
     );
   }
 
-  void _rebuildCombine({bool skipFreezeMerge = false}) {
+  void _rebuildCombine({
+    bool skipFreezeMerge = false,
+    bool skipChipPeakIngest = false,
+  }) {
     if (_chipOnlyMode) return;
     if (_visibleBars.isEmpty) {
       _pipelineSession?.cache.reset();
@@ -4577,6 +4668,26 @@ class _KlineHomePageState extends State<KlineHomePage>
       // 管道仍长于画面：步退用当步仓，冻结历史已有，禁止再合并
       final sessNow = _pipelineSession;
       final asofKeep = sessNow != null && sessNow.len > _visibleCount;
+      // 本步共享展示轨：ratio/rhythm 与 Lookup 共用同一份展示框/承载单元，
+      // 避免同一步把各层虚拟单元与展示框重算两遍（仅参数完全一致时启用）。
+      DisplayTrackComputer? sharedDisplayTrack;
+      if (_visibleBars.isNotEmpty &&
+          _visibleBars.last.idx == _stepIdx &&
+          _earlyDynamicUnit &&
+          _preFirstFractalMode == PreFirstFractalMode.defaultMode) {
+        sharedDisplayTrack = DisplayTrackComputer(
+          bars: _visibleBars,
+          levels: bundle.levels,
+          barFeatures: bundle.barFeatures,
+          combineFrames: bundle.frames,
+          k1CombineFrames: bundle.k1CombineFrames,
+          segAsOf: _stepIdx,
+          subWindow: false,
+          earlyDynamicUnit: true,
+          preFirstFractalMode: PreFirstFractalMode.defaultMode,
+          truncationCheck: _truncationCheck,
+        );
+      }
       Map<int, Set<int>> zsConfirmed = const {};
       if (!asofKeep && !skipFreezeMerge) {
         // 本步展示轨判断事件 → 追加进会话日志
@@ -4590,11 +4701,14 @@ class _KlineHomePageState extends State<KlineHomePage>
         _mergeBsHistory(bundle);
         zsConfirmed = _mergeZsSignalHistory(bundle);
         _recordKnClockStep(bundle);
-        _mergeRatioAndRhythm(bundle);
-        _mergeMathFreeze(bundle);
+        _mergeRatioAndRhythm(bundle, displayTrack: sharedDisplayTrack);
+        _mergeMathFreeze(
+          bundle,
+          ingestChip: !skipChipPeakIngest && _needsChipPeakStore,
+        );
         _mergeDivergenceFreeze(bundle, confirmedX1ByKn: zsConfirmed);
       }
-      _syncPresentationLookup(_visibleBars, bundle);
+      _syncPresentationLookup(_visibleBars, bundle, displayTrack: sharedDisplayTrack);
       final frozenLevels = _levelsWithFrozenBs(bundle.levels);
       setState(() {
         _combineFrames = bundle.frames;
@@ -5038,11 +5152,23 @@ class _KlineHomePageState extends State<KlineHomePage>
         await Future<void>.delayed(Duration.zero);
         if (!mounted) return;
         _stepIdx = end;
+        // 批量直达末态：优先丢弃早期小会话，按末态长度从流水线缓存恢复，
+        // 避免 Rust 从头重算出数秒~十几秒（无缓存时会自动回退 appendBatch）。
+        if (start <= 64 && _pipelineSession != null) {
+          _disposePipelineSession();
+        }
         final bundle = _bundleForVisible(_allBars);
         if (bundle.defaultK0Policy == 'purged') {
           _defaultK0Purged = true;
         }
-        _rebuildCombine();
+        _rebuildCombine(skipChipPeakIngest: true);
+        if (_needsChipPeakStore) {
+          _startChipPeakBackfill(
+            asOf: end,
+            bars: _chipBarsWith(_allBars),
+            tickBars: _allBars,
+          );
+        }
         _logCombineSummary(prefix: '一次性走完(批量)');
         return;
       }
@@ -5149,12 +5275,13 @@ class _KlineHomePageState extends State<KlineHomePage>
         }
       }
       final chipAsOf = growing.isEmpty ? end : growing.last.idx;
-      _ingestAllChipPeakSchemes(
-        asOf: chipAsOf,
-        bars: _chipBarsWith(growing),
-        tickBars: growing,
-        bucketStep: _chipConfig.bucketStep,
-      );
+      if (_needsChipPeakStore) {
+        _startChipPeakBackfill(
+          asOf: chipAsOf,
+          bars: _chipBarsWith(growing),
+          tickBars: growing,
+        );
+      }
       // 循环里已逐 K 合并冻结，末态只刷查表和画面，避免再合一遍
       _rebuildCombine(skipFreezeMerge: true);
       _logCombineSummary(prefix: cancelled ? '一次性走完(取消)' : '一次性走完');

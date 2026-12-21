@@ -62,6 +62,11 @@ class DisplayTrackComputer {
 
   /// 各结构层蜡烛单元缓存：同一展示轨实例内比值/斜率/节奏/回归共用一份结果。
   final Map<int, List<LevelUnitBarView>> _unitViewsMemo = {};
+  /// 各层承载单元（K1Bar）缓存：frames / poleUnits 多次读取同一层时不重复构造。
+  final Map<int, List<K1Bar>> _poleUnitsMemo = {};
+  /// `asOfLevelVirtualK1Bars` 结果缓存（按 `level|asOf`）：
+  /// 展示框、承载单元、首分型前开口跨度会反复取同一层同一 asOf 的基础单元。
+  final Map<String, List<K1Bar>> _asOfVirtualUnitsMemo = {};
 
   /// 首分型前统一取轨判为「本层不出生」的窗口号（随缓存键一起清空）。
   final Set<int> _preFirstUnborn = {};
@@ -80,6 +85,8 @@ class DisplayTrackComputer {
     if (_displayFramesMemoKey == key) return;
     _displayFramesMemo.clear();
     _unitViewsMemo.clear();
+    _poleUnitsMemo.clear();
+    _asOfVirtualUnitsMemo.clear();
     _preFirstUnborn.clear();
     _displayFramesMemoKey = key;
   }
@@ -112,7 +119,9 @@ class DisplayTrackComputer {
   /// K0 没有本层单元，返回空。
   List<K1Bar> poleUnitsOfLevel(int displayKn) {
     if (displayKn < 1) return const [];
-    return <K1Bar>[
+    final cached = _poleUnitsMemo[displayKn];
+    if (cached != null) return cached;
+    final out = <K1Bar>[
       for (final v in unitViewsForLevel(displayKn - 1))
         K1Bar(
           idx: v.bar.idx,
@@ -126,6 +135,8 @@ class DisplayTrackComputer {
           confirmX: v.bar.confirmX,
         ),
     ];
+    _poleUnitsMemo[displayKn] = out;
+    return out;
   }
 
   /// 取某结构层 `unitLevel` 的单元 view（用于合并框横向对齐 / KN 指标画淡实体），
@@ -151,24 +162,28 @@ class DisplayTrackComputer {
   List<K1Bar> _baseVirtualUnits(int unitLevel, LevelBundle bundle) {
     final asOf = segAsOf;
     if (asOf != null) {
-      return asOfLevelVirtualK1Bars(
-        levels: levels,
-        barFeatures: barFeatures,
-        level: unitLevel,
-        asOf: asOf,
-        includeBuilding: true,
-      );
+      return _asOfVirtualUnits(unitLevel, asOf);
     }
     if (subWindow && bars.isNotEmpty) {
-      return asOfLevelVirtualK1Bars(
-        levels: levels,
-        barFeatures: barFeatures,
-        level: unitLevel,
-        asOf: bars.last.idx,
-        includeBuilding: true,
-      );
+      return _asOfVirtualUnits(unitLevel, bars.last.idx);
     }
     return levelBundleVirtualK1Bars(bundle);
+  }
+
+  /// 按 asOf 重建某结构层基础虚拟单元（同层同 asOf 只算一次）。
+  List<K1Bar> _asOfVirtualUnits(int unitLevel, int asOf) {
+    final key = '$unitLevel|$asOf';
+    final cached = _asOfVirtualUnitsMemo[key];
+    if (cached != null) return cached;
+    final out = asOfLevelVirtualK1Bars(
+      levels: levels,
+      barFeatures: barFeatures,
+      level: unitLevel,
+      asOf: asOf,
+      includeBuilding: true,
+    );
+    _asOfVirtualUnitsMemo[key] = out;
+    return out;
   }
 
   List<LevelUnitBarView> _computeUnitViewsForLevel(int unitLevel) {
@@ -828,13 +843,7 @@ class DisplayTrackComputer {
       }
     }
     if (bundle == null) return null;
-    final raw = asOfLevelVirtualK1Bars(
-      levels: levels,
-      barFeatures: barFeatures,
-      level: parentLevel,
-      asOf: asOf,
-      includeBuilding: true,
-    );
+    final raw = _asOfVirtualUnits(parentLevel, asOf);
     final shown = _boxedCandleUnits(raw, bundle, asOf);
     if (shown.isEmpty) return null;
     var x1 = shown.first.x1;

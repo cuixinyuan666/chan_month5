@@ -88,6 +88,8 @@ class ChipPeakFreezeStore {
     List<KlineBar>? tickBars,
     bool decayEnabled = false,
     double decayK = 1.0,
+    /// 只补写 [fromX] 之后尚未写入的根；分批后台补齐时用。
+    int fromX = 0,
   }) {
     final key = scheme ?? rank.schemeId;
     final sd = _schemes.putIfAbsent(key, () => _SchemeStore());
@@ -100,7 +102,8 @@ class ChipPeakFreezeStore {
     }
     sd.bucketStep = step;
     sd.rankConfig = rank;
-    for (var x = 0; x <= asOf; x++) {
+    final start = fromX < 0 ? 0 : fromX;
+    for (var x = start; x <= asOf; x++) {
       if (sd.written.contains(x)) continue;
       _ingestOne(
         sd,
@@ -112,6 +115,101 @@ class ChipPeakFreezeStore {
         decayEnabled: decayEnabled,
         decayK: decayK,
       );
+    }
+  }
+
+  /// 一次补写多套编号方案：同一步的筹码/笔数分布只算一次，再按各方案分类落格。
+  /// 原先按方案分别调用 [ingestThrough] 会把同一份全历史 profile 重算三遍。
+  void ingestSchemesThrough({
+    required int asOf,
+    required List<KlineBar> bars,
+    required double bucketStep,
+    required List<PeakRankConfig> ranks,
+    List<KlineBar>? tickBars,
+    bool decayEnabled = false,
+    double decayK = 1.0,
+    int fromX = 0,
+  }) {
+    if (asOf < 0 || bars.isEmpty || ranks.isEmpty) return;
+    final step = bucketStep < 0.001 ? 0.001 : bucketStep;
+    final targets = <({String key, _SchemeStore store, PeakRankConfig rank})>[];
+    final seen = <String>{};
+    for (final rank in ranks) {
+      final key = rank.schemeId;
+      if (!seen.add(key)) continue;
+      final sd = _schemes.putIfAbsent(key, () => _SchemeStore());
+      if (sd.bucketStep != null && (step - sd.bucketStep!).abs() > 1e-12) {
+        sd.cells.clear();
+        sd.written.clear();
+        sd.kindWritten.clear();
+      }
+      sd.bucketStep = step;
+      sd.rankConfig = rank;
+      targets.add((key: key, store: sd, rank: rank));
+    }
+    final tickSource = tickBars ?? bars;
+    final barByIdx = <int, KlineBar>{for (final b in bars) b.idx: b};
+    final start = fromX < 0 ? 0 : fromX;
+    for (var x = start; x <= asOf; x++) {
+      final pending = <({String key, _SchemeStore store, PeakRankConfig rank})>[];
+      for (final t in targets) {
+        if (!t.store.written.contains(x)) pending.add(t);
+      }
+      if (pending.isEmpty) continue;
+      final bar = barByIdx[x];
+      if (bar == null) {
+        for (final t in pending) {
+          t.store.written.add(x);
+        }
+        continue;
+      }
+      final chipProfile = ChipProfileCompute.compute(
+        bars: bars,
+        cutoffX: x,
+        bucketStep: step,
+        decayEnabled: decayEnabled,
+        decayK: decayK,
+      );
+      final tickProfile = TickDistProfileCompute.compute(
+        bars: tickSource,
+        cutoffX: x,
+        bucketStep: step,
+      );
+      for (final t in pending) {
+        final chipRows = classifyProfilePeaks(
+          profile: chipProfile,
+          low: bar.low,
+          high: bar.high,
+          close: bar.close,
+          rank: t.rank,
+        );
+        final tickRows = classifyProfilePeaks(
+          profile: tickProfile,
+          low: bar.low,
+          high: bar.high,
+          close: bar.close,
+          rank: t.rank,
+        );
+        _writeKind(
+          t.store,
+          kind: 'chip',
+          asOf: x,
+          rows: chipRows,
+          close: bar.close,
+          rank: t.rank,
+        );
+        _writeKind(
+          t.store,
+          kind: 'tick',
+          asOf: x,
+          rows: tickRows,
+          close: bar.close,
+          rank: t.rank,
+        );
+        t.store.kindWritten.add('chip|$x');
+        t.store.kindWritten.add('tick|$x');
+        t.store.written.add(x);
+      }
     }
   }
 

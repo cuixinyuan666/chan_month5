@@ -340,6 +340,7 @@ class StepFreezeMerger {
     PreFirstFractalMode preFirstFractalMode =
         PreFirstFractalMode.defaultMode,
     bool subWindow = false,
+    DisplayTrackComputer? displayTrackOverride,
   }) {
     final displayX = stepIdx < 0 ? 0 : stepIdx;
     final maxKn = chartMaxKn(levels: bundle.levels, k0Lines: bundle.k0Lines);
@@ -347,18 +348,19 @@ class StepFreezeMerger {
     if (maxDisplayKn < 0) return;
     state.ensureRatioRhythmCacheVersion();
     // 本步只建一份公共展示轨：比值/斜率/节奏共用同一份展示框与承载单元（缓存复用）。
-    final displayTrack = DisplayTrackComputer(
-      bars: bars,
-      levels: bundle.levels,
-      barFeatures: bundle.barFeatures,
-      combineFrames: bundle.frames,
-      k1CombineFrames: bundle.k1CombineFrames,
-      segAsOf: displayX,
-      subWindow: subWindow,
-      earlyDynamicUnit: earlyDynamicUnit,
-      preFirstFractalMode: preFirstFractalMode,
-      truncationCheck: truncationCheck,
-    );
+    final displayTrack = displayTrackOverride ??
+        DisplayTrackComputer(
+          bars: bars,
+          levels: bundle.levels,
+          barFeatures: bundle.barFeatures,
+          combineFrames: bundle.frames,
+          k1CombineFrames: bundle.k1CombineFrames,
+          segAsOf: displayX,
+          subWindow: subWindow,
+          earlyDynamicUnit: earlyDynamicUnit,
+          preFirstFractalMode: preFirstFractalMode,
+          truncationCheck: truncationCheck,
+        );
     mergeAdjacentRatioForStep(
       historyByKn: state.adjacentRatioHistoryByKn,
       levels: bundle.levels,
@@ -448,34 +450,22 @@ class StepFreezeMerger {
     required ChipConfig chipConfig,
     /// 笔数分布专用 bars（不含底座）；null=与 [bars] 相同。
     List<KlineBar>? tickBars,
+    /// 只补写 [fromX] 之后尚未写入的根；分批后台补齐时用。
+    int fromX = 0,
   }) {
-    final bucketStep = chipConfig.bucketStep;
-    state.chipPeakStore.ingestThrough(
+    state.chipPeakStore.ingestSchemesThrough(
       asOf: asOf,
       bars: bars,
       tickBars: tickBars,
-      bucketStep: bucketStep,
-      rank: chipConfig.peakRankSpatialConfig,
+      bucketStep: chipConfig.bucketStep,
+      ranks: [
+        chipConfig.peakRankSpatialConfig,
+        chipConfig.peakRankVolumeConfig,
+        chipConfig.peakRankPureConfig,
+      ],
       decayEnabled: chipConfig.decayEnabled,
       decayK: chipConfig.decayK,
-    );
-    state.chipPeakStore.ingestThrough(
-      asOf: asOf,
-      bars: bars,
-      tickBars: tickBars,
-      bucketStep: bucketStep,
-      rank: chipConfig.peakRankVolumeConfig,
-      decayEnabled: chipConfig.decayEnabled,
-      decayK: chipConfig.decayK,
-    );
-    state.chipPeakStore.ingestThrough(
-      asOf: asOf,
-      bars: bars,
-      tickBars: tickBars,
-      bucketStep: bucketStep,
-      rank: chipConfig.peakRankPureConfig,
-      decayEnabled: chipConfig.decayEnabled,
-      decayK: chipConfig.decayK,
+      fromX: fromX,
     );
   }
 

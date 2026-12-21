@@ -541,6 +541,224 @@ List<TripleTrajectoryPoint?> calcTripleTrajectorySeries({
   return out;
 }
 
+/// 逐柱滑窗选组（三极/对弦/对弦平移共用）：一次性扫窗，避免逐柱重算全部窗组。
+/// 返回长度 = bars.length；`groupId` 为该柱实际选中的组下标（无组=-1）。
+List<({FxExtendGroup? group, int groupId})> _calcFxSlidingSelectionSeries({
+  required List<KlineBar> bars,
+  required List<FxPole> allPoles,
+  required int windowSize,
+  required List<FxExtendRay> Function(List<FxPole>) buildRays,
+  required bool assignWindowTag,
+  int? asOf,
+}) {
+  final out = List<({FxExtendGroup? group, int groupId})>.filled(
+    bars.length,
+    (group: null, groupId: -1),
+  );
+  if (bars.isEmpty || allPoles.length < windowSize) return out;
+
+  final groups = <FxExtendGroup>[];
+  var poleEnd = 0;
+  var scannedWindows = 0;
+  var maxPoleMaxX = -1;
+  var bestAfterMaxIdx = -1;
+  int? prevBarIdx;
+
+  void resetState() {
+    poleEnd = 0;
+    scannedWindows = 0;
+    groups.clear();
+    maxPoleMaxX = -1;
+    bestAfterMaxIdx = -1;
+  }
+
+  void appendWindow(int wStart) {
+    final win = allPoles.sublist(wStart, wStart + windowSize);
+    final rays = buildRays(win);
+    if (rays.isEmpty) return;
+    var lo = win.first.x;
+    var hi = win.first.x;
+    var cMax = win.first.confirmX;
+    for (final p in win) {
+      lo = math.min(lo, p.x);
+      hi = math.max(hi, p.x);
+      cMax = math.max(cMax, p.confirmX);
+    }
+    final g = FxExtendGroup(
+      poleMinX: lo,
+      poleMaxX: hi,
+      confirmMax: cMax,
+      rays: rays,
+      tag: assignWindowTag ? wStart : -1,
+    );
+    final idx = groups.length;
+    groups.add(g);
+    if (g.poleMaxX > maxPoleMaxX) maxPoleMaxX = g.poleMaxX;
+    if (bestAfterMaxIdx < 0) {
+      bestAfterMaxIdx = idx;
+    } else {
+      final prevBest = groups[bestAfterMaxIdx];
+      if (g.poleMaxX > prevBest.poleMaxX ||
+          (g.poleMaxX == prevBest.poleMaxX &&
+              g.confirmMax >= prevBest.confirmMax)) {
+        bestAfterMaxIdx = idx;
+      }
+    }
+  }
+
+  int selectIndexAt(int focusX) {
+    if (focusX > maxPoleMaxX) return bestAfterMaxIdx;
+    var bestInIdx = -1;
+    for (var i = 0; i < groups.length; i++) {
+      if (groups[i].distTo(focusX) == 0) bestInIdx = i;
+    }
+    if (bestInIdx >= 0) return bestInIdx;
+    var bestIdx = 0;
+    var bestD = groups[0].distTo(focusX);
+    for (var i = 1; i < groups.length; i++) {
+      final g = groups[i];
+      final d = g.distTo(focusX);
+      if (d < bestD ||
+          (d == bestD && g.confirmMax >= groups[bestIdx].confirmMax)) {
+        bestIdx = i;
+        bestD = d;
+      }
+    }
+    return bestIdx;
+  }
+
+  for (var i = 0; i < bars.length; i++) {
+    final x = bars[i].idx;
+    if (asOf != null && x > asOf) continue;
+    if (prevBarIdx != null && x < prevBarIdx) {
+      resetState();
+    }
+    prevBarIdx = x;
+    while (poleEnd < allPoles.length && allPoles[poleEnd].confirmX <= x) {
+      poleEnd++;
+    }
+    while (scannedWindows + windowSize <= poleEnd) {
+      appendWindow(scannedWindows);
+      scannedWindows++;
+    }
+    if (groups.isEmpty) continue;
+    final chosenIdx = selectIndexAt(x);
+    out[i] = (group: groups[chosenIdx], groupId: chosenIdx);
+  }
+  return out;
+}
+
+/// 顶底对弦逐柱轨迹点（与 `quadTopSlot` / `quadBottomSlot` 同源）。
+class QuadTrajectoryPoint {
+  final double? topPrice;
+  final double? bottomPrice;
+  final int span;
+
+  const QuadTrajectoryPoint({
+    required this.topPrice,
+    required this.bottomPrice,
+    required this.span,
+  });
+}
+
+/// 逐柱顶底对弦轨迹：与 `calcAllQuadGroups + quadTop/BottomSlot` 完全同源，
+/// 但只扫一次窗组（O(n)），用于全量 Lookup 构建。
+List<QuadTrajectoryPoint?> calcQuadPairTrajectorySeries({
+  required int displayKn,
+  required List<KlineBar> bars,
+  List<K0ConfirmSignal> k0Confirms = const [],
+  List<LevelBundle> levels = const [],
+  int? asOf,
+}) {
+  if (bars.isEmpty) return const [];
+  final allPoles = collectLevelFxPoles(
+    displayKn: displayKn,
+    bars: bars,
+    k0Confirms: k0Confirms,
+    levels: levels,
+    asOf: asOf,
+  );
+  final out = List<QuadTrajectoryPoint?>.filled(bars.length, null);
+  if (allPoles.length < 4) return out;
+  final picked = _calcFxSlidingSelectionSeries(
+    bars: bars,
+    allPoles: allPoles,
+    windowSize: 4,
+    buildRays: calcQuadPairRays,
+    assignWindowTag: true,
+    asOf: asOf,
+  );
+  for (var i = 0; i < bars.length; i++) {
+    final g = picked[i].group;
+    if (g == null) continue;
+    final x = bars[i].idx;
+    if (x < g.poleMinX) continue;
+    double? top;
+    double? bottom;
+    for (final r in g.rays) {
+      if (r.kind == 'topPair') top = rayPriceAt(r, x);
+      if (r.kind == 'bottomPair') bottom = rayPriceAt(r, x);
+    }
+    if (top == null && bottom == null) continue;
+    out[i] = QuadTrajectoryPoint(
+      topPrice: top,
+      bottomPrice: bottom,
+      span: g.tag,
+    );
+  }
+  return out;
+}
+
+/// 逐柱对弦平移线轨迹点（与 `chordTranslatedSlot` 同源）。
+class SlotTrajectoryPoint {
+  final double price;
+  final int span;
+
+  const SlotTrajectoryPoint({required this.price, required this.span});
+}
+
+/// 逐柱对弦平移线轨迹：一次性扫窗（O(n)），与逐柱 `chordTranslatedSlot` 等价。
+List<SlotTrajectoryPoint?> calcChordTranslatedTrajectorySeries({
+  required int displayKn,
+  required List<KlineBar> bars,
+  List<K0ConfirmSignal> k0Confirms = const [],
+  List<LevelBundle> levels = const [],
+  int? asOf,
+}) {
+  if (bars.isEmpty) return const [];
+  final allPoles = collectLevelFxPoles(
+    displayKn: displayKn,
+    bars: bars,
+    k0Confirms: k0Confirms,
+    levels: levels,
+    asOf: asOf,
+  );
+  final out = List<SlotTrajectoryPoint?>.filled(bars.length, null);
+  if (allPoles.length < 3) return out;
+  final picked = _calcFxSlidingSelectionSeries(
+    bars: bars,
+    allPoles: allPoles,
+    windowSize: 3,
+    buildRays: (win) {
+      final r = calcChordTranslatedRay(win);
+      return r == null ? const <FxExtendRay>[] : <FxExtendRay>[r];
+    },
+    assignWindowTag: true,
+    asOf: asOf,
+  );
+  for (var i = 0; i < bars.length; i++) {
+    final g = picked[i].group;
+    if (g == null) continue;
+    final x = bars[i].idx;
+    if (x < g.poleMinX || g.rays.isEmpty) continue;
+    out[i] = SlotTrajectoryPoint(
+      price: rayPriceAt(g.rays.first, x),
+      span: g.tag,
+    );
+  }
+  return out;
+}
+
 /// 顶底对弦槽位（价 + 窗组标记）：
 /// **限定该版四极点区间**——`atX` 早于该版最小极点坐标时不回溯出值，
 /// 越过最大极点后继续向右外推。十字信息、主图轨迹、回测共用此入口。

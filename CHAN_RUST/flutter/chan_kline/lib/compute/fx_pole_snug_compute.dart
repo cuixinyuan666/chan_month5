@@ -179,10 +179,13 @@ List<FxExtendGroup> calcTopSnugGroupsForLevel({
 class SnugTrajectoryPoint {
   final double price;
   final int groupId;
+  /// 与 `bottomSnugSlot/topSnugSlot` 的 span 同口径：父段 idx（切段断线）。
+  final int tag;
 
   const SnugTrajectoryPoint({
     required this.price,
     required this.groupId,
+    this.tag = -1,
   });
 }
 
@@ -239,21 +242,40 @@ List<SnugTrajectoryPoint?> _calcSnugTrajectorySeries({
   if (versions.isEmpty) return out;
 
   var availEnd = 0;
+  var maxPoleMaxX = -1;
+  var bestAfterMaxIdx = -1;
   for (var i = 0; i < bars.length; i++) {
     final x = bars[i].idx;
     if (asOf != null && x > asOf) continue;
     // 当下性：只放行「最后一枚极点已确认」的版本；更晚的版本对这根柱不存在。
     while (availEnd < versions.length && versions[availEnd].confirmMax <= x) {
+      final g = versions[availEnd];
+      if (g.poleMaxX > maxPoleMaxX) maxPoleMaxX = g.poleMaxX;
+      if (bestAfterMaxIdx < 0) {
+        bestAfterMaxIdx = availEnd;
+      } else {
+        final prevBest = versions[bestAfterMaxIdx];
+        if (g.poleMaxX > prevBest.poleMaxX ||
+            (g.poleMaxX == prevBest.poleMaxX &&
+                g.confirmMax >= prevBest.confirmMax)) {
+          bestAfterMaxIdx = availEnd;
+        }
+      }
       availEnd++;
     }
     if (availEnd == 0) continue;
-    final chosen = _pickSnugVersionIndex(versions, availEnd, x);
+    // 焦点在全部可用版本最右极点右侧时，选组退化为「最右极点优先、同时刻取最新」，
+    // 增量维护 O(1)；落在某版本区间内（含等号）才退回全扫描保持原选组语义。
+    final chosen = x > maxPoleMaxX
+        ? bestAfterMaxIdx
+        : _pickSnugVersionIndex(versions, availEnd, x);
     if (chosen < 0) continue;
     final ray = versions[chosen].rays.first;
     if (ray.kind != rayKind) continue;
     out[i] = SnugTrajectoryPoint(
       price: rayPriceAt(ray, x),
       groupId: chosen,
+      tag: versions[chosen].tag,
     );
   }
   return out;

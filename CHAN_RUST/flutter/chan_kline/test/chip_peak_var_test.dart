@@ -3,6 +3,7 @@ import 'package:chan_kline/backtest/chip_peak_store.dart';
 import 'package:chan_kline/backtest/signal_data_catalog.dart';
 import 'package:chan_kline/backtest/trade_operand.dart';
 import 'package:chan_kline/compute/profile_peak_classify.dart';
+import 'package:chan_kline/models/chip_config.dart';
 import 'package:chan_kline/models/kline_bar.dart';
 import 'package:chan_kline/models/peak_rank_config.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -127,5 +128,58 @@ void main() {
       chipPeaks: store,
     );
     expect(at4again.value, closeTo(9.5, 1e-12));
+  });
+
+  test('三方案合批与分批 fromX 补齐结果和逐方案 ingestThrough 一致', () {
+    final bars = <KlineBar>[
+      for (var i = 0; i < 24; i++)
+        KlineBar(
+          idx: i,
+          timeMs: i * 60000,
+          timeText: 't$i',
+          open: 10 + i * 0.1,
+          high: 10.6 + i * 0.1,
+          low: 9.4 + i * 0.1,
+          close: 10.2 + i * 0.1,
+          volume: 100 + i * 7,
+          amount: 1000 + i * 50,
+          metrics: const {'tick_count': 4, 'buy_tick_count': 2},
+        ),
+    ];
+    const cfg = ChipConfig(enabled: true, bucketStep: 0.5);
+    final ranks = [
+      cfg.peakRankSpatialConfig,
+      cfg.peakRankVolumeConfig,
+      cfg.peakRankPureConfig,
+    ];
+    final oneByOne = ChipPeakFreezeStore();
+    for (final rank in ranks) {
+      oneByOne.ingestThrough(
+        asOf: bars.length - 1,
+        bars: bars,
+        bucketStep: cfg.bucketStep,
+        rank: rank,
+        decayEnabled: cfg.decayEnabled,
+        decayK: cfg.decayK,
+      );
+    }
+    final batched = ChipPeakFreezeStore();
+    for (var start = 0; start < bars.length; start += 5) {
+      final end = start + 4 < bars.length ? start + 4 : bars.length - 1;
+      batched.ingestSchemesThrough(
+        asOf: end,
+        bars: bars,
+        bucketStep: cfg.bucketStep,
+        ranks: ranks,
+        decayEnabled: cfg.decayEnabled,
+        decayK: cfg.decayK,
+        fromX: start,
+      );
+    }
+    expect(batched.ingestedBarCount, bars.length);
+    expect(
+      batched.stepFreezeParityDigest(),
+      oneByOne.stepFreezeParityDigest(),
+    );
   });
 }

@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import '../models/bar_crosshair_feature.dart';
+import '../models/kline_bar.dart';
 import '../models/level_models.dart';
 import 'fx_extend_line_compute.dart';
 import 'parent_span_collect.dart';
@@ -288,6 +290,257 @@ List<FxExtendGroup> calcTrendLineGroupsForLevel({
     ));
   }
   return out;
+}
+
+/// trendLinePriceReadout 的逐柱轨迹版：一次扫完所有 K，同一父段只拟合一次，
+/// 当前活跃父段按当柱快照增量取子线。语义与逐柱调用
+/// [calcTrendLineGroupsForLevel] + [trendLinePriceReadout] 一致。
+List<({double? support, double? resistance})> calcTrendLineTrajectorySeries({
+  required int displayKn,
+  required List<KlineBar> bars,
+  List<BarCrosshairFeature> barFeatures = const [],
+  required List<LevelBundle> levels,
+  int? asOf,
+}) {
+  final n = bars.length;
+  final out =
+      List<({double? support, double? resistance})>.filled(n, (support: null, resistance: null));
+  if (n == 0) return out;
+  final childLv = bundleAtLevel(levels, displayKn);
+  final parentLv = bundleAtLevel(levels, displayKn + 1);
+  if (childLv == null || parentLv == null) return out;
+  final maxX = asOf == null
+      ? bars[n - 1].idx
+      : (asOf < bars[n - 1].idx ? asOf : bars[n - 1].idx);
+  if (maxX < 0) return out;
+
+  // 子线冻结段索引：按 min(pole) 升序，供固定父段/活跃父段做区间切片。
+  final childSegs = <({
+    int lo,
+    int hi,
+    int confirmX,
+    int bx,
+    int ex,
+    double bv,
+    double ev,
+    int dir
+  })>[];
+  for (final s in childLv.segments) {
+    if (s.dir != 1 && s.dir != -1) continue;
+    if (s.beginPoleX < 0 || s.endPoleX < 0) continue;
+    final lo = math.min(s.beginPoleX, s.endPoleX);
+    final hi = math.max(s.beginPoleX, s.endPoleX);
+    childSegs.add((
+      lo: lo,
+      hi: hi,
+      confirmX: s.endConfirmX,
+      bx: s.beginPoleX,
+      ex: s.endPoleX,
+      bv: _segBeginVal(s),
+      ev: _segEndVal(s),
+      dir: s.dir,
+    ));
+  }
+  childSegs.sort((a, b) => a.lo.compareTo(b.lo));
+
+  TrendLineBi? activeBi(int x) {
+    final ls = childLv.activeUnit;
+    if (ls == null) return null;
+    if (ls.dir != 1 && ls.dir != -1) return null;
+    if (ls.x1 < 0 || ls.x2 < 0) return null;
+    if (ls.x1 > x) return null;
+    return TrendLineBi(
+      beginX: ls.x1,
+      endX: ls.x2,
+      beginVal: ls.dir > 0 ? ls.low : ls.high,
+      endVal: ls.dir > 0 ? ls.high : ls.low,
+      dir: ls.dir,
+    );
+  }
+
+  ({int beginX, int endX, int idx, int dir})? activeParentSpan(int x) {
+    final ls = parentLv.activeUnit;
+    if (ls == null) return null;
+    if (ls.dir != 1 && ls.dir != -1) return null;
+    if (ls.x1 < 0 || ls.x2 < 0) return null;
+    if (ls.x1 > x) return null;
+    final lo = math.min(ls.x1, ls.x2);
+    final hi = math.min(math.max(ls.x1, ls.x2), x);
+    if (lo < 0 || hi < lo) return null;
+    return (beginX: lo, endX: hi, idx: ls.idx, dir: ls.dir);
+  }
+
+  FxExtendGroup? makeGroup({
+    required int beginX,
+    required int endX,
+    required int asOfX,
+    required int confirmMax,
+  }) {
+    final raw = <TrendLineBi>[];
+    // lower_bound: 第一个 lo >= beginX
+    var l = 0;
+    var r = childSegs.length;
+    while (l < r) {
+      final m = (l + r) >> 1;
+      if (childSegs[m].lo < beginX) {
+        l = m + 1;
+      } else {
+        r = m;
+      }
+    }
+    for (var i = l; i < childSegs.length; i++) {
+      final cs = childSegs[i];
+      if (cs.lo > endX) break;
+      if (cs.hi > endX) continue;
+      if (cs.confirmX > asOfX) continue;
+      raw.add(TrendLineBi(
+        beginX: cs.bx,
+        endX: cs.ex,
+        beginVal: cs.bv,
+        endVal: cs.ev,
+        dir: cs.dir,
+      ));
+    }
+    final act = activeBi(asOfX);
+    if (act != null) {
+      final lo = math.min(act.beginX, act.endX);
+      final hi = math.max(act.beginX, act.endX);
+      if (lo >= beginX && hi <= endX) {
+        final i = raw.indexWhere(
+          (e) => e.beginX == act.beginX && e.endX == act.endX,
+        );
+        if (i >= 0) {
+          raw[i] = act;
+        } else {
+          raw.add(act);
+        }
+      }
+    }
+    if (raw.length < 3) return null;
+    raw.sort((a, b) {
+      final c = a.beginX.compareTo(b.beginX);
+      return c != 0 ? c : a.endX.compareTo(b.endX);
+    });
+    final support = calcTrendLine(raw, TrendLineSide.inside);
+    final resist = calcTrendLine(raw, TrendLineSide.outside);
+    final rays = <FxExtendRay>[
+      if (support != null) ...?_lineToRayNullable(support, beginX, endX, 'support'),
+      if (resist != null) ...?_lineToRayNullable(resist, beginX, endX, 'resistance'),
+    ];
+    if (rays.isEmpty) return null;
+    return FxExtendGroup(
+      poleMinX: beginX,
+      poleMaxX: endX,
+      confirmMax: confirmMax,
+      rays: rays,
+    );
+  }
+
+  // 已确认父段的组：按该父段确认当步的子线口径一次拟合。
+  final parentGroups = <({
+    int beginX,
+    int poleMaxX,
+    int confirmX,
+    int idx,
+    FxExtendGroup group
+  })>[];
+  for (final s in parentLv.segments) {
+    if (s.dir != 1 && s.dir != -1) continue;
+    if (s.beginPoleX < 0 || s.endPoleX < 0) continue;
+    final bx = math.min(s.beginPoleX, s.endPoleX);
+    final ex = math.max(s.beginPoleX, s.endPoleX);
+    final g = makeGroup(
+      beginX: bx,
+      endX: ex,
+      asOfX: s.endConfirmX,
+      confirmMax: s.endConfirmX,
+    );
+    if (g != null) {
+      parentGroups.add((
+        beginX: bx,
+        poleMaxX: ex,
+        confirmX: s.endConfirmX,
+        idx: s.idx,
+        group: g,
+      ));
+    }
+  }
+  parentGroups.sort((a, b) {
+    final c = a.beginX.compareTo(b.beginX);
+    return c != 0 ? c : a.idx.compareTo(b.idx);
+  });
+
+  for (var bi = 0; bi < n; bi++) {
+    final x = bars[bi].idx;
+    if (x > maxX) break;
+    final pAct = activeParentSpan(x);
+    FxExtendGroup? activeGroup;
+    if (pAct != null) {
+      activeGroup = makeGroup(
+        beginX: pAct.beginX,
+        endX: pAct.endX,
+        asOfX: x,
+        confirmMax: x,
+      );
+    }
+    FxExtendGroup? chosen;
+    if (activeGroup != null) {
+      chosen = activeGroup;
+    } else {
+      FxExtendGroup? bestIn;
+      FxExtendGroup? best;
+      var bestD = double.infinity as num;
+      for (final pg in parentGroups) {
+        if (pg.confirmX > x) continue;
+        if (pAct != null && pg.idx == pAct.idx) continue;
+        final g = pg.group;
+        if (g.poleMinX <= x && x <= g.poleMaxX) {
+          bestIn = g;
+        }
+        final d = g.distTo(x);
+        if (best == null ||
+            d < bestD ||
+            (d == bestD && g.confirmMax >= best.confirmMax)) {
+          best = g;
+          bestD = d;
+        }
+      }
+      chosen = bestIn ?? best;
+    }
+    if (chosen == null) continue;
+    double? sup;
+    double? res;
+    for (final ray in chosen.rays) {
+      if (ray.kind == 'support') sup = rayPriceAt(ray, x);
+      if (ray.kind == 'resistance') res = rayPriceAt(ray, x);
+    }
+    if (sup != null || res != null) {
+      out[bi] = (support: sup, resistance: res);
+    }
+  }
+  return out;
+}
+
+/// 趋势线射线构造（可空包装，避免有效线被忽略）。
+List<FxExtendRay>? _lineToRayNullable(
+  FitLine line,
+  int beginX,
+  int endX,
+  String kind,
+) {
+  if (line.slope.isNaN || line.slope.isInfinite) return null;
+  final x0 = endX.toDouble();
+  final x1 = beginX.toDouble();
+  return [
+    FxExtendRay(
+      x0: x0,
+      y0: line.yAt(x0),
+      slope: line.slope,
+      kind: kind,
+      x1: x1,
+      y1: line.yAt(x1),
+    ),
+  ];
 }
 
 /// tip：近邻父段的支撑/压力延长线落到 [atX] 的价格。

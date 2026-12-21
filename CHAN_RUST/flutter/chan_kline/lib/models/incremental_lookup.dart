@@ -183,6 +183,7 @@ class IncrementalBarFeatureLookup {
     MathSeriesFreezeStore? mathFreezeStore,
     DivergenceFreezeStore? diverFreezeStore,
     int maxBsClass = 9,
+    DisplayTrackComputer? displayTrack,
   }) {
     _truncationCheck = truncationCheck;
     final pf = _pfOf(bundle);
@@ -221,6 +222,7 @@ class IncrementalBarFeatureLookup {
       diverFreezeStore: diverFreezeStore,
       zsK0Frames: bundle.zsK0Frames,
       maxBsClass: maxBsClass,
+      displayTrackOverride: displayTrack,
     );
     byIdx
       ..clear()

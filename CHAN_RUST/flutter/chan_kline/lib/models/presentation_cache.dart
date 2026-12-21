@@ -11,6 +11,7 @@ import '../compute/adjacent_ratio_compute.dart';
 import '../compute/class1_bs_compute.dart';
 import '../compute/class2_bs_compute.dart';
 import '../compute/class_n_bs_compute.dart';
+import '../compute/display_track_compute.dart';
 import '../compute/divergence_freeze_store.dart';
 import '../compute/fractal_judgment_compute.dart';
 import '../compute/line_slope_compute.dart';
@@ -218,6 +219,7 @@ class PresentationCache {
     MathSeriesFreezeStore? mathFreezeStore,
     DivergenceFreezeStore? diverFreezeStore,
     int maxBsClass = 9,
+    DisplayTrackComputer? displayTrack,
   }) {
     if (bars.isEmpty) {
       lookupEngine.reset();
@@ -255,6 +257,7 @@ class PresentationCache {
         mathFreezeStore: mathFreezeStore,
         diverFreezeStore: diverFreezeStore,
         maxBsClass: maxBsClass,
+        displayTrack: displayTrack,
       );
       return;
     }

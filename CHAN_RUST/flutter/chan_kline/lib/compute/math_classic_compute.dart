@@ -5,10 +5,12 @@ import '../models/fractal_judgment_event.dart';
 import '../models/k1_bar.dart';
 import '../models/kline_bar.dart';
 import '../models/kline_combine_frame.dart';
+import '../models/pre_first_fractal_mode.dart';
 import '../models/level_models.dart';
 import '../models/math_indicator_config.dart';
 import 'chart_view_compute.dart';
 import 'display_track_compute.dart';
+import 'k1_combine_compute.dart';
 import 'kn_ohlc_sample_compute.dart';
 
 /// MACD / BOLL / RSI / KDJ：移植旧 Math，动态 Kn OHLC，K0 颗粒度展开。
@@ -383,6 +385,285 @@ class RegressionChannelHistory {
     required this.down,
     required this.span,
   });
+}
+
+/// 末态全量视图的高效历史轨迹：按父层已冻结段的确认时刻维护「当时最后一段」，
+/// 同一基准区间只拟合一次，再对该区间存续的每根 K 外推取值。
+/// 语义与逐柱 asOf 现算的 [computeRegressionChannelHistoryForLevel] 同口径：
+/// 段变即换拟合、span 记该柱基准起点；未确认段不改变历史基准。
+RegressionChannelHistory computeRegressionChannelHistoryFast({
+  required int displayKn,
+  required List<KlineBar> bars,
+  required List<LevelBundle> levels,
+  double k = 2.0,
+  List<KlineCombineFrame> displayFrames = const [],
+  List<K1Bar> poleUnits = const [],
+  List<FractalJudgmentEvent> judgmentEvents = const [],
+  List<BarCrosshairFeature> barFeatures = const [],
+  bool truncationCheck = true,
+  PreFirstFractalMode preFirstFractalMode = PreFirstFractalMode.defaultMode,
+}) {
+  final n = bars.length;
+  final mid = List<double?>.filled(n, null);
+  final up = List<double?>.filled(n, null);
+  final down = List<double?>.filled(n, null);
+  final span = List<int>.filled(n, -1);
+  if (n == 0) {
+    return RegressionChannelHistory(mid: mid, up: up, down: down, span: span);
+  }
+  LevelBundle? parentLv;
+  for (final lv in levels) {
+    if (lv.level == displayKn + 1) {
+      parentLv = lv;
+      break;
+    }
+  }
+  final segs = <({int confirmX, int a, int b})>[];
+  if (parentLv != null) {
+    for (final s in parentLv.segments) {
+      if (s.dir != 1 && s.dir != -1) continue;
+      if (s.beginPoleX < 0 || s.endPoleX < 0) continue;
+      final a = s.beginPoleX < s.endPoleX ? s.beginPoleX : s.endPoleX;
+      final b = s.beginPoleX < s.endPoleX ? s.endPoleX : s.beginPoleX;
+      if (a == b) continue;
+      segs.add((confirmX: s.endConfirmX, a: a, b: b));
+    }
+  }
+  segs.sort((p, q) => p.confirmX.compareTo(q.confirmX));
+  List<KnOhlcSample>? knSamples;
+  if (displayKn > 0) {
+    knSamples = collectKnOhlcSamples(
+      displayKn: displayKn,
+      bars: bars,
+      levels: levels,
+    );
+  }
+
+  final parentLevel = displayKn + 1;
+  final refinePole = parentLevel == 1;
+  // 盖章框可见时点：按父层虚拟单元在 asOf 时点做局部后缀重放（保留最近 60 个单元，
+  // 覆盖截断/分型状态；与 DisplayTrackComputer 同口径），避免逐柱全量重算。
+  LevelBundle? unitBundle;
+  for (final lv in levels) {
+    if (lv.level == displayKn) {
+      unitBundle = lv;
+      break;
+    }
+  }
+  final frozenUnits = <K1Bar>[];
+  final frozenConfirms = <int>[];
+  var frozenMonotonic = true;
+  if (unitBundle != null) {
+    var lastC = -1;
+    for (final s in unitBundle.segments) {
+      frozenUnits.add(levelSegmentToK1Bar(s));
+      frozenConfirms.add(s.endConfirmX);
+      if (s.endConfirmX < lastC) frozenMonotonic = false;
+      lastC = s.endConfirmX;
+    }
+  }
+  int upperBoundConfirm(int x) {
+    if (!frozenMonotonic) {
+      var cnt = 0;
+      for (var i = 0; i < frozenConfirms.length; i++) {
+        if (frozenConfirms[i] <= x) cnt = i + 1;
+      }
+      return cnt;
+    }
+    var lo = 0;
+    var hi = frozenConfirms.length;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (frozenConfirms[mid] <= x) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo;
+  }
+
+  BarCrosshairFeature? featureAtX(int x) {
+    if (barFeatures.isEmpty) return null;
+    if (x < barFeatures.length && barFeatures[x].idx == x) {
+      return barFeatures[x];
+    }
+    for (final f in barFeatures) {
+      if (f.idx == x) return f;
+    }
+    return null;
+  }
+
+  List<K1Bar> unitsAtX(int x) {
+    final cnt = upperBoundConfirm(x);
+    final from = cnt > 100 ? cnt - 100 : 0;
+    final out = <K1Bar>[
+      for (var i = from; i < cnt; i++) frozenUnits[i],
+    ];
+    final feat = featureAtX(x);
+    if (feat != null) {
+      for (final s in feat.levels) {
+        if (s.level != displayKn) continue;
+        final unitIdx = s.unitIdx;
+        if (unitIdx == null) break;
+        final contained =
+            out.any((u) => u.idx == unitIdx && u.x2 >= s.unitX2);
+        if (!contained && s.unitX1 >= 0 && s.unitX2 >= s.unitX1) {
+          out.add(K1Bar(
+            idx: unitIdx,
+            dir: s.unitDir,
+            x1: s.unitX1,
+            x2: s.unitX2,
+            open: s.unitOpen,
+            high: s.unitHigh,
+            low: s.unitLow,
+            close: s.unitClose,
+            confirmX: x,
+          ));
+        }
+        break;
+      }
+    }
+    return out;
+  }
+
+  var ptr = 0;
+  int? curLo;
+  int? curHi;
+  String curKey = '';
+  double curA = 0;
+  double curB = 0;
+  double curT = 0;
+  var hasFit = false;
+  final poleCache = <String, LevelLineEndpoint?>{};
+
+  void take(int a, int b) {
+    if (curHi == null || b >= curHi!) {
+      curLo = a;
+      curHi = b;
+      hasFit = false;
+    }
+  }
+
+  void fitSpan(int x1, int x2) {
+    final key = '$x1|$x2';
+    if (key == curKey && hasFit) return;
+    final xs = <double>[];
+    final ys = <double>[];
+    if (displayKn <= 0) {
+      final a = x1 < 0 ? 0 : x1;
+      final b = x2 >= n ? n - 1 : x2;
+      for (var i = a; i <= b; i++) {
+        xs.add(i.toDouble());
+        ys.add(bars[i].close);
+      }
+    } else {
+      for (final s in knSamples!) {
+        if (s.endX < x1 || s.endX > x2) continue;
+        xs.add(s.endX.toDouble());
+        ys.add(s.close);
+      }
+    }
+    curKey = key;
+    hasFit = false;
+    final m = xs.length;
+    if (m < 2) return;
+    double sx = 0, sxx = 0, sy = 0, sxy = 0;
+    for (var i = 0; i < m; i++) {
+      sx += xs[i];
+      sxx += xs[i] * xs[i];
+      sy += ys[i];
+      sxy += xs[i] * ys[i];
+    }
+    final denom = m * sxx - sx * sx;
+    final bSlope = denom.abs() > 1e-12 ? (m * sxy - sx * sy) / denom : 0.0;
+    final aInter = (sy - bSlope * sx) / m;
+    var resVar = 0.0;
+    for (var i = 0; i < m; i++) {
+      final d = ys[i] - (aInter + bSlope * xs[i]);
+      resVar += d * d;
+    }
+    final theta = math.sqrt(resVar / m);
+    curA = aInter;
+    curB = bSlope;
+    curT = theta == 0 ? 1e-7 : theta;
+    hasFit = true;
+  }
+
+  for (var x = 0; x < n; x++) {
+    while (ptr < segs.length && segs[ptr].confirmX <= x) {
+      take(segs[ptr].a, segs[ptr].b);
+      ptr++;
+    }
+    int? lo = curLo;
+    int? hi = curHi;
+    if (unitBundle != null) {
+      final us = unitsAtX(x);
+      if (us.isNotEmpty) {
+        final fs = computeK1CombineFrames(
+          bars,
+          us,
+          truncationCheck: truncationCheck,
+          mode: preFirstFractalMode,
+        );
+        LevelLineEndpoint? epA;
+        LevelLineEndpoint? epB;
+        final poleSource = displayKn > 0 ? us : poleUnits;
+        for (final f in fs) {
+          if (f.fx != 'TOP' && f.fx != 'BOTTOM') continue;
+          final LevelLineEndpoint? ep;
+          if (displayKn > 0) {
+            ep = framePoleForLines(
+              bars,
+              f,
+              x,
+              poleSource,
+              refineUnitEndpointToFirstBar: refinePole,
+            );
+          } else {
+            final key = '${f.x1}|${f.x2}|${f.fx}';
+            ep = poleCache.putIfAbsent(
+              key,
+              () => framePoleForLines(
+                bars,
+                f,
+                x,
+                poleSource,
+                refineUnitEndpointToFirstBar: refinePole,
+              ),
+            );
+          }
+          if (ep == null) continue;
+          if (epB != null && epB.barIdx == ep.barIdx) {
+            epB = ep;
+          } else {
+            epA = epB;
+            epB = ep;
+          }
+        }
+        if (epA != null && epB != null && epA.barIdx != epB.barIdx) {
+          final l = epA.barIdx <= epB.barIdx ? epA.barIdx : epB.barIdx;
+          final h = epA.barIdx <= epB.barIdx ? epB.barIdx : epA.barIdx;
+          if (hi == null || h >= hi) {
+            lo = l;
+            hi = h;
+          }
+        }
+      }
+    }
+    if (lo == null || hi == null) continue;
+    final x1 = lo;
+    final x2 = hi > x ? x : hi;
+    if (x1 >= x2 || x < x1) continue;
+    fitSpan(x1, x2);
+    if (!hasFit) continue;
+    final m = curA + curB * x;
+    mid[x] = m;
+    up[x] = m + k * curT;
+    down[x] = m - k * curT;
+    span[x] = x1;
+  }
+  return RegressionChannelHistory(mid: mid, up: up, down: down, span: span);
 }
 
 RegressionChannelHistory computeRegressionChannelHistoryForLevel({
