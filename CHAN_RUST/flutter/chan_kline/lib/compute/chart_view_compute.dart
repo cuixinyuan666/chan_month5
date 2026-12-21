@@ -301,6 +301,22 @@ bool preFirstEngineUnitsUseParentHead({
   return engineUnitCount >= 2;
 }
 
+/// 展示轨是否套用「首分型前统一取轨」（全层同构 · 2026-12-21）。
+///
+/// - 本层引擎单元 >2 根：已进入常规 K 线序列，统一取轨不接管；
+/// - 引擎已有 2 根、但父层首框已走出标准首分型（[headBeforeFirstStandardFx] = false）：
+///   首单元 + 进行中尾单元，跨度/价位/收盘由引擎按当前根实时推进，统一取轨不得再接管
+///   （K0 首框右侧可能是一串未盖章小框，统一取轨会把第二框当右组、把尾端钉死在旧位置）；
+/// - 其余（≤1 根走动态链；或父层仍在首分型前的二元素章阶段）仍由统一取轨接管。
+bool preFirstUnifiedAllowed({
+  required int engineUnitCount,
+  required bool headBeforeFirstStandardFx,
+}) {
+  if (engineUnitCount > 2) return false;
+  if (engineUnitCount > 1 && !headBeforeFirstStandardFx) return false;
+  return true;
+}
+
 /// 首分型前动态链的档位闸门：只有「开启·高高」「开启·低低」才走动态链；
 /// 「开启·种子框」按引擎原框画、经典关闭档不走本节（2026-12-16 与合并框轨同源）。
 bool preFirstDynamicChainModeAllowed(PreFirstFractalMode mode) =>
@@ -938,12 +954,14 @@ List<K1Bar> buildPreFirstDynamicK1Bars({
     final hi = beginPrice > endPrice ? beginPrice : endPrice;
     final lo = beginPrice < endPrice ? beginPrice : endPrice;
     final tail = bars[asOf < bars.length ? asOf : bars.length - 1].close;
+    // 末根进行中 K 的右端必须跟到当前根（全层同构；与下方两根分支、单根首框统一）。
+    final endX = endIdx > asOf ? endIdx : asOf;
     return [
       K1Bar(
         idx: 0,
         dir: top ? -1 : 1,
         x1: x1,
-        x2: endIdx,
+        x2: endX,
         open: beginPrice,
         high: hi,
         low: lo,
@@ -1212,25 +1230,25 @@ K1Bar? buildPreFirstSecondBar({
   }
   final top = first.fx == 'TOP';
   final pole = preFirstTrueExtreme(bars, first.x1, first.x2, high: top);
+  final x1 = first.x2 >= bars.length ? bars.length - 1 : first.x2;
+  final rightFixed = _preFirstFxStamped(right.fx);
   // 右组与首框可能共用交界那根 K：交界 K 同时属于右组（2026-12-07 用户明确 · 全层同构）。
   // 终点取右组框全段 [x1, x2]（含交界 K）内的真实反向极值，与上一层第一条虚线
   // 构建线的首尾同口径（002003 1m K0 idx=105：K1 线 93@12.33 → 104@12.08，
   // 右组框 104..105；原先从 105 起扫得 12.12，漏掉交界根 104 的 12.08）。
   final rStart = right.x1 > first.x2 ? right.x1 : first.x2;
-  final end = preFirstTrueExtreme(bars, rStart, right.x2, high: !top);
+  // 时间跨度（2026-12-07 用户明确 · 方案 A；2026-12-21 补全动态右端 · 全层同构）：
+  // 右组未盖章（动态）时，idx=1 从首框右端一直盖到**当前步进位置 asOf**，价位按
+  // 首框右侧到 asOf 的整段动态区间重算；右组盖章后沿用原口径（终点落在右组极值所在 K）。
+  // 不能只看 parentFrames[1].x2：父层（尤其 K0）在首框右侧可能是一串未盖章小框
+  // （000009 日线：0..5 TOP 后是 6..6、7..8、9..9…），第二框右端恒为 6，
+  // 会把 idx=1 的右端钉死在 6，而实际步进已经走到 12。
+  var rangeEnd = rightFixed ? right.x2 : asOf;
+  if (rangeEnd >= bars.length) rangeEnd = bars.length - 1;
+  final end = preFirstTrueExtreme(bars, rStart, rangeEnd, high: !top);
   if (pole == null || end == null) return null;
-  final x1 = first.x2 >= bars.length ? bars.length - 1 : first.x2;
-  final rightFixed = _preFirstFxStamped(right.fx);
-  // 时间跨度（2026-12-07 用户明确 · 方案 A）：右组未盖章（动态）时，idx=1 从首框右端
-  // 一直盖到右组框当前右端（随步进变宽），价位不变；右组盖章后沿用原口径
-  // （终点落在右组极值所在 K）——盖章后的定住方式待用户另定。
   var xEnd = end.idx;
-  if (!rightFixed) {
-    var xr = right.x2;
-    if (xr >= bars.length) xr = bars.length - 1;
-    if (xr > asOf) xr = asOf;
-    if (xr > xEnd) xEnd = xr;
-  }
+  if (!rightFixed && rangeEnd > xEnd) xEnd = rangeEnd;
   final x2 = xEnd < x1 ? x1 : xEnd;
   final hi = pole.price > end.price ? pole.price : end.price;
   final lo = pole.price < end.price ? pole.price : end.price;

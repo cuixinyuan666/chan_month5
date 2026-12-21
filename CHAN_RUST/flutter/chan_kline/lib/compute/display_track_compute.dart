@@ -702,12 +702,19 @@ class DisplayTrackComputer {
     }
     final parent = displayFrames(kn - 1);
     if (parent.isEmpty) return null;
-    if (_dropDegenerateSeed(engineUnits).length > 2) return null;
+    final head = parent.first;
+    final engineCount = _dropDegenerateSeed(engineUnits).length;
+    if (!preFirstUnifiedAllowed(
+      engineUnitCount: engineCount,
+      headBeforeFirstStandardFx: head.beforeFirstStandardFx,
+    )) {
+      return null;
+    }
     double? headOpen;
     double? headClose;
     double? tailClose;
     if (kn >= 2 && parent.isNotEmpty) {
-      final h = parent.first;
+      final h = head;
       LevelUnitBar? fu;
       LevelUnitBar? lu;
       LevelUnitBar? last;
