@@ -294,7 +294,7 @@ List<RatioChild> buildRatioChildren({
     liveJudgments: liveJudgments,
     displayFrames: displayFrames,
     poleUnits: poleUnits,
-    refineUnitEndpointToFirstBar: displayKn == 1,
+    refineUnitEndpointToFirstBar: true,
   );
   var syn = -1000 - displayKn * 100;
   for (final line in building) {

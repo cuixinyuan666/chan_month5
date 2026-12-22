@@ -439,8 +439,7 @@ RegressionChannelHistory computeRegressionChannelHistoryFast({
     );
   }
 
-  final parentLevel = displayKn + 1;
-  final refinePole = parentLevel == 1;
+  const refinePole = true;
   // 盖章框可见时点：按父层虚拟单元在 asOf 时点做局部后缀重放（保留最近 60 个单元，
   // 覆盖截断/分型状态；与 DisplayTrackComputer 同口径），避免逐柱全量重算。
   LevelBundle? unitBundle;

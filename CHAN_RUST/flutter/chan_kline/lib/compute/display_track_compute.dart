@@ -328,6 +328,13 @@ class DisplayTrackComputer {
       }
     }
     if (waitConfirm) return const [];
+    if (virtualUnits.isNotEmpty) {
+      virtualUnits = _syncTailUnitsWithParentDisplay(
+        unitLevel,
+        asOf ?? (bars.isEmpty ? -1 : bars.last.idx),
+        virtualUnits,
+      );
+    }
     if (virtualUnits.isEmpty &&
         bundle.unitBars.isEmpty &&
         bundle.activeUnit == null &&
@@ -335,6 +342,22 @@ class DisplayTrackComputer {
       return const [];
     }
     if (asOf != null) {
+      final frozenIdx = <int>{
+        // 与 virtualUnits 同层：该层已冻结段 idx（段 idx 与单元 idx 一对一）
+        for (final s in asOfLevelSegments(
+          levels: levels,
+          level: unitLevel,
+          asOf: asOf,
+        ))
+          s.idx,
+      };
+      // 展示轨按上一层盖章极点新切出的已确认尾段（confirmX <= asOf）也要进冻结侧，
+      // 否则会和后面的动态单元一起被当成「仅一根 active」，前一根被丢掉。
+      if (virtualUnits.isNotEmpty && virtualUnits.last.confirmX > asOf) {
+        for (final u in virtualUnits) {
+          if (u.confirmX <= asOf) frozenIdx.add(u.idx);
+        }
+      }
       return _withK2Dynamic(
         unitLevel,
         levelUnitViewsFromVirtualK1Bars(
@@ -342,15 +365,7 @@ class DisplayTrackComputer {
             _boxedCandleUnits(virtualUnits, bundle, asOf),
             unitLevel: unitLevel,
           ),
-          frozenIdx: {
-            // 与 virtualUnits 同层：该层已冻结段 idx（段 idx 与单元 idx 一对一）
-            for (final s in asOfLevelSegments(
-              levels: levels,
-              level: unitLevel,
-              asOf: asOf,
-            ))
-              s.idx,
-          },
+          frozenIdx: frozenIdx,
         ),
         asOf,
         engineUnitCount: engineUnitCount,
@@ -360,6 +375,19 @@ class DisplayTrackComputer {
       // 基础虚拟单元已由 [_baseVirtualUnits] 按 bars 末根 asOf 重建（含构建中）；
       // 首分型前动态链只在这个基础上改写，不得退回 `unitBars + activeUnit`。
       final tail = bars.last.idx;
+      final frozenIdx = <int>{
+        for (final s in asOfLevelSegments(
+          levels: levels,
+          level: unitLevel,
+          asOf: tail,
+        ))
+          s.idx,
+      };
+      if (virtualUnits.isNotEmpty && virtualUnits.last.confirmX > tail) {
+        for (final u in virtualUnits) {
+          if (u.confirmX <= tail) frozenIdx.add(u.idx);
+        }
+      }
       return _withK2Dynamic(
         unitLevel,
         levelUnitViewsFromVirtualK1Bars(
@@ -371,14 +399,7 @@ class DisplayTrackComputer {
             ),
             unitLevel: unitLevel,
           ),
-          frozenIdx: {
-            for (final s in asOfLevelSegments(
-              levels: levels,
-              level: unitLevel,
-              asOf: tail,
-            ))
-              s.idx,
-          },
+          frozenIdx: frozenIdx,
         ),
         tail,
         engineUnitCount: engineUnitCount,
@@ -431,6 +452,13 @@ class DisplayTrackComputer {
       preFirstFractalMode: preFirstFractalMode,
     );
     if (gate == PreFirstCandleDynamicGate.none) return views;
+    // 首分型前动态链只属于首分型前；上一层首框已走出标准分型后，尾段统一由
+    // [_syncTailUnitsWithParentDisplay] 按上一层展示轨盖章极点派生（全层同构）。
+    final parentFrames = displayFrames(unitLevel);
+    if (parentFrames.isNotEmpty &&
+        !parentFrames.first.beforeFirstStandardFx) {
+      return views;
+    }
     if (gate == PreFirstCandleDynamicGate.appendLegs) {
       final extraLegs = _knDynamicLegs(unitLevel, asOf);
       if (extraLegs.isEmpty) return views;
@@ -533,6 +561,180 @@ class DisplayTrackComputer {
       asOf: asOf,
       close: tailClose,
     );
+  }
+
+  /// 全层同构：本层单元尾段由上一层展示轨的盖章框极点派生。
+  ///
+  /// K0→K1 本来就由引擎按上一窗口（K0 展示合并框）的实时状态推进；K1→K2、
+  /// K2→K3… 也必须同一口径：上一层画面刚盖出的分型极点（含由动态 K 参与盖出的章）
+  /// 要立刻成为本层 K 的转折点，而不是等 Rust 上一层确认后下一拍才传下来。
+  ///
+  /// 只改「最后一个已冻结单元之后」的尾段：已冻结的历史单元保持原样；
+  /// 从最后一个冻结单元收盘（上一层已盖章极点）起，按上一层展示轨的盖章极点顺序
+  /// 依次切出已确认子单元，最后接一根进行中的动态子单元（到 asOf）。
+  List<K1Bar> _syncTailUnitsWithParentDisplay(
+    int unitLevel,
+    int asOf,
+    List<K1Bar> units,
+  ) {
+    if (unitLevel < 0 || asOf < 0 || units.isEmpty || bars.isEmpty) {
+      return units;
+    }
+    final parentFrames = displayFrames(unitLevel);
+    if (parentFrames.isEmpty) return units;
+    // 首分型前走各自既定动态链口径，这里只接管正式分型阶段。
+    if (parentFrames.first.beforeFirstStandardFx) return units;
+    final frozenIdx = <int>{
+      for (final s in asOfLevelSegments(
+        levels: levels,
+        level: unitLevel,
+        asOf: asOf,
+      ))
+        s.idx,
+    };
+    if (frozenIdx.isEmpty) return units;
+    K1Bar? anchor;
+    for (final u in units) {
+      if (!frozenIdx.contains(u.idx)) continue;
+      if (anchor == null || u.idx > anchor.idx) anchor = u;
+    }
+    if (anchor == null) return units;
+
+    final parentUnits =
+        unitLevel >= 1 ? poleUnitsOfLevel(unitLevel) : const <K1Bar>[];
+    final poles = <LevelLineEndpoint>[];
+    final fxs = <String>[];
+    for (final f in parentFrames) {
+      if (f.fx != 'TOP' && f.fx != 'BOTTOM') continue;
+      final ep = framePoleForLines(
+        bars,
+        f,
+        asOf,
+        parentUnits,
+        refineUnitEndpointToFirstBar: true,
+      );
+      if (ep == null) continue;
+      if (poles.isNotEmpty && poles.last.barIdx == ep.barIdx) {
+        poles[poles.length - 1] = ep;
+        fxs[fxs.length - 1] = f.fx;
+        continue;
+      }
+      poles.add(ep);
+      fxs.add(f.fx);
+    }
+    if (poles.isEmpty) return units;
+
+    final newer = <LevelLineEndpoint>[
+      for (final p in poles)
+        if (p.barIdx > anchor.x2) p,
+    ];
+    if (newer.isEmpty) return units;
+
+    final out = <K1Bar>[
+      for (final u in units)
+        if (u.idx <= anchor.idx) u,
+    ];
+    var nextIdx = anchor.idx + 1;
+    var prevX = anchor.x2;
+    var prevPrice = anchor.close;
+    for (final p in poles) {
+      if (p.barIdx == anchor.x2) {
+        prevPrice = p.price;
+        break;
+      }
+    }
+    for (final p in newer) {
+      if (p.barIdx <= prevX) continue;
+      final range = _parentRangeExtremes(unitLevel, prevX, p.barIdx);
+      var high = range?.high ?? (prevPrice > p.price ? prevPrice : p.price);
+      var low = range?.low ?? (prevPrice < p.price ? prevPrice : p.price);
+      if (prevPrice > high) high = prevPrice;
+      if (p.price > high) high = p.price;
+      if (prevPrice < low) low = prevPrice;
+      if (p.price < low) low = p.price;
+      final dir = p.price >= prevPrice ? 1 : -1;
+      out.add(K1Bar(
+        idx: nextIdx++,
+        dir: dir,
+        x1: prevX,
+        x2: p.barIdx,
+        open: prevPrice,
+        high: high,
+        low: low,
+        close: p.price,
+        confirmX: p.barIdx,
+      ));
+      prevX = p.barIdx;
+      prevPrice = p.price;
+    }
+
+    if (prevX < asOf) {
+      final openDir = fxs.last == 'BOTTOM' ? 1 : -1;
+      final range = _parentRangeExtremes(unitLevel, prevX, asOf);
+      var high = range?.high ?? prevPrice;
+      var low = range?.low ?? prevPrice;
+      if (prevPrice > high) high = prevPrice;
+      if (prevPrice < low) low = prevPrice;
+      final tailClose = _parentTailClose(unitLevel, asOf) ?? prevPrice;
+      final close = tailClose.clamp(low, high).toDouble();
+      out.add(K1Bar(
+        idx: nextIdx,
+        dir: openDir,
+        x1: prevX,
+        x2: asOf,
+        open: prevPrice,
+        high: high,
+        low: low,
+        close: close,
+        confirmX: asOf + 1,
+      ));
+    }
+    return out;
+  }
+
+  ({double high, double low})? _parentRangeExtremes(
+    int parentDisplayKn,
+    int x1,
+    int x2,
+  ) {
+    final lo = x1 < 0 ? 0 : x1;
+    final hi = x2 >= bars.length ? bars.length - 1 : x2;
+    if (lo > hi) return null;
+    double? high;
+    double? low;
+    void take(double h, double l) {
+      if (high == null || h > high!) high = h;
+      if (low == null || l < low!) low = l;
+    }
+
+    if (parentDisplayKn < 1) {
+      for (var i = lo; i <= hi; i++) {
+        take(bars[i].high, bars[i].low);
+      }
+    } else {
+      bool any = false;
+      for (final v in unitViewsForLevel(parentDisplayKn - 1)) {
+        final u = v.bar;
+        if (u.x1 < lo || u.x2 > hi) continue;
+        take(u.high, u.low);
+        any = true;
+      }
+      if (!any) {
+        for (final v in unitViewsForLevel(parentDisplayKn - 1)) {
+          final u = v.bar;
+          if (u.x2 < lo || u.x1 > hi) continue;
+          take(u.high, u.low);
+          any = true;
+        }
+      }
+      if (!any) {
+        for (var i = lo; i <= hi; i++) {
+          take(bars[i].high, bars[i].low);
+        }
+      }
+    }
+    if (high == null || low == null) return null;
+    return (high: high!, low: low!);
   }
 
   /// idx>=2 的续接动态 K（2026-11-24 口径，全层同构）。
@@ -992,15 +1194,25 @@ class DisplayTrackComputer {
       }
     }
 
-    if (preFirstEngineUnitsUseParentHead(
-      unitLevel: unitLevel,
-      engineUnitCount: engineUnitCount,
-      earlyDynamicUnit: earlyDynamicUnit,
-      unifiedApplied: unified != null,
-    )) {
+    final parentPreFirst = displayFrames(unitLevel).isNotEmpty &&
+        displayFrames(unitLevel).first.beforeFirstStandardFx;
+    if (parentPreFirst &&
+        preFirstEngineUnitsUseParentHead(
+          unitLevel: unitLevel,
+          engineUnitCount: engineUnitCount,
+          earlyDynamicUnit: earlyDynamicUnit,
+          unifiedApplied: unified != null,
+        )) {
       virtualUnits = appendDynamicLegs(
         units: _rebaseHeadOnParentFrame(virtualUnits, unitLevel: unitLevel),
         legs: _knDynamicLegs(unitLevel, asOfU),
+      );
+    }
+    if (virtualUnits.isNotEmpty) {
+      virtualUnits = _syncTailUnitsWithParentDisplay(
+        unitLevel,
+        asOfU,
+        virtualUnits,
       );
     }
 

@@ -455,7 +455,7 @@ List<LevelSegmentN> asOfLevelSegments({
     liveJudgments: liveJudgments,
     displayFrames: displayFrames,
     poleUnits: poleUnits,
-    refineUnitEndpointToFirstBar: level == 1,
+    refineUnitEndpointToFirstBar: true,
   )) {
     if (l.isOpenTip) {
       takeTip(l.begin.barIdx, l.end.barIdx);
@@ -2174,8 +2174,9 @@ LevelLineEndpoint? stampedFramePoleByUnits(
   if (idx < 0 || idx >= bars.length) return null;
   final price = top ? best.high : best.low;
   if (refineUnitEndpointToFirstBar) {
-    // K1 单元是 K0 腿：单元极值价若先在单元内部某根 K 出现，回映到该根，
-    // 让虚线开口端点、盖章极点与转实线后的顶点保持同一根（默认数据 67@1.14）。
+    // 全层同构：各层承载单元的极值价若先在单元内部某根 K0 出现，回映到该根，
+    // 让虚线开口端点、盖章极点与转实线后的顶点保持同一根（默认数据 K1 67@1.14；
+    // 000009 日线 1192 的 K2 开口端点 1182@2.57）。
     final lo = best.x1 < 0 ? 0 : best.x1;
     final hi = best.x2 >= bars.length ? bars.length - 1 : best.x2;
     for (var i = lo; i <= hi; i++) {
@@ -2403,9 +2404,8 @@ LevelLineEndpoint? latestFrameOpenTipEndpoint({
       for (final u in candidates) {
         var ep = _openTipEndpointFromUnit(u, wantHigh: wantHigh);
         if (ep == null) continue;
-        // K1 窗口的承载单元是 K0 腿：单元极值价可能先在单元内部某根 K 出现
-        // （默认 002269 步进 68：K0 idx67/68 同为 1.14，升单元端在 68）。
-        // K1 回映到该单元跨度内、同价首现的 K0 根，保持与 K0 原始 K 扫价一致。
+        // 全层同构：承载单元的极值价可能先在单元内部某根 K0 出现，
+        // 回映到该单元跨度内同价首现的 K0 根，与 K0 原始 K 扫价一致。
         if (refineUnitEndpointToFirstBar) {
           final lo = u.x1 > x1 ? u.x1 : x1;
           final hi = (u.x2 < x2 ? u.x2 : x2);
@@ -2568,7 +2568,7 @@ List<DisplayBuildingLine> computeDisplayBuildingLines({
   /// 盖章框极点按承载单元取位置时用的本窗蜡烛单元（窗口 Kn = 结构层 kn-1）；
   /// 空则退回 K0 原始 K 的框内极值。
   List<K1Bar> poleUnits = const [],
-  /// K1 窗口专用：承载单元极值端点回映到单元跨度内同价首现的 K0 根。
+  /// 全层同构：承载单元极值端点回映到单元跨度内同价首现的 K0 根（K1/K2/… 同一口径）。
   bool refineUnitEndpointToFirstBar = false,
 }) {
   if (bars.isEmpty || asOf < 0 || asOf >= bars.length) return const [];
