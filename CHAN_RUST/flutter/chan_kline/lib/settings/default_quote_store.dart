@@ -17,6 +17,8 @@ class DefaultQuote {
     this.fullHistory = false,
     this.cachePath,
     this.updatedAt,
+    this.actualBegin,
+    this.actualEnd,
   });
 
   /// 标的代码（含 `test`）。
@@ -49,6 +51,10 @@ class DefaultQuote {
   /// 记录更新时间（ISO8601 文本）。
   final String? updatedAt;
 
+  /// 本次实际加载到的首根/末根 K 线时间（用于一致性核对；旧记录可能为空）。
+  final String? actualBegin;
+  final String? actualEnd;
+
   DefaultQuote copyWith({
     String? code,
     String? period,
@@ -60,6 +66,8 @@ class DefaultQuote {
     bool? fullHistory,
     String? cachePath,
     String? updatedAt,
+    String? actualBegin,
+    String? actualEnd,
   }) {
     return DefaultQuote(
       code: code ?? this.code,
@@ -72,6 +80,8 @@ class DefaultQuote {
       fullHistory: fullHistory ?? this.fullHistory,
       cachePath: cachePath ?? this.cachePath,
       updatedAt: updatedAt ?? this.updatedAt,
+      actualBegin: actualBegin ?? this.actualBegin,
+      actualEnd: actualEnd ?? this.actualEnd,
     );
   }
 
@@ -94,6 +104,12 @@ class DefaultQuote {
       updatedAt: (json['updated_at'] as String?)?.trim().isEmpty ?? true
           ? null
           : (json['updated_at'] as String).trim(),
+      actualBegin: (json['actual_begin'] as String?)?.trim().isEmpty ?? true
+          ? null
+          : (json['actual_begin'] as String).trim(),
+      actualEnd: (json['actual_end'] as String?)?.trim().isEmpty ?? true
+          ? null
+          : (json['actual_end'] as String).trim(),
     );
   }
 
@@ -108,6 +124,8 @@ class DefaultQuote {
         'full_history': fullHistory,
         if (cachePath != null) 'cache_path': cachePath,
         if (updatedAt != null) 'updated_at': updatedAt,
+        if (actualBegin != null) 'actual_begin': actualBegin,
+        if (actualEnd != null) 'actual_end': actualEnd,
       };
 
   /// 是否可用于启动加载（code/period/起止都齐全）。

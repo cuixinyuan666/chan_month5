@@ -18,6 +18,8 @@ void main() {
       fullHistory: false,
       cachePath: 'D:/x/a_Data/.kline_cache/002269/1d_a_b.csv',
       updatedAt: '2026-12-12T18:00:00.000',
+      actualBegin: '2024/01/02 15:00:00',
+      actualEnd: '2024/12/31 15:00:00',
     );
     final back = DefaultQuote.fromJson(q.toJson());
     expect(back.code, q.code);
@@ -30,6 +32,8 @@ void main() {
     expect(back.fullHistory, q.fullHistory);
     expect(back.cachePath, q.cachePath);
     expect(back.updatedAt, q.updatedAt);
+    expect(back.actualBegin, q.actualBegin);
+    expect(back.actualEnd, q.actualEnd);
   });
 
   test('缺字段/脏字段回落默认值，且不可用记录 isUsable=false', () {

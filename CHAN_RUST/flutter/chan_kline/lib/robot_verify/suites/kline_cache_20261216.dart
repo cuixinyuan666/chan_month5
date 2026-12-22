@@ -92,8 +92,13 @@ Future<RobotVerifyPhase> runKlineCacheInProcessPhase({
         dataRoot: tmp.path,
         code: '002269',
         period: '1d',
-        begin: '2024/01/01 09:30:00',
-        end: '2024/12/31 15:00:00',
+        tickSource: 'file',
+        quoteMode: 'native',
+        firstNTicks: 0,
+        firstNBars: 0,
+        fullHistory: false,
+        requestedBegin: '2024/01/01 09:30:00',
+        requestedEnd: '2024/12/31 15:00:00',
         bars: [
           _cacheBar(0, '2024/01/02 15:00:00', 9.5),
           _cacheBar(1, '2024/01/03 15:00:00', 10.5),
@@ -102,18 +107,24 @@ Future<RobotVerifyPhase> runKlineCacheInProcessPhase({
       final read = writtenPath == null
           ? null
           : await KlineCacheStore.readBars(writtenPath);
+      final verified = writtenPath == null
+          ? null
+          : await KlineCacheStore.readVerified(writtenPath);
       final missing =
           await KlineCacheStore.readBars('${tmp.path}/no_such_cache.csv');
       roundtripOk = writtenPath != null &&
           writtenPath.replaceAll('\\', '/').endsWith(
-                '/.kline_cache/002269/'
-                '1d_20240101093000_20241231150000.csv',
+                '/.kline_cache/v2/002269/'
+                '1d__src-file__mode-native__ft-0__fb-0__'
+                '20240102150000_20240103150000.csv',
               ) &&
           read != null &&
           read.length == 2 &&
           read[0].idx == 0 &&
           (read[0].close - 9.5).abs() < 1e-9 &&
           (read[1].close - 10.5).abs() < 1e-9 &&
+          verified != null &&
+          verified.bars.length == 2 &&
           missing == null;
     } finally {
       await tmp.delete(recursive: true);
@@ -134,13 +145,9 @@ Future<RobotVerifyPhase> runKlineCacheInProcessPhase({
   //    已在仓库里，其它机器 pull 后按默认参数加载即可直接读出数据。
   final defaultPath = dataRoot.isEmpty
       ? ''
-      : KlineCacheStore.pathFor(
-          dataRoot: dataRoot,
-          code: '002269',
-          period: '1d',
-          begin: '2024/01/01 09:30:00',
-          end: '2024/12/31 15:00:00',
-        );
+      : '$dataRoot${Platform.pathSeparator}.kline_cache'
+          '${Platform.pathSeparator}002269'
+          '${Platform.pathSeparator}1d_20240101093000_20241231150000.csv';
   final defaultBars =
       defaultPath.isEmpty ? null : await KlineCacheStore.readBars(defaultPath);
   check(

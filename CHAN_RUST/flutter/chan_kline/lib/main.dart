@@ -131,6 +131,7 @@ import 'package:chan_kline/theme/app_palette.dart';
 import 'package:chan_kline/theme/theme_settings_store.dart';
 import 'settings/default_quote_store.dart';
 import 'data/kline_cache_store.dart';
+import 'data/kline_cache_prune.dart';
 import 'data/pipeline_state_cache_store.dart';
 import 'data/crawler_levels.dart';
 import 'data/crawler_margin.dart';
@@ -3989,41 +3990,59 @@ class _KlineHomePageState extends State<KlineHomePage>
   /// test 的数据源就是 a_Data/test 下的用户文件，不另写缓存（默认数据保护）。
   Future<void> _persistLoadedQuoteAsDefault({
     required List<KlineBar> bars,
+    required String requestedBegin,
+    required String requestedEnd,
+    required String tickSource,
+    required String quoteMode,
+    required int firstNTicks,
+    required int firstNBars,
+    required bool fullHistory,
+    bool skipCacheWrite = false,
+    String? existingCachePath,
   }) async {
     final code = _selectedCode;
     if (code == null || code.isEmpty || bars.isEmpty || _dataRoot.isEmpty) {
       return;
     }
-    final begin = _fmtDateTime(_beginDate);
-    final end = _fmtDateTime(_endDate);
-    String? cachePath;
-    if (code != 'test') {
+    final actualBegin = bars.first.timeText;
+    final actualEnd = bars.last.timeText;
+    String? cachePath = existingCachePath;
+    if (code != 'test' && !skipCacheWrite) {
       cachePath = await KlineCacheStore.write(
         dataRoot: _dataRoot,
         code: code,
         period: _period,
-        begin: begin,
-        end: end,
+        tickSource: tickSource,
+        quoteMode: quoteMode,
+        firstNTicks: firstNTicks,
+        firstNBars: firstNBars,
+        fullHistory: fullHistory,
+        requestedBegin: requestedBegin,
+        requestedEnd: requestedEnd,
         bars: bars,
       );
+      if (cachePath != null) KlineCachePrune.schedulePrune(_dataRoot);
     }
     final q = DefaultQuote(
       code: code,
       period: _period,
-      begin: begin,
-      end: end,
+      begin: requestedBegin,
+      end: requestedEnd,
       mode: _marketSettings.mode == QuoteFetchMode.native ? 'native' : 'tick',
       firstNTicks: _marketSettings.firstNTicks,
       firstNBars: _marketSettings.firstNBars,
       fullHistory: _marketSettings.fullHistory,
       cachePath: cachePath,
       updatedAt: DateTime.now().toIso8601String(),
+      actualBegin: actualBegin,
+      actualEnd: actualEnd,
     );
     final ok = await DefaultQuoteStore.save(_dataRoot, q);
     if (!mounted) return;
     if (ok) setState(() => _defaultQuote = q);
     _msgHistory.append(
-      '默认数据已更新：$code ${_periods[_period] ?? _period} $begin ~ $end'
+      '默认数据已更新：$code ${_periods[_period] ?? _period} '
+      '请求 $requestedBegin ~ $requestedEnd，实际 $actualBegin ~ $actualEnd'
       '${cachePath == null ? '（test 不写缓存）' : '；缓存副本 $cachePath'}',
     );
   }
@@ -4060,29 +4079,91 @@ class _KlineHomePageState extends State<KlineHomePage>
     }
   }
 
-  /// 本地仓库缓存优先：按 代码+周期+起止时间 找 `.kline_cache` 下的 CSV，
-  /// 命中就直接读本地文件（其它机器 pull 仓库后同样可用）；未命中返回 null，
-  /// 调用方照常走原取数路径。绝不抛错阻断加载。
-  Future<List<KlineBar>?> _tryLoadBarsFromLocalCache({
+  /// v2 本地缓存优先：按完整身份（代码+周期+数据源+模式+前N/全量）查找，
+  /// 命中覆盖当前请求的缓存则直接返回；日线同起点向后扩展时返回前缀供增量续拉。
+  Future<KlineCacheLookup?> _tryLoadBarsFromLocalCache({
     required String code,
     required String period,
-    required String begin,
-    required String end,
+    required String tickSource,
+    required String quoteMode,
+    required int firstNTicks,
+    required int firstNBars,
+    required bool fullHistory,
+    required String requestedBegin,
+    required String requestedEnd,
   }) async {
-    if (code == 'test' || _dataRoot.isEmpty) return null;
-    final path = KlineCacheStore.pathFor(
+    if (code == 'test' || _dataRoot.isEmpty || _useTelegramDaily) return null;
+    final hit = await KlineCacheStore.lookup(
       dataRoot: _dataRoot,
       code: code,
       period: period,
-      begin: begin,
-      end: end,
+      tickSource: tickSource,
+      quoteMode: quoteMode,
+      firstNTicks: firstNTicks,
+      firstNBars: firstNBars,
+      fullHistory: fullHistory,
+      requestedBegin: requestedBegin,
+      requestedEnd: requestedEnd,
     );
-    final bars = await KlineCacheStore.readBars(path);
-    if (bars == null || bars.isEmpty) return null;
+    if (hit == null) return null;
     _msgHistory.append(
-      '本地缓存命中：$code ${_periods[period] ?? period} ${bars.length} 根',
+      hit.coversRequest
+          ? '本地缓存命中：$code ${_periods[period] ?? period} '
+              '${hit.bars.length} 根（${hit.actualBegin} ~ ${hit.actualEnd}）'
+          : '本地缓存前缀命中：$code ${_periods[period] ?? period} '
+              '${hit.bars.length} 根至 ${hit.actualEnd}，补拉尾部中…',
     );
-    return bars;
+    return hit;
+  }
+
+  List<KlineBar> _mergeCachePrefixWithTail(
+    List<KlineBar> prefix,
+    List<KlineBar> tail,
+    String requestedBegin,
+    String requestedEnd,
+    String period,
+  ) {
+    final byTime = <int, KlineBar>{};
+    for (final b in prefix) {
+      byTime[b.timeMs] = b;
+    }
+    // 尾部数据优先，覆盖可能修订的边界交易日。
+    for (final b in tail) {
+      byTime[b.timeMs] = b;
+    }
+    final sorted = byTime.values.toList()
+      ..sort((a, b) => a.timeMs.compareTo(b.timeMs));
+    final reqB = KlineCacheStore.parseTimeMs(requestedBegin);
+    final reqE = KlineCacheStore.parseTimeMs(requestedEnd);
+    final intraday = period == 'tick' || RegExp(r'^\d+(m|h)$').hasMatch(period);
+    final out = <KlineBar>[];
+    for (final b in sorted) {
+      final t = DateTime.fromMillisecondsSinceEpoch(b.timeMs);
+      final bool keep;
+      if (reqB == null || reqE == null) {
+        keep = true;
+      } else if (intraday) {
+        keep = !t.isBefore(reqB) && !t.isAfter(reqE);
+      } else {
+        final d = DateTime(t.year, t.month, t.day);
+        keep = !d.isBefore(DateTime(reqB.year, reqB.month, reqB.day)) &&
+            !d.isAfter(DateTime(reqE.year, reqE.month, reqE.day));
+      }
+      if (!keep) continue;
+      out.add(KlineBar(
+        idx: out.length,
+        timeMs: b.timeMs,
+        timeText: b.timeText,
+        open: b.open,
+        high: b.high,
+        low: b.low,
+        close: b.close,
+        volume: b.volume,
+        amount: b.amount,
+        metrics: b.metrics,
+      ));
+    }
+    return out;
   }
 
   /// 顶栏展示用中文名：实时/本地缓存优先，找不到回退内置映射。
@@ -4145,20 +4226,37 @@ class _KlineHomePageState extends State<KlineHomePage>
           ? '正在加载：$code 原生日线全量（上市日至最新），请稍候…'
           : '正在加载：$code ${_periods[_period] ?? _period} …',
     );
+    final requestBegin = _fmtDateTime(_beginDate);
+    final requestEnd = _fmtDateTime(_endDate);
+    final requestTickSource = _tickSourceFor(code);
+    final requestQuoteMode = _quoteModeArg;
+    final requestFirstNTicks = _marketSettings.firstNTicks;
+    final requestFirstNBars = _effectiveFirstNBars;
+    final requestFullHistory = _effectiveFullHistory;
     TickQuality? quality;
     List<KlineBar> bars = const [];
     var srcHint = '';
-    // 2026-12-16：本地仓库缓存优先——同代码/周期/区间的缓存文件已在仓库里
-    // （本机加载后写入，或其它机器 pull 带来），命中就直接读；未命中走原取数路径。
-    final cachedBars = await _tryLoadBarsFromLocalCache(
-      code: code,
-      period: _period,
-      begin: _fmtDateTime(_beginDate),
-      end: _fmtDateTime(_endDate),
-    );
+    KlineCacheLookup? cacheLookup;
+    var cacheHandled = false;
+    var loadedFromCache = false;
     try {
-      if (cachedBars != null && cachedBars.isNotEmpty) {
-        bars = cachedBars;
+      // 全量请求永远走在线拉取最新交易日；其它请求按完整身份（数据源/模式/
+      // 前N/区间）查 v2 缓存，普通区间支持同起点切片 / 日线前缀续拉。
+      if (!requestFullHistory && !_useTelegramDaily) {
+        cacheLookup = await _tryLoadBarsFromLocalCache(
+          code: code,
+          period: _period,
+          tickSource: requestTickSource,
+          quoteMode: requestQuoteMode,
+          firstNTicks: requestFirstNTicks,
+          firstNBars: requestFirstNBars,
+          fullHistory: requestFullHistory,
+          requestedBegin: requestBegin,
+          requestedEnd: requestEnd,
+        );
+      }
+      if (cacheLookup != null && cacheLookup.coversRequest) {
+        bars = cacheLookup.bars;
         quality = const TickQuality(
           source: 'cache',
           skipPrompts: true,
@@ -4167,7 +4265,44 @@ class _KlineHomePageState extends State<KlineHomePage>
           hasNeutral: true,
         );
         srcHint = '（本地缓存）';
-      } else if (_useTelegramDaily) {
+        cacheHandled = true;
+        loadedFromCache = true;
+      } else if (cacheLookup != null &&
+          _period == '1d' &&
+          requestQuoteMode == 'native') {
+        // 仅原生日线做同起点向后增量续拉；其它周期回退完整拉取，避免聚合边界失真。
+        try {
+          final loaded = _bridge.loadKlinesEx(
+            dataRoot: _dataRoot,
+            code: code,
+            beginDate: cacheLookup.actualEnd,
+            endDate: requestEnd,
+            period: _period,
+            tickSource: requestTickSource,
+            quoteMode: requestQuoteMode,
+            firstNTicks: requestFirstNTicks,
+            firstNBars: requestFirstNBars,
+            fullHistory: false,
+          );
+          final merged = _mergeCachePrefixWithTail(
+            cacheLookup.bars,
+            loaded.bars,
+            requestBegin,
+            requestEnd,
+            _period,
+          );
+          if (merged.isNotEmpty) {
+            bars = merged;
+            quality = loaded.quality;
+            srcHint = '（本地缓存前缀 + 通达信增量）';
+            cacheHandled = true;
+          }
+        } catch (e) {
+          _msgHistory.append('缓存前缀增量续拉失败，改为完整拉取：$e');
+        }
+      }
+      if (!cacheHandled) {
+        if (_useTelegramDaily) {
         try {
           final tg = TelegramDataSource(
             settings: _telegramSettings,
@@ -4191,14 +4326,14 @@ class _KlineHomePageState extends State<KlineHomePage>
           final loaded = _bridge.loadKlinesEx(
             dataRoot: _dataRoot,
             code: code,
-            beginDate: _fmtDateTime(_beginDate),
-            endDate: _fmtDateTime(_endDate),
+            beginDate: requestBegin,
+            endDate: requestEnd,
             period: _period,
-            tickSource: _tickSourceFor(code),
-            quoteMode: _quoteModeArg,
-            firstNTicks: _marketSettings.firstNTicks,
-            firstNBars: _effectiveFirstNBars,
-            fullHistory: _effectiveFullHistory,
+            tickSource: requestTickSource,
+            quoteMode: requestQuoteMode,
+            firstNTicks: requestFirstNTicks,
+            firstNBars: requestFirstNBars,
+            fullHistory: requestFullHistory,
           );
           quality = loaded.quality;
           bars = loaded.bars;
@@ -4220,14 +4355,14 @@ class _KlineHomePageState extends State<KlineHomePage>
         final loaded = _bridge.loadKlinesEx(
           dataRoot: _dataRoot,
           code: code,
-          beginDate: _fmtDateTime(_beginDate),
-          endDate: _fmtDateTime(_endDate),
+          beginDate: requestBegin,
+          endDate: requestEnd,
           period: _period,
-          tickSource: _tickSourceFor(code),
-          quoteMode: _quoteModeArg,
-          firstNTicks: _marketSettings.firstNTicks,
-          firstNBars: _effectiveFirstNBars,
-          fullHistory: _effectiveFullHistory,
+          tickSource: requestTickSource,
+          quoteMode: requestQuoteMode,
+          firstNTicks: requestFirstNTicks,
+          firstNBars: requestFirstNBars,
+          fullHistory: requestFullHistory,
         );
         quality = loaded.quality;
         bars = loaded.bars;
@@ -4248,6 +4383,7 @@ class _KlineHomePageState extends State<KlineHomePage>
                             ? '（通达信协议分笔）'
                             : '（本地分笔文件）');
       }
+      }
       // 用真实流通股本算每根 K 的换手率（失败/test 股原样返回）。
       bars = FloatShareStore.attachTurnover(
         bars,
@@ -4256,7 +4392,7 @@ class _KlineHomePageState extends State<KlineHomePage>
         period: _period,
       );
       final tickDistOn = _tickDistConfig.enabled;
-      final pendingMute = quality.shouldPrompt(tickDistEnabled: tickDistOn);
+      final pendingMute = quality?.shouldPrompt(tickDistEnabled: tickDistOn) ?? false;
       setState(() {
         _allBars = bars;
         // 全量加载成功后，用实际拿到的最早一根 K 的日期刷新起始日 —— 全量下
@@ -4264,6 +4400,8 @@ class _KlineHomePageState extends State<KlineHomePage>
         if (_effectiveFullHistory && bars.isNotEmpty) {
           final firstBarTime = _tryParseBarTime(bars.first.timeText);
           if (firstBarTime != null) _beginDate = firstBarTime;
+          final lastBarTime = _tryParseBarTime(bars.last.timeText);
+          if (lastBarTime != null) _endDate = lastBarTime;
         }
         // 2026-12-08：任一次成功加载都解除「配置待加载」锁，主图恢复操作
         _marketDirty = false;
@@ -4314,8 +4452,27 @@ class _KlineHomePageState extends State<KlineHomePage>
         '✅ 加载成功：$code ${_periods[_period] ?? _period} 共${bars.length}根'
         '$srcHint$dataSpan',
       );
-      // 2026-12-12：成功加载即把本次 股票+周期+区间 定为默认数据 + 写缓存副本。
-      unawaited(_persistLoadedQuoteAsDefault(bars: bars));
+      // 全量会忽略界面区间，默认记录用数据实际首末时间，便于核对与恢复。
+      final persistBegin = requestFullHistory && bars.isNotEmpty
+          ? bars.first.timeText
+          : requestBegin;
+      final persistEnd = requestFullHistory && bars.isNotEmpty
+          ? bars.last.timeText
+          : requestEnd;
+      unawaited(
+        _persistLoadedQuoteAsDefault(
+          bars: bars,
+          requestedBegin: persistBegin,
+          requestedEnd: persistEnd,
+          tickSource: requestTickSource,
+          quoteMode: requestQuoteMode,
+          firstNTicks: requestFirstNTicks,
+          firstNBars: requestFirstNBars,
+          fullHistory: requestFullHistory,
+          skipCacheWrite: loadedFromCache,
+          existingCachePath: cacheLookup?.csvPath,
+        ),
+      );
       // 全历史筹码底座：必须在 _rebuildCombine / 预热前就绪，冻结仓与主图取同一份。
       if (_chipBaseEnabled) {
         await _ensureChipBase();
