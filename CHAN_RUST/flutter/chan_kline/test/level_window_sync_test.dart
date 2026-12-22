@@ -134,7 +134,7 @@ void main() {
       }
     });
 
-    test('同一状态重复广播不抖动', () {
+    test('同一状态重复广播不抖动；坐标移动只走窄通知不触发全窗重建', () {
       final sync = ChartSyncController();
       seedDistinctViewports(sync);
       var notified = 0;
@@ -142,9 +142,22 @@ void main() {
 
       sync.publishCrosshair(on: true, barIdx: 37, price: 12.345, ownerLevel: 0);
       expect(notified, 1);
+      final rev0 = sync.crosshairVisualRevision;
       sync.publishCrosshair(on: true, barIdx: 37, price: 12.345, ownerLevel: 0);
       expect(notified, 1, reason: '位置没变不应触发重建风暴');
+      expect(sync.crosshairVisualRevision, rev0);
       sync.publishCrosshair(on: true, barIdx: 38, price: 12.35, ownerLevel: 0);
+      expect(notified, 1,
+          reason: '主窗不变时换根/换价不得让全部分窗 rebuild');
+      expect(sync.crosshairVisualRevision, rev0 + 1,
+          reason: '坐标变化改走十字线窄通知');
+      // 同根上下移动只改价格：同样只走窄通知。
+      sync.publishCrosshair(on: true, barIdx: 38, price: 12.40, ownerLevel: 0);
+      expect(notified, 1);
+      expect(sync.crosshairVisualRevision, rev0 + 2);
+      // 信息开关变化属于结构变化：仍走全窗通知。
+      sync.publishCrosshair(
+          on: true, barIdx: 38, price: 12.40, ownerLevel: 0, tooltip: true);
       expect(notified, 2);
     });
 

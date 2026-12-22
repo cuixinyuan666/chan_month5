@@ -88,7 +88,6 @@ class ChartLevelLineStyle {
           strokeWidth: w,
           buildingStrokeWidth: w - 0.4,
           buildingDashPattern: const [5, 5],
-          frozenDashPattern: const [8, 4],
         );
       case 4:
         return ChartLevelLineStyle(
@@ -96,7 +95,6 @@ class ChartLevelLineStyle {
           strokeWidth: w,
           buildingStrokeWidth: w - 0.4,
           buildingDashPattern: const [10, 6],
-          frozenDashPattern: const [10, 5],
         );
       case 5:
         return ChartLevelLineStyle(
@@ -104,7 +102,6 @@ class ChartLevelLineStyle {
           strokeWidth: w,
           buildingStrokeWidth: w - 0.45,
           buildingDashPattern: const [6, 4],
-          frozenDashPattern: const [8, 4],
         );
       default:
         return ChartLevelLineStyle(
@@ -112,7 +109,6 @@ class ChartLevelLineStyle {
           strokeWidth: w,
           buildingStrokeWidth: w - 0.45,
           buildingDashPattern: [8.0 + (displayKn % 3), 5.0],
-          frozenDashPattern: displayKn >= 3 ? const [8, 4] : null,
         );
     }
   }

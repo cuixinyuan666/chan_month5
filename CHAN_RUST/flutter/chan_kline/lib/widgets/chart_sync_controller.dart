@@ -149,6 +149,14 @@ class ChartSyncController extends ChangeNotifier {
   /// 每次「十字线开启 / 换主窗」自增；窗用它判断要不要重新接管视口。
   int _crosshairTakeoverSeq = 0;
 
+  /// 十字线坐标窄通知源：只移动十字线（bar/价格变化、开关/主窗/冻结/视口都没变）
+  /// 时不要 notifyListeners 让全部分窗 rebuild；各窗监听本通知，仅重画十字线层，
+  /// 换根后各自防抖刷新底图。
+  final ValueNotifier<int> _crosshairVisualRevision = ValueNotifier<int>(0);
+  Listenable get crosshairVisualListenable => _crosshairVisualRevision;
+  int get crosshairVisualRevision => _crosshairVisualRevision.value;
+  void _notifyCrosshairVisual() => _crosshairVisualRevision.value++;
+
   /// 开启前各窗视口快照：关闭时还原。
   final Map<int, _ViewportSnapshot> _savedViewports = {};
 
@@ -291,8 +299,15 @@ class ChartSyncController extends ChangeNotifier {
     final frozenChanged = _crosshairDataFrozen != dataFrozen ||
         _crosshairFrozenTimeMs != frozenTimeMs ||
         _crosshairAnchorTimeMs != anchorTimeMs;
-    final contentChanged =
-        !wasOn || _crosshairBarIdx != barIdx || _crosshairPrice != price;
+    final visualChanged = !wasOn ||
+        _crosshairBarIdx != barIdx ||
+        _crosshairPrice != price ||
+        _crosshairBarTimeMs != barTimeMs;
+    final structuralBefore = !wasOn ||
+        ownerChanged ||
+        modeChanged ||
+        tooltipChanged ||
+        frozenChanged;
 
     _crosshairOn = true;
     _crosshairBarIdx = barIdx;
@@ -328,14 +343,13 @@ class ChartSyncController extends ChangeNotifier {
       }
     }
 
-    if (contentChanged ||
-        tooltipChanged ||
-        frozenChanged ||
-        viewportChanged ||
-        !wasOn ||
-        ownerChanged ||
-        modeChanged) {
+    final structuralChanged =
+        structuralBefore || viewportChanged;
+    if (structuralChanged) {
       notifyListeners();
+    } else if (visualChanged) {
+      // 仅坐标移动：走窄通知，不触发全窗 setState/build。
+      _notifyCrosshairVisual();
     }
   }
 
@@ -381,6 +395,7 @@ class ChartSyncController extends ChangeNotifier {
   void dispose() {
     _zoomBadgeTimer?.cancel();
     _zoomBadgeRevision.dispose();
+    _crosshairVisualRevision.dispose();
     super.dispose();
   }
 }

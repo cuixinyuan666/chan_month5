@@ -14,8 +14,14 @@ void main() {
     expect(s2.color, isNot(s3.color));
     expect(s1.strokeWidth, lessThan(s2.strokeWidth));
     expect(s2.strokeWidth, lessThan(s3.strokeWidth));
-    expect(s3.frozenDashPattern, isNotNull);
+    // 全层同构：已确认/冻结结构段在所有层级统一实线，构建中段才用虚线。
     expect(s1.frozenDashPattern, isNull);
+    expect(s2.frozenDashPattern, isNull);
+    expect(s3.frozenDashPattern, isNull);
+    expect(s4.frozenDashPattern, isNull);
+    expect(ChartLevelLineStyle.forDisplayKn(5).frozenDashPattern, isNull);
+    expect(ChartLevelLineStyle.forDisplayKn(9).frozenDashPattern, isNull);
+    expect(s3.buildingDashPattern, isNotEmpty);
     expect(s1.buildingDashPattern, isNot(equals(s2.buildingDashPattern)));
   });
 

@@ -642,6 +642,9 @@ class _ChartRenderCache {
       <int, ({Object key, List<LevelSegmentN> segs})>{};
   final Map<int, ({Object key, bool covers})> trackCovers =
       <int, ({Object key, bool covers})>{};
+  ({Object key, List<KlineCombineFrame> frames})? effectiveK0;
+  ({Object key, List<K1BarView> views})? effectiveK1BarViews;
+  ({Object key, List<KlineCombineFrame> frames})? effectiveK1Frames;
 }
 
 class _KlineChartState extends State<KlineChart> {
@@ -904,6 +907,13 @@ class _KlineChartState extends State<KlineChart> {
   /// 十字线 as-of 中枢 bundle 缓存（逐K当下 Rust 重算）
   int? _zsAsOfCacheKey;
   KlineCombineBundle? _zsAsOfBundle;
+
+  /// 十字线防抖：线立即跟手（只重画十字线层），停稳后再整窗重算底图/连线/信息面板。
+  static const int _crosshairSettleMs = 40;
+  Timer? _crosshairSettleTimer;
+  final ValueNotifier<int> _crosshairRepaint = ValueNotifier<int>(0);
+  Object? _tooltipRowsCacheKey;
+  List<CrosshairTooltipRow>? _tooltipRowsCache;
 
   /// 构建中连线 / 线条闸门派生缓存：由 State 持有并传给每次新建的 painter，
   /// 所以纯平移/缩放（painter 重建但数据、asOf、层级未变）仍能命中上一帧结果。
@@ -1617,6 +1627,42 @@ class _KlineChartState extends State<KlineChart> {
       HardwareKeyboard.instance.addHandler(_handleHardwareKey);
     }
     widget.sync?.addListener(_onSyncChanged);
+    widget.sync?.crosshairVisualListenable
+        .addListener(_onSyncCrosshairVisual);
+  }
+
+  /// 被动窗收到十字线坐标窄通知：只更新本窗十字线几何并重画十字线层；
+  /// 换根时才防抖刷新本窗底图（不触发整棵分窗树 rebuild）。
+  void _onSyncCrosshairVisual() {
+    if (!mounted) return;
+    final s = widget.sync;
+    if (s == null || !s.crosshairOn || widget.bars.isEmpty) return;
+    if (_iAmCrosshairOwner) return;
+    if (_crosshairMode == CrosshairMode.off) return;
+    final barIdx = s.crosshairBarIdx;
+    if (barIdx == null) return;
+    final idx = s.crosshairMatchMode == CrosshairMatchMode.timeMs &&
+            s.crosshairBarTimeMs != null
+        ? barIndexAtTimeMs(widget.bars, s.crosshairBarTimeMs!)
+        : barIdx.clamp(0, widget.bars.length - 1);
+    final barChanged = idx != _crosshairBarIdx;
+    _crosshairBarIdx = idx;
+    if (_chartSize.width > 0) {
+      _crosshairX = _viewport.barCenterX(idx, _chartSize.width);
+    }
+    final pr = _hitPriceRange;
+    final plotH = math.max(1.0, _zoneContentBottom - _zonePlotTop);
+    final price = s.crosshairPrice;
+    if (price != null && pr != null && _zoneContentBottom > _zonePlotTop) {
+      _crosshairY = pr
+          .yOf(price, _zonePlotTop, plotH)
+          .clamp(_zonePlotTop, _zoneContentBottom)
+          .toDouble();
+    } else if (_crosshairY == null && _zoneContentBottom > _zonePlotTop) {
+      _crosshairY = _zonePlotTop + plotH / 2;
+    }
+    _bumpCrosshairRepaint();
+    if (barChanged) _scheduleCrosshairSettle();
   }
 
   void _onSyncChanged() {
@@ -1660,6 +1706,8 @@ class _KlineChartState extends State<KlineChart> {
   }
 
   void _clearCrosshairState() {
+    _crosshairSettleTimer?.cancel();
+    _crosshairSettleTimer = null;
     _crosshairMode = CrosshairMode.off;
     _crosshairX = null;
     _crosshairY = null;
@@ -1684,12 +1732,16 @@ class _KlineChartState extends State<KlineChart> {
     _arrowStartTimer?.cancel();
     _arrowRepeatTimer?.cancel();
     _removeWheelOverlay();
+    _crosshairSettleTimer?.cancel();
+    _crosshairRepaint.dispose();
     _tooltipScroll.dispose();
     HardwareKeyboard.instance.removeHandler(_handleModifierKey);
     if (widget.ownsKeyboard) {
       HardwareKeyboard.instance.removeHandler(_handleHardwareKey);
     }
     widget.sync?.removeListener(_onSyncChanged);
+    widget.sync?.crosshairVisualListenable
+        .removeListener(_onSyncCrosshairVisual);
     super.dispose();
   }
 
@@ -1707,6 +1759,8 @@ class _KlineChartState extends State<KlineChart> {
         HardwareKeyboard.instance.removeHandler(_handleHardwareKey);
       }
       oldWidget.sync?.removeListener(_onSyncChanged);
+      oldWidget.sync?.crosshairVisualListenable
+          .removeListener(_onSyncCrosshairVisual);
       _bindInteraction();
     }
     // 层级换了槽位：换成该层自己的视口（同层重建仍沿用原缩放）。
@@ -1865,7 +1919,13 @@ class _KlineChartState extends State<KlineChart> {
   ///
   /// 分窗时鼠标进入本窗即由本窗接管：竖线按本窗的 K 吸附，横线按本窗价格，
   /// 并广播给其余窗口（同一根 K 同一列、同一价格同一行）。
-  void _updateCrosshairAt(Offset pos, double plotTop, double contentBottom) {
+  void _updateCrosshairAt(
+    Offset pos,
+    double plotTop,
+    double contentBottom, {
+    bool publishNow = true,
+    bool scheduleSettle = true,
+  }) {
     // 指标选择面板打开时，十字线不响应：避免桌面 onHover 持续重绘（重建风暴）打断面板内点击
     if (_pickerPane != _IndicatorPickerPane.none) return;
     _crosshairPinRightmost = false;
@@ -1916,8 +1976,10 @@ class _KlineChartState extends State<KlineChart> {
     if (_crosshairShowTooltip) {
       _resetTooltipScrollIfNeeded(barIdx);
     }
-    _scheduleRedraw();
-    _publishTooltipToBridge();
+    // 线立即跟手：只通知十字线层重画；底图/信息面板等停稳后防抖刷新。
+    _bumpCrosshairRepaint();
+    if (publishNow) _publishCrosshairNow();
+    if (scheduleSettle) _scheduleCrosshairSettle();
   }
 
   /// 键盘方向键“按住连发加速”：单次 keydown 触发一次，按住超过阈值后按加速节奏连发；
@@ -2063,6 +2125,10 @@ class _KlineChartState extends State<KlineChart> {
     if (_crosshairShowTooltip) {
       _resetTooltipScrollIfNeeded(barIdx);
     }
+    _crosshairSettleTimer?.cancel();
+    _crosshairSettleTimer = null;
+    _bumpCrosshairRepaint();
+    _publishCrosshairNow();
     _scheduleRedraw();
     _publishTooltipToBridge();
   }
@@ -2072,8 +2138,26 @@ class _KlineChartState extends State<KlineChart> {
     if (!_crosshairEnabled || _crosshairBarIdx == null) {
       return widget.k1BarViews;
     }
+    final asOf = _crosshairPaintAsOfIdx();
+    final key = (
+      widget.bars,
+      widget.levels,
+      widget.barFeatures,
+      widget.defaultK0Policy,
+      widget.sessionAsOfBundle,
+      widget.chipOnlyMode,
+      widget.stepIdx,
+      widget.truncationCheck,
+      widget.earlyDynamicUnit,
+      widget.preFirstFractalMode,
+      asOf,
+    );
+    final cached = _renderCache.effectiveK1BarViews;
+    if (cached != null && cached.key == key) return cached.views;
     final asOfBars = _asOfK1Bars();
-    return buildK1BarViews(asOfBars);
+    final views = buildK1BarViews(asOfBars);
+    _renderCache.effectiveK1BarViews = (key: key, views: views);
+    return views;
   }
 
   /// 十字线开启时 K0合并框：优先 Rust asOfBundle.frames（与合并序同源）；
@@ -2083,28 +2167,60 @@ class _KlineChartState extends State<KlineChart> {
       return widget.combineFrames;
     }
     final asOf = _crosshairPaintAsOfIdx();
+    final key = (
+      widget.bars,
+      widget.levels,
+      widget.combineFrames,
+      widget.k1CombineFrames,
+      widget.barFeatures,
+      widget.sessionAsOfBundle,
+      widget.chipOnlyMode,
+      widget.stepIdx,
+      widget.truncationCheck,
+      widget.earlyDynamicUnit,
+      widget.preFirstFractalMode,
+      asOf,
+    );
+    final cached = _renderCache.effectiveK0;
+    if (cached != null && cached.key == key) return cached.frames;
     final bundle = _bundleForZsAsOf(asOf);
-    if (bundle == null) return const [];
-    return bundle.frames;
+    final frames = bundle?.frames ?? const <KlineCombineFrame>[];
+    _renderCache.effectiveK0 = (key: key, frames: frames);
+    return frames;
   }
 
   /// 十字线开启时按当步K1 bar 重建K1合并框（展示轨：含进行中，与 Rust k1_combine_frames 同构）。
   List<KlineCombineFrame> get _effectiveK1CombineFrames {
-    List<KlineCombineFrame> base;
     if (!_crosshairEnabled || _crosshairBarIdx == null) {
-      base = widget.k1CombineFrames;
-    } else {
-      final asOf = _crosshairPaintAsOfIdx();
-      final barsSlice = widget.bars.where((b) => b.idx <= asOf).toList();
-      if (barsSlice.isEmpty) return const [];
-      base = computeK1CombineFrames(
-        barsSlice,
-        // 展示轨：冻+进行中；永久结构仍只认冻结
-        _asOfK1Bars(includeBuilding: true),
-        truncationCheck: widget.truncationCheck,
-      );
+      return widget.k1CombineFrames;
     }
-    return base;
+    final asOf = _crosshairPaintAsOfIdx();
+    final key = (
+      widget.bars,
+      widget.levels,
+      widget.barFeatures,
+      widget.defaultK0Policy,
+      widget.truncationCheck,
+      widget.sessionAsOfBundle,
+      widget.chipOnlyMode,
+      widget.stepIdx,
+      widget.earlyDynamicUnit,
+      widget.preFirstFractalMode,
+      asOf,
+    );
+    final cached = _renderCache.effectiveK1Frames;
+    if (cached != null && cached.key == key) return cached.frames;
+    final barsSlice = widget.bars.where((b) => b.idx <= asOf).toList();
+    final frames = barsSlice.isEmpty
+        ? const <KlineCombineFrame>[]
+        : computeK1CombineFrames(
+            barsSlice,
+            // 展示轨：冻+进行中；永久结构仍只认冻结
+            _asOfK1Bars(includeBuilding: true),
+            truncationCheck: widget.truncationCheck,
+          );
+    _renderCache.effectiveK1Frames = (key: key, frames: frames);
+    return frames;
   }
 
   int _crosshairAsOfIdx() =>
@@ -2291,6 +2407,35 @@ class _KlineChartState extends State<KlineChart> {
     if (mounted) setState(() {});
   }
 
+  void _bumpCrosshairRepaint() {
+    if (mounted) _crosshairRepaint.value++;
+  }
+
+  /// 十字线移动防抖：期间底图/结构 as-of 不重算，停稳 90ms 后一次刷新。
+  void _scheduleCrosshairSettle() {
+    _crosshairSettleTimer?.cancel();
+    _crosshairSettleTimer = Timer(
+      const Duration(milliseconds: _crosshairSettleMs),
+      () {
+        _crosshairSettleTimer = null;
+        _flushCrosshairSettle();
+      },
+    );
+  }
+
+  void _flushCrosshairSettle() {
+    _crosshairSettleTimer?.cancel();
+    _crosshairSettleTimer = null;
+    if (!mounted) return;
+    if (!_crosshairEnabled || _crosshairBarIdx == null) return;
+    _publishTooltipToBridge();
+    _scheduleRedraw();
+  }
+
+  void _flushCrosshairSettleIfPending() {
+    if (_crosshairSettleTimer != null) _flushCrosshairSettle();
+  }
+
   /// 滚轮缩放时亮出「缩放方向」标志；2.4 秒后自动隐藏。
   /// 分窗/画板可见性归联动控制器（顶栏胶囊读它）；单图用本地状态。
   void _pulseZoomBadge() {
@@ -2415,7 +2560,46 @@ class _KlineChartState extends State<KlineChart> {
   /// 单图（displayLevel 为空）仍聚合全部层级。
   List<CrosshairTooltipRow> _tooltipRowsForBar(int barIdx) {
     // 十字信息窗口始终跟随十字线当前所在根更新（Ctrl 冻结图表时也照常重算）。
-    return _tooltipRowsAt(barIdx);
+    // 同一根不随上下移动重复做全表 lookup/筹码/笔数分布/第三方行计算。
+    final key = (
+      barIdx,
+      widget.bars,
+      widget.levels,
+      widget.combineFrames,
+      widget.k1CombineFrames,
+      widget.k1BarViews,
+      widget.k0ConfirmSignals,
+      widget.barFeatures,
+      widget.stepIdx,
+      widget.displayLevel,
+      widget.preFirstFractalMode,
+      widget.earlyDynamicUnit,
+      widget.truncationCheck,
+      widget.defaultK0Policy,
+      widget.mainIndicators,
+      widget.chipConfig,
+      widget.chipBars,
+      widget.chipOnlyMode,
+      widget.period,
+      widget.zsK0Frames,
+      widget.baiduLevels,
+      widget.baiduSeries,
+      widget.baiduEvents,
+      widget.marginRows,
+      widget.billboardRows,
+      widget.eastmoneySeries,
+      widget.eastmoneyEvents,
+      widget.tvRows,
+      _zsAsOfCacheKey,
+      _zsAsOfBundle,
+    );
+    if (_tooltipRowsCacheKey == key && _tooltipRowsCache != null) {
+      return _tooltipRowsCache!;
+    }
+    final rows = _tooltipRowsAt(barIdx);
+    _tooltipRowsCacheKey = key;
+    _tooltipRowsCache = rows;
+    return rows;
   }
 
   /// 某一根的完整行（含层过滤）：单图聚合全部层级，分窗只留本层。
@@ -3183,6 +3367,7 @@ class _KlineChartState extends State<KlineChart> {
   }
 
   void _onPointerUp(PointerUpEvent e) {
+    _flushCrosshairSettleIfPending();
     // 画板：拖 K 线结束。选中已在按下时完成，这里只收尾，
     // 不再补一次点击（否则「按下即选中」会被这次抬起反选掉）。
     if (_candleDragIdx != null) {
@@ -3237,6 +3422,7 @@ class _KlineChartState extends State<KlineChart> {
   }
 
   void _onPointerLeave() {
+    _flushCrosshairSettleIfPending();
     _panning = false;
     _panStart = null;
     _zonePointerDown = null;
@@ -3265,12 +3451,20 @@ class _KlineChartState extends State<KlineChart> {
           _iAmCrosshairOwner = true;
           _crosshairMode = CrosshairMode.linesOnly;
           _tooltipScrollBarIdx = null;
-          _updateCrosshairAt(pos, plotTop, contentBottom);
+          _updateCrosshairAt(
+            pos,
+            plotTop,
+            contentBottom,
+            publishNow: false,
+            scheduleSettle: false,
+          );
         case CrosshairMode.linesOnly:
           _iAmCrosshairOwner = true;
           _crosshairMode = CrosshairMode.withTooltip;
           _resetTooltipScrollIfNeeded(_crosshairBarIdx);
         case CrosshairMode.withTooltip:
+          _crosshairSettleTimer?.cancel();
+          _crosshairSettleTimer = null;
           _crosshairMode = CrosshairMode.off;
           _crosshairX = null;
           _crosshairY = null;
@@ -3748,8 +3942,16 @@ class _KlineChartState extends State<KlineChart> {
           : CrosshairMode.linesOnly;
       _crosshairX = pos.dx;
       _crosshairY = pos.dy;
-      _updateCrosshairAt(pos, _wheelPlotTop, _wheelContentBottom);
+      _updateCrosshairAt(
+        pos,
+        _wheelPlotTop,
+        _wheelContentBottom,
+        publishNow: false,
+        scheduleSettle: false,
+      );
     });
+    _publishTooltipToBridge(forceShown: withTooltip);
+    if (_crosshairEnabled && _crosshairBarIdx != null) _publishCrosshairNow();
     if (freeze) _beginCrosshairFreezeForWheel(rebuild: true);
   }
 
@@ -3853,6 +4055,7 @@ class _KlineChartState extends State<KlineChart> {
   }
 
   void _onPointerCancel(PointerCancelEvent e) {
+    _flushCrosshairSettleIfPending();
     if (_zonePointerId == e.pointer) {
       _zonePointerId = null;
       _zonePointerDown = null;
@@ -3925,6 +4128,7 @@ class _KlineChartState extends State<KlineChart> {
     _panning = false;
     _panStart = null;
     _crosshairCtrlDrag = false;
+    _flushCrosshairSettleIfPending();
   }
 
   /// 手机：单指平移；双指锁定轴向缩放（拖动 + 捏合）。
@@ -4956,6 +5160,11 @@ class _KlineChartState extends State<KlineChart> {
                 subIndicators: _drawnSubs,
               );
 
+        // 三类派生结果每帧只算一次：base / chip / crosshair 三层共用，
+        // 也供十字线层独立重画时复用。
+        final effectiveK0Frames = _effectiveK0CombineFrames;
+        final effectiveK1Views = _effectiveK1BarViews;
+        final effectiveK1Frames = _effectiveK1CombineFrames;
         _KlineCompositePainter paintLayer(_ChartPaintLayer layer) =>
             _KlineCompositePainter(
               renderCache: _renderCache,
@@ -4963,12 +5172,12 @@ class _KlineChartState extends State<KlineChart> {
               chipBars: widget.chipBars,
               period: widget.period,
               tickIdleYinYang: _tickIdleYinYang,
-              combineFrames: _effectiveK0CombineFrames,
+              combineFrames: effectiveK0Frames,
               k0ConfirmSignals: paintK0Confirms,
               barFeatures: widget.barFeatures,
               k0Lines: widget.k0Lines,
-              k1BarViews: _effectiveK1BarViews,
-              k1CombineFrames: _effectiveK1CombineFrames,
+              k1BarViews: effectiveK1Views,
+              k1CombineFrames: effectiveK1Frames,
               k1Analysis: widget.k1Analysis,
               levels: paintLevels,
               zsK0Frames: paintZsK0,
@@ -5067,9 +5276,12 @@ class _KlineChartState extends State<KlineChart> {
               ),
             ),
             RepaintBoundary(
-              child: CustomPaint(
-                size: chartSize,
-                painter: paintLayer(_ChartPaintLayer.crosshair),
+              child: ValueListenableBuilder<int>(
+                valueListenable: _crosshairRepaint,
+                builder: (context, _, __) => CustomPaint(
+                  size: chartSize,
+                  painter: paintLayer(_ChartPaintLayer.crosshair),
+                ),
               ),
             ),
             Positioned.fill(
