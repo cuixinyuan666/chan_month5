@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io' as io;
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -96,6 +97,50 @@ import 'kline_viewport.dart';
 import 'gesture_wheel.dart';
 import '../audio/metal_sfx.dart';
 import 'package:chan_kline/theme/app_palette.dart';
+
+/// 按有序 `idx` 二分查找一根 K；找不到返回 null。
+/// bars 正常是 0..n-1 连续，但十字/过滤切片后不保证下标等于 idx，所以统一二分。
+KlineBar? _barAtIndex(List<KlineBar> bars, int idx) {
+  var lo = 0;
+  var hi = bars.length - 1;
+  while (lo <= hi) {
+    final mid = (lo + hi) >> 1;
+    final v = bars[mid].idx;
+    if (v == idx) return bars[mid];
+    if (v < idx) {
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return null;
+}
+
+/// 按 x 找包含该 bar 的合并框下标（frames 按 x1 有序；正常 1 只、边界 2 只）。
+/// 返回按原列表下标升序的命中集合；用于替代逐框线性扫描。
+List<int> _combineFrameHitsAt(List<KlineCombineFrame> frames, int x) {
+  if (frames.isEmpty) return const <int>[];
+  var lo = 0;
+  var hi = frames.length - 1;
+  var last = -1;
+  while (lo <= hi) {
+    final mid = (lo + hi) >> 1;
+    if (frames[mid].x1 <= x) {
+      last = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  if (last < 0) return const <int>[];
+  final hits = <int>[];
+  for (var i = last; i >= 0; i--) {
+    final f = frames[i];
+    if (x >= f.x1 && x <= f.x2) hits.add(i);
+    if (f.x1 < x && f.x2 < x) break;
+  }
+  return hits.reversed.toList(growable: false);
+}
 
 /// 由 K0 截止根的 low/high/close 与编号配置，给筹码/笔数峰按 ±档上色，生成延长线标记。
 /// label=档号（-1/+2/IN1…），画在延长线左端。
@@ -579,6 +624,26 @@ class KlineChart extends StatefulWidget {
   State<KlineChart> createState() => _KlineChartState();
 }
 
+class _ChartRenderCache {
+  Object? buildingK0Key;
+  List<DisplayBuildingLine>? buildingK0Lines;
+  final Map<int, ({Object key, List<DisplayBuildingLine> lines})>
+      buildingLevelLines =
+      <int, ({Object key, List<DisplayBuildingLine> lines})>{};
+  final Map<int, ({Object key, Set<int> poles})> stampedPoles =
+      <int, ({Object key, Set<int> poles})>{};
+  final Map<
+      int,
+      ({
+        Object source,
+        Map<(int, int, int), LevelConfirm> index
+      })> levelConfirmIndex = <int, ({Object source, Map<(int, int, int), LevelConfirm> index})>{};
+  final Map<int, ({Object key, List<LevelSegmentN> segs})> asOfSegments =
+      <int, ({Object key, List<LevelSegmentN> segs})>{};
+  final Map<int, ({Object key, bool covers})> trackCovers =
+      <int, ({Object key, bool covers})>{};
+}
+
 class _KlineChartState extends State<KlineChart> {
   /// 本窗自己的视口：分窗时按层号从 [ChartSyncController.viewportFor] 取，
   /// 单图模式自持一份。第二版起不再全窗共用一个对象（各窗可独立缩放/平移）。
@@ -839,6 +904,12 @@ class _KlineChartState extends State<KlineChart> {
   /// 十字线 as-of 中枢 bundle 缓存（逐K当下 Rust 重算）
   int? _zsAsOfCacheKey;
   KlineCombineBundle? _zsAsOfBundle;
+
+  /// 构建中连线 / 线条闸门派生缓存：由 State 持有并传给每次新建的 painter，
+  /// 所以纯平移/缩放（painter 重建但数据、asOf、层级未变）仍能命中上一帧结果。
+  /// key 用 record：列表按引用、标量按值，数据或口径一变 key 就不同。
+  final _ChartRenderCache _renderCache = _ChartRenderCache();
+
   /// 同帧 asOf 视图：Painter / 十字 / chip 复用，禁止三次 Math 短前缀。
   /// 分窗时改用 [ChartSyncController.asOfCache]：同一 `(asOf, gen)` 10 个窗只算一次。
   final AsOfLookupCache _localAsOfCache = AsOfLookupCache();
@@ -4887,6 +4958,7 @@ class _KlineChartState extends State<KlineChart> {
 
         _KlineCompositePainter paintLayer(_ChartPaintLayer layer) =>
             _KlineCompositePainter(
+              renderCache: _renderCache,
               bars: widget.bars,
               chipBars: widget.chipBars,
               period: widget.period,
@@ -5477,7 +5549,10 @@ DisplayBuildingLine _asSolidDisplayLine(DisplayBuildingLine line) {
 }
 
 class _KlineCompositePainter extends CustomPainter {
+  final _ChartRenderCache? renderCache;
+
   _KlineCompositePainter({
+    this.renderCache,
     required this.bars,
     this.chipBars,
     this.period = 'tick',
@@ -5577,6 +5652,11 @@ class _KlineCompositePainter extends CustomPainter {
   final List<BarCrosshairFeature> barFeatures;
   final List<K0Line> k0Lines;
   final List<K1BarView> k1BarViews;
+
+  /// K0 确认信号索引：旧实现每条连线端点都线性扫全表 O(线数×确认数)。
+  List<K0ConfirmSignal>? _k0ConfirmLookupSource;
+  int _k0ConfirmLookupLen = -1;
+  Map<(int, int, int), K0ConfirmSignal>? _k0ConfirmLookup;
   final List<KlineCombineFrame> k1CombineFrames;
   final K1AnalysisBundle k1Analysis;
   final List<LevelBundle> levels;
@@ -5747,7 +5827,7 @@ class _KlineCompositePainter extends CustomPainter {
       final yOf = (double p) => priceRange.yOf(p, plotTop, plotH);
       final cutBar = bars.isEmpty
           ? null
-          : bars.firstWhere((b) => b.idx == cut, orElse: () => bars.last);
+          : (_barAtIndex(bars, cut) ?? bars.last);
       final activeChipPeak =
           mainIndicators.any((i) => i.kind.isChipPeak);
       if (showTickDist) {
@@ -6245,6 +6325,10 @@ class _KlineCompositePainter extends CustomPainter {
     // 外框用实色，和 K 线合并框一样能看清虚实。填充可以淡。
     final upFrame = AppPalette.rgb(0xFFE53935);
     final dnFrame = AppPalette.rgb(0xFF26A69A);
+    // 循环外复用 Paint，避免每根 K 线都 new 好几个对象制造 GC 压力。
+    final bodyFillPaint = Paint();
+    final wickPaint = Paint()..style = PaintingStyle.fill;
+    final framePaint = Paint();
 
     for (final v in k1BarViews) {
       if (v.viewX2 < viewport.viewXMin - 1 || v.viewX1 > viewport.viewXMax + 1) {
@@ -6300,11 +6384,12 @@ class _KlineCompositePainter extends CustomPainter {
           bodyWidth: spanW,
           color: isUp ? upBody : dnBody,
           widthMult: _wickWidthMultForConfirmStep(confirmX: v.confirmX, barIdx: v.viewX2),
+          reuse: wickPaint,
         );
       }
       canvas.drawRect(
         _candleBodyFillRect(rect, dashed: frameDashed),
-        Paint()..color = isUp ? upBody : dnBody,
+        bodyFillPaint..color = isUp ? upBody : dnBody,
       );
       _strokeUnitBarFrame(
         canvas,
@@ -6312,6 +6397,7 @@ class _KlineCompositePainter extends CustomPainter {
         color: isUp ? upFrame : dnFrame,
         dashed: frameDashed,
         dashPattern: wickDash,
+        reuse: framePaint,
       );
     }
   }
@@ -6322,16 +6408,14 @@ class _KlineCompositePainter extends CustomPainter {
     // 相邻合并框共享边界 bar（左框 x2 == 右框 x1），端点可能同时命中两框。
     // 只有两端点命中的框集合完全相同（即都严格落在同一框内部）才算同框；
     // 任一端点落在共享边界上（集合大小为 2）视为可分离，不误杀跨框连线。
-    final hits1 = <int>{};
-    final hits2 = <int>{};
-    for (var i = 0; i < frames.length; i++) {
-      final f = frames[i];
-      if (x1 >= f.x1 && x1 <= f.x2) hits1.add(i);
-      if (x2 >= f.x1 && x2 <= f.x2) hits2.add(i);
+    final hits1 = _combineFrameHitsAt(frames, x1);
+    final hits2 = _combineFrameHitsAt(frames, x2);
+    if (hits1.isEmpty) return false;
+    if (hits1.length != hits2.length) return false;
+    for (final i in hits1) {
+      if (!hits2.contains(i)) return false;
     }
-    return hits1.isNotEmpty &&
-        hits1.length == hits2.length &&
-        hits1.containsAll(hits2);
+    return true;
   }
 
   void _drawK0Lines(
@@ -6619,20 +6703,52 @@ class _KlineCompositePainter extends CustomPainter {
     int tailIdx,
     List<KlineCombineFrame> frames,
   ) {
-    final segs = asOfLevelSegments(levels: levels, level: kn, asOf: tailIdx);
-    if (segs.isEmpty) return true;
+    final cache = renderCache;
+    final cacheKey = (levels, kn, tailIdx, segAsOf);
+    if (cache != null) {
+      final hit = cache.trackCovers[kn];
+      if (hit != null && hit.key == cacheKey) return hit.covers;
+    }
+    final segs = _asOfSegmentsFor(kn, tailIdx);
+    if (segs.isEmpty) {
+      cache?.trackCovers[kn] = (key: cacheKey, covers: true);
+      return true;
+    }
     var maxPole = -1;
     for (final s in segs) {
       if (s.beginPoleX > maxPole) maxPole = s.beginPoleX;
       if (s.endPoleX > maxPole) maxPole = s.endPoleX;
     }
-    if (maxPole < 0) return true;
-    if (frames.isEmpty) return false;
+    if (maxPole < 0) {
+      cache?.trackCovers[kn] = (key: cacheKey, covers: true);
+      return true;
+    }
+    if (frames.isEmpty) {
+      cache?.trackCovers[kn] = (key: cacheKey, covers: false);
+      return false;
+    }
     var maxX2 = frames.first.x2;
     for (final f in frames) {
       if (f.x2 > maxX2) maxX2 = f.x2;
     }
-    return maxX2 >= maxPole;
+    final covers = maxX2 >= maxPole;
+    cache?.trackCovers[kn] = (key: cacheKey, covers: covers);
+    return covers;
+  }
+
+  /// as-of 结构段按 (levels, level, asOf) 缓存在 State：
+  /// 纯平移/缩放不重复重建整棵段列表；数据或 asOf 变则自动失效。
+  List<LevelSegmentN> _asOfSegmentsFor(int level, int asOf) {
+    final cache = renderCache;
+    if (cache == null) {
+      return asOfLevelSegments(levels: levels, level: level, asOf: asOf);
+    }
+    final key = (levels, level, asOf);
+    final hit = cache.asOfSegments[level];
+    if (hit != null && hit.key == key) return hit.segs;
+    final segs = asOfLevelSegments(levels: levels, level: level, asOf: asOf);
+    cache.asOfSegments[level] = (key: key, segs: segs);
+    return segs;
   }
 
   /// 种子框画线全层同构入口：UNKNOWN→开口虚线；JUDGE/CONFIRM→ABC（互斥）。
@@ -6879,6 +6995,41 @@ class _KlineCompositePainter extends CustomPainter {
     final tailIdx = asOf ?? bars.last.idx;
     if (tailIdx < 0 || tailIdx >= bars.length) return;
 
+    final displayFrames = _displayCombineFrames(0);
+    final cache = renderCache;
+    final k0CacheKey = (
+      bars,
+      levels,
+      combineFrames,
+      k1CombineFrames,
+      barFeatures,
+      k0ConfirmSignals,
+      k0Lines,
+      tailIdx,
+      stepIdx,
+      earlyDynamicUnit,
+      truncationCheck,
+      defaultK0Policy,
+      preFirstFractalMode,
+      judgmentHistoryByKn[0],
+      _displayJudgmentEvents[0],
+      displayFrames,
+    );
+    final cached = cache?.buildingK0Lines;
+    if (cached != null && cache!.buildingK0Key == k0CacheKey) {
+      _paintDisplayBuildingLines(
+        canvas,
+        w,
+        plotTop,
+        plotH,
+        slotW,
+        lines: cached,
+        style: null,
+        displayKn: 0,
+      );
+      return;
+    }
+
     // 与动态合并同输入：冻+进行中虚拟单元
     final virtualUnits = asOfK1Bars(
       bars: bars,
@@ -6890,12 +7041,7 @@ class _KlineCompositePainter extends CustomPainter {
     );
     // 方案B：K0连线 structure level==0；分型判断 kn==0
     final frozenIdx = <int>{
-      for (final s in asOfLevelSegments(
-        levels: levels,
-        level: 0,
-        asOf: tailIdx,
-      ))
-        s.idx,
+      for (final s in _asOfSegmentsFor(0, tailIdx)) s.idx,
     };
     final liveJudgments = collectFractalJudgmentEvents(
       kn: 0,
@@ -6908,7 +7054,6 @@ class _KlineCompositePainter extends CustomPainter {
     // 顶点只增不减：极点来源 = 累积判定历史 ∪ 展示轨重放事件；皆空退回当步重放。
     final poleJudgments =
         _poleJudgmentEvents(0, liveFallback: () => liveJudgments);
-    final displayFrames = _displayCombineFrames(0);
     _logOpenTipMultiUnstampedFrames(0, displayFrames);
     final lines = computeDisplayBuildingLines(
       bars: bars,
@@ -6920,15 +7065,22 @@ class _KlineCompositePainter extends CustomPainter {
       // 全层同构：K0 也走「顶点只认展示轨盖章框」口径。
       displayFrames: displayFrames,
     );
+    if (cache != null) {
+      cache.buildingK0Key = k0CacheKey;
+      cache.buildingK0Lines = lines;
+    }
     // 历史记录调试摘要（内容变才追加，便于复制排查）。这是 K0 通道，kn 记 0。
-    MsgHistory.instance.appendDisplayBuildingLinesRuntime(
-      kn: 0,
-      asOf: tailIdx,
-      virtualUnits: virtualUnits,
-      frozenIdx: frozenIdx,
-      lines: lines,
-      liveJudgments: poleJudgments,
-    );
+    // 默认关闭，避免绘制热路径拼长字符串。
+    if (MsgHistory.debugBuildingLinesRuntimeEnabled) {
+      MsgHistory.instance.appendDisplayBuildingLinesRuntime(
+        kn: 0,
+        asOf: tailIdx,
+        virtualUnits: virtualUnits,
+        frozenIdx: frozenIdx,
+        lines: lines,
+        liveJudgments: poleJudgments,
+      );
+    }
     _paintDisplayBuildingLines(
       canvas,
       w,
@@ -7010,14 +7162,20 @@ class _KlineCompositePainter extends CustomPainter {
 
   /// 按确认步 + 分型框严格匹配K0连线确认信号（禁止仅按 x 退化匹配，避免引导K0连线起终点重合）。
   K0ConfirmSignal? _k0ConfirmAt(int confirmX, int fractalX1, int fractalX2) {
-    for (final c in k0ConfirmSignals) {
-      if (c.x == confirmX &&
-          c.fractalX1 == fractalX1 &&
-          c.fractalX2 == fractalX2) {
-        return c;
+    final source = k0ConfirmSignals;
+    var map = _k0ConfirmLookup;
+    if (map == null ||
+        !identical(_k0ConfirmLookupSource, source) ||
+        _k0ConfirmLookupLen != source.length) {
+      map = <(int, int, int), K0ConfirmSignal>{};
+      for (final c in source) {
+        map.putIfAbsent((c.x, c.fractalX1, c.fractalX2), () => c);
       }
+      _k0ConfirmLookupSource = source;
+      _k0ConfirmLookupLen = source.length;
+      _k0ConfirmLookup = map;
     }
-    return null;
+    return map[(confirmX, fractalX1, fractalX2)];
   }
 
   /// K0连线端点：极点 K 中轴 + 极点价（与 K线分型极点距同口径，仅展示用）。
@@ -7045,10 +7203,10 @@ class _KlineCompositePainter extends CustomPainter {
   }
 
   double _combineFramePriceAt(int x, bool wantHigh) {
-    for (final f in combineFrames) {
-      if (x >= f.x1 && x <= f.x2) {
-        return wantHigh ? f.high : f.low;
-      }
+    final hits = _combineFrameHitsAt(combineFrames, x);
+    if (hits.isNotEmpty) {
+      final f = combineFrames[hits.first];
+      return wantHigh ? f.high : f.low;
     }
     if (x >= 0 && x < bars.length) {
       return wantHigh ? bars[x].high : bars[x].low;
@@ -7073,10 +7231,12 @@ class _KlineCompositePainter extends CustomPainter {
     // 展示轨与结构段脱节时（末框早于末极点），不按框数早退、也不拿框过滤段，
     // 否则整层连线会静默消失或被拉成跨段长线（2026-12-02 用户反馈的 Kn>0 混乱）。
     final trackOk = _displayTrackCoversSegments(kn, tailIdx, displayFrames);
-    _dbgPipe('KN kn=$kn asOf=$tailIdx trackOk=$trackOk'
-        ' preFirst=${displayFrames.isEmpty ? '-' : displayFrames.first.beforeFirstStandardFx}'
-        ' frames='
-        '${displayFrames.map((f) => '${f.x1}..${f.x2}:${f.fx}').join('|')}');
+    if (_dbgOn) {
+      _dbgPipe('KN kn=$kn asOf=$tailIdx trackOk=$trackOk'
+          ' preFirst=${displayFrames.isEmpty ? '-' : displayFrames.first.beforeFirstStandardFx}'
+          ' frames='
+          '${displayFrames.map((f) => '${f.x1}..${f.x2}:${f.fx}').join('|')}');
+    }
     if (trackOk && displayFrames.length <= 1) return;
 
     LevelBundle? bundle;
@@ -7095,18 +7255,50 @@ class _KlineCompositePainter extends CustomPainter {
     );
     // 三层通道共用一道闸门：同一对端点只画一次；冻结段另加盖章框极点判定。
     // 盖章框极点与画框、构建线同源（12-05 盖章框口径），冻结实线才与构建虚线画在同一处。
-    final gate = trackOk
-        ? _LevelLineGate(
-            displayFrames,
-            stampedFramePoleIdx(
-              bars: bars,
-              frames: displayFrames,
-              asOf: tailIdx,
-              poleUnits: _poleUnitsOfLevel(kn),
-              refineUnitEndpointToFirstBar: true,
-            ),
-          )
-        : null;
+    var stampedPoles = const <int>{};
+    final cache = renderCache;
+    if (trackOk) {
+      final poleUnits = _poleUnitsOfLevel(kn);
+      if (cache != null) {
+        final poleKey = (
+          bars,
+          levels,
+          combineFrames,
+          k1CombineFrames,
+          barFeatures,
+          displayFrames,
+          tailIdx,
+          poleUnits,
+          stepIdx,
+          earlyDynamicUnit,
+          truncationCheck,
+          defaultK0Policy,
+          preFirstFractalMode,
+        );
+        final cachedPole = cache.stampedPoles[kn];
+        if (cachedPole != null && cachedPole.key == poleKey) {
+          stampedPoles = cachedPole.poles;
+        } else {
+          stampedPoles = stampedFramePoleIdx(
+            bars: bars,
+            frames: displayFrames,
+            asOf: tailIdx,
+            poleUnits: poleUnits,
+            refineUnitEndpointToFirstBar: true,
+          );
+          cache.stampedPoles[kn] = (key: poleKey, poles: stampedPoles);
+        }
+      } else {
+        stampedPoles = stampedFramePoleIdx(
+          bars: bars,
+          frames: displayFrames,
+          asOf: tailIdx,
+          poleUnits: poleUnits,
+          refineUnitEndpointToFirstBar: true,
+        );
+      }
+    }
+    final gate = trackOk ? _LevelLineGate(displayFrames, stampedPoles) : null;
 
     if (bundle != null) {
       if (drawAllowed) {
@@ -9225,6 +9417,9 @@ class _KlineCompositePainter extends CustomPainter {
     final dnBody = faint ? AppPalette.rgb(0x6626A69A) : AppPalette.rgb(0x8826A69A);
     final upFrame = AppPalette.rgb(0xFFE53935);
     final dnFrame = AppPalette.rgb(0xFF26A69A);
+    final bodyFillPaint = Paint();
+    final wickPaint = Paint()..style = PaintingStyle.fill;
+    final framePaint = Paint();
 
     for (final v in views) {
       if (v.viewX2 < viewport.viewXMin - 1 || v.viewX1 > viewport.viewXMax + 1) {
@@ -9282,11 +9477,12 @@ class _KlineCompositePainter extends CustomPainter {
           color: isUp ? upBody : dnBody,
           widthMult:
               _wickWidthMultForConfirmStep(confirmX: v.bar.confirmX, barIdx: v.viewX2),
+          reuse: wickPaint,
         );
       }
       canvas.drawRect(
         _candleBodyFillRect(rect, dashed: frameDashed),
-        Paint()..color = isUp ? upBody : dnBody,
+        bodyFillPaint..color = isUp ? upBody : dnBody,
       );
       _strokeUnitBarFrame(
         canvas,
@@ -9294,6 +9490,7 @@ class _KlineCompositePainter extends CustomPainter {
         color: isUp ? upFrame : dnFrame,
         dashed: frameDashed,
         dashPattern: wickDash,
+        reuse: framePaint,
       );
     }
   }
@@ -9324,6 +9521,21 @@ class _KlineCompositePainter extends CustomPainter {
   // 半侧标志），不再按 count 反查单元 view。
 
   /// 单层 N 段（方案B：level≥1）已冻结段 + 构建中段。
+  /// 某层确认分型索引按 confirms 列表引用缓存在 State；
+  /// 纯平移/缩放不重建索引，连线端点查找从 O(确认数) 降到 O(1)。
+  Map<(int, int, int), LevelConfirm> _levelConfirmIndexFor(
+    int level,
+    List<LevelConfirm> confirms,
+  ) {
+    final cache = renderCache;
+    if (cache == null) return buildLevelConfirmIndex(confirms);
+    final hit = cache.levelConfirmIndex[level];
+    if (hit != null && identical(hit.source, confirms)) return hit.index;
+    final index = buildLevelConfirmIndex(confirms);
+    cache.levelConfirmIndex[level] = (source: confirms, index: index);
+    return index;
+  }
+
   void _drawOneLevelLines(
     Canvas canvas,
     double w,
@@ -9337,6 +9549,7 @@ class _KlineCompositePainter extends CustomPainter {
   }) {
     final level = bundle.level;
     if (level < 1) return;
+    final confirmIndex = _levelConfirmIndexFor(level, bundle.confirms);
     final style = ChartLevelLineStyle.forDisplayKn(level);
     final paint = Paint()
       ..color = style.color
@@ -9345,7 +9558,7 @@ class _KlineCompositePainter extends CustomPainter {
       ..strokeCap = StrokeCap.round;
 
     final segments = segAsOf != null
-        ? asOfLevelSegments(levels: levels, level: level, asOf: segAsOf!)
+        ? _asOfSegmentsFor(level, segAsOf!)
         : bundle.segments;
     var segDrawn = 0;
     var segRej = 0;
@@ -9356,17 +9569,21 @@ class _KlineCompositePainter extends CustomPainter {
         seg: seg,
         confirms: bundle.confirms,
         isBegin: true,
+        confirmIndex: confirmIndex,
       );
       final end = levelSegmentEndpoint(
         bars: bars,
         seg: seg,
         confirms: bundle.confirms,
         isBegin: false,
+        confirmIndex: confirmIndex,
       );
       if (begin == null || end == null) {
         segRej++;
-        _dbgPipe('SEGNULL kn=$level idx=${seg.idx} bp=${seg.beginPoleX} '
-            'ep=${seg.endPoleX} ec=${seg.endConfirmX}');
+        if (_dbgOn) {
+          _dbgPipe('SEGNULL kn=$level idx=${seg.idx} bp=${seg.beginPoleX} '
+              'ep=${seg.endPoleX} ec=${seg.endConfirmX}');
+        }
         continue;
       }
       // 基础生成单元内只有单个合并框时，连线的两个端点不得同时落在同一个合并框内
@@ -9375,8 +9592,10 @@ class _KlineCompositePainter extends CustomPainter {
         if (gate != null) {
           if (!gate.acceptFrozen(begin.barIdx, end.barIdx)) {
             segRej++;
-            _dbgPipe('SEGREJ kn=$level ${begin.barIdx}->${end.barIdx} '
-                'fa=${gate.framesOf(begin.barIdx)} fb=${gate.framesOf(end.barIdx)}');
+            if (_dbgOn) {
+              _dbgPipe('SEGREJ kn=$level ${begin.barIdx}->${end.barIdx} '
+                  'fa=${gate.framesOf(begin.barIdx)} fb=${gate.framesOf(end.barIdx)}');
+            }
             continue;
           }
         } else if (_lineEndpointsInSameCombineFrame(
@@ -9402,8 +9621,10 @@ class _KlineCompositePainter extends CustomPainter {
       _drawStyledSegmentLine(canvas, a, b, paint, style, building: false);
       segDrawn++;
     }
-    _dbgPipe('SEG kn=$level asOf=${segAsOf ?? tailIdx} '
-        'segs=${segments.length} drawn=$segDrawn rej=$segRej');
+    if (_dbgOn) {
+      _dbgPipe('SEG kn=$level asOf=${segAsOf ?? tailIdx} '
+          'segs=${segments.length} drawn=$segDrawn rej=$segRej');
+    }
 
     if (tailIdx >= 0) {
       // 最后一条已确认结构段的终点：构建线的起点不得早于它，否则会出现
@@ -9416,6 +9637,7 @@ class _KlineCompositePainter extends CustomPainter {
           seg: segments.last,
           confirms: bundle.confirms,
           isBegin: false,
+          confirmIndex: confirmIndex,
         );
       }
       _drawBuildingLevelLine(
@@ -9483,6 +9705,52 @@ class _KlineCompositePainter extends CustomPainter {
     // 二元素未盖章阶段：构建中虚线让位给首连线逻辑（2026-11-24 口径，全层同构）。
     if (_preFirstTwoElementPending(level)) return;
 
+    // 派生缓存：纯平移/缩放时数据、asOf、层级都没变，直接复用上一帧的线。
+    final pinFrames = _displayCombineFrames(level);
+    final cache = renderCache;
+    final levelCacheKey = (
+      bars,
+      levels,
+      combineFrames,
+      k1CombineFrames,
+      k1Analysis,
+      barFeatures,
+      k0ConfirmSignals,
+      judgmentHistoryByKn[level],
+      _displayJudgmentEvents[level],
+      pinFrames,
+      _poleUnitsOfLevel(level),
+      level,
+      tailIdx,
+      stepIdx,
+      earlyDynamicUnit,
+      truncationCheck,
+      defaultK0Policy,
+      preFirstFractalMode,
+      useLegacyK1Analysis,
+      useLegacyK1Analysis ? k1Analysis : confirms,
+      lastSegEnd?.barIdx,
+      lastSegEnd?.price,
+    );
+    final cachedLines = cache?.buildingLevelLines[level];
+    if (cachedLines != null && cachedLines.key == levelCacheKey) {
+      _paintDisplayBuildingLines(
+        canvas,
+        w,
+        plotTop,
+        plotH,
+        slotW,
+        lines: cachedLines.lines,
+        style: style,
+        displayKn: level,
+        skipSameFrame: skipSameFrame,
+        gate: gate,
+        clipBeginTo: lastSegEnd,
+        lastSegDir: lastSegDir,
+      );
+      return;
+    }
+
     List<LevelConfirm> levelConfirms = confirms;
     if (useLegacyK1Analysis && confirms.isEmpty) {
       levelConfirms = [
@@ -9536,11 +9804,7 @@ class _KlineCompositePainter extends CustomPainter {
         includePreAnchor: earlyDynamicUnit,
       );
       frozenIdx = {
-        for (final s in asOfLevelSegments(
-          levels: levels,
-          level: level,
-          asOf: tailIdx,
-        ))
+        for (final s in _asOfSegmentsFor(level, tailIdx))
           s.idx,
       };
     }
@@ -9574,7 +9838,6 @@ class _KlineCompositePainter extends CustomPainter {
           _poleJudgmentEvents(level, liveFallback: () => liveJudgments);
     }
     // S4 信号：展示轨首框是否仍处「首分型前」（beforeFirstStandardFx true→false 即正式成立）
-    final pinFrames = _displayCombineFrames(level);
     _logOpenTipMultiUnstampedFrames(level, pinFrames);
     final beforeFirstStdFx =
         pinFrames.isNotEmpty && pinFrames.first.beforeFirstStandardFx;
@@ -9646,14 +9909,18 @@ class _KlineCompositePainter extends CustomPainter {
         fresh: freshLines,
       );
     }
-    MsgHistory.instance.appendDisplayBuildingLinesRuntime(
-      kn: level,
-      asOf: tailIdx,
-      virtualUnits: virtualUnits,
-      frozenIdx: frozenIdx,
-      lines: lines,
-      liveJudgments: poleJudgments,
-    );
+    cache?.buildingLevelLines[level] = (key: levelCacheKey, lines: lines);
+    // 默认关闭；打开也只在缓存未命中（数据/asOf 变化）时记录一次，不再每帧拼串。
+    if (MsgHistory.debugBuildingLinesRuntimeEnabled) {
+      MsgHistory.instance.appendDisplayBuildingLinesRuntime(
+        kn: level,
+        asOf: tailIdx,
+        virtualUnits: virtualUnits,
+        frozenIdx: frozenIdx,
+        lines: lines,
+        liveJudgments: poleJudgments,
+      );
+    }
     _paintDisplayBuildingLines(
       canvas,
       w,
@@ -10134,13 +10401,15 @@ class _KlineCompositePainter extends CustomPainter {
     //     里同一条会被拒，保证「有且仅有一条」。
     final paintLines = _clipBuildingLinesAfterSegEnd(lines, clipBeginTo);
     for (final line in paintLines) {
-      final dbg = 'BL kn=$displayKn ${line.begin.barIdx}->${line.end.barIdx} '
-          'tip=${line.isOpenTip} solid=${line.asSolid} '
-          '${line.beginSrc}->${line.endSrc}';
+      final dbg = _dbgOn
+          ? 'BL kn=$displayKn ${line.begin.barIdx}->${line.end.barIdx} '
+              'tip=${line.isOpenTip} solid=${line.asSolid} '
+              '${line.beginSrc}->${line.endSrc}'
+          : '';
       final geomMin = math.min(line.begin.barIdx, line.end.barIdx);
       final geomMax = math.max(line.begin.barIdx, line.end.barIdx);
       if (geomMax < viewport.viewXMin - 1 || geomMin > viewport.viewXMax + 1) {
-        _dbgPipe('$dbg REJ outOfView');
+        if (_dbgOn) _dbgPipe('$dbg REJ outOfView');
         continue;
       }
       // 二元素出现前，首框内部不画虚线（第一根连线由二元素极点那条负责）。
@@ -10165,7 +10434,7 @@ class _KlineCompositePainter extends CustomPainter {
               line.end.barIdx >= head.x1 &&
               line.end.barIdx <= head.x2;
           if (headPreFirst && inside) {
-            _dbgPipe('$dbg REJ head(inside)');
+            if (_dbgOn) _dbgPipe('$dbg REJ head(inside)');
             continue;
           }
         }
@@ -10177,9 +10446,11 @@ class _KlineCompositePainter extends CustomPainter {
         if (gate != null) {
           if (!gate.acceptBuilding(line.begin.barIdx, line.end.barIdx,
               openTip: line.isOpenTip)) {
-            _dbgPipe('$dbg REJ gate '
-                'fa=${gate.framesOf(line.begin.barIdx)} '
-                'fb=${gate.framesOf(line.end.barIdx)}');
+            if (_dbgOn) {
+              _dbgPipe('$dbg REJ gate '
+                  'fa=${gate.framesOf(line.begin.barIdx)} '
+                  'fb=${gate.framesOf(line.end.barIdx)}');
+            }
             continue;
           }
         } else if (!line.isOpenTip &&
@@ -10188,11 +10459,11 @@ class _KlineCompositePainter extends CustomPainter {
               line.end.barIdx,
               displayKn,
             )) {
-          _dbgPipe('$dbg REJ sameFrame');
+          if (_dbgOn) _dbgPipe('$dbg REJ sameFrame');
           continue;
         }
       }
-      _dbgPipe('$dbg DRAW');
+      if (_dbgOn) _dbgPipe('$dbg DRAW');
       final a = Offset(
         _barCenterX(line.begin.barIdx, w, slotW),
         priceRange.yOf(line.begin.price, plotTop, plotH),
@@ -10338,10 +10609,12 @@ class _KlineCompositePainter extends CustomPainter {
     required Color color,
     required bool dashed,
     List<double>? dashPattern,
+    Paint? reuse,
   }) {
     // 与 K 线合并框同一线宽，虚线直接描在外沿，不再缩进填充里。
     final strokeW = 1.4;
-    final p = Paint()
+    final p = reuse ?? Paint();
+    p
       ..color = color
       ..style = PaintingStyle.stroke
       ..strokeWidth = strokeW
@@ -10389,6 +10662,9 @@ class _KlineCompositePainter extends CustomPainter {
     // 改为只扫视口附近 ±2 根，大幅降低滚动/缩放时的 CPU 开销。
     final i0 = (viewport.viewXMin.floor() - 2).clamp(0, bars.length - 1);
     final i1 = (viewport.viewXMax.ceil() + 2).clamp(0, bars.length - 1);
+    final bodyFillPaint = Paint();
+    final wickPaint = Paint()..style = PaintingStyle.fill;
+    final framePaint = Paint();
     for (var i = i0; i <= i1; i++) {
       final idx = bars[i].idx;
       // 十字线激活时，按当步截断：右侧(idx>segAsOf)的 K0 蜡烛不绘制，与 K1/K2/.../Kn 各层一致
@@ -10411,7 +10687,7 @@ class _KlineCompositePainter extends CustomPainter {
 
       if (drawDots) {
         final y = priceRange.yOf(b.close, plotTop, plotH);
-        canvas.drawCircle(Offset(cx, y), dotR, Paint()..color = color);
+        canvas.drawCircle(Offset(cx, y), dotR, bodyFillPaint..color = color);
         continue;
       }
 
@@ -10439,10 +10715,17 @@ class _KlineCompositePainter extends CustomPainter {
         bodyWidth: barW,
         color: color,
         widthMult: _wickWidthMultForConfirmStep(barIdx: idx),
+        reuse: wickPaint,
       );
 
-      canvas.drawRect(bodyRect, Paint()..color = color);
-      _strokeUnitBarFrame(canvas, bodyRect, color: color, dashed: false);
+      canvas.drawRect(bodyRect, bodyFillPaint..color = color);
+      _strokeUnitBarFrame(
+        canvas,
+        bodyRect,
+        color: color,
+        dashed: false,
+        reuse: framePaint,
+      );
     }
   }
 
@@ -10514,9 +10797,11 @@ class _KlineCompositePainter extends CustomPainter {
     double widthMult = 1.0,
     bool dashed = false,
     List<double>? dashPattern,
+    Paint? reuse,
   }) {
     final sw = candleWickWidth(bodyWidth, widthMult: widthMult);
-    final wick = Paint()
+    final wick = reuse ?? Paint();
+    wick
       ..color = color
       ..style = PaintingStyle.fill;
     final half = sw / 2;
@@ -13953,6 +14238,10 @@ class _KlineCompositePainter extends CustomPainter {
         oldDelegate._yShift != _yShift ||
         oldDelegate.priceRange.min != priceRange.min ||
         oldDelegate.priceRange.max != priceRange.max;
+    // 指标集合在 build 里每次都是新 Set（按本层过滤后的子集），不能用引用不等
+    // 判定「数据变了」，否则任何无关 rebuild 都会把全部绘制层判成要重绘。
+    final sameMains = setEquals(oldDelegate.mainIndicators, mainIndicators);
+    final sameSubs = setEquals(oldDelegate.subIndicators, subIndicators);
     final dataChanged = oldDelegate.bars != bars ||
         oldDelegate.chipBars != chipBars ||
         oldDelegate.period != period ||
@@ -13973,8 +14262,8 @@ class _KlineCompositePainter extends CustomPainter {
         oldDelegate.buyNK0Frames != buyNK0Frames ||
         oldDelegate.sellNK0Frames != sellNK0Frames ||
         oldDelegate.zsAsOfBundle != zsAsOfBundle ||
-        oldDelegate.mainIndicators != mainIndicators ||
-        oldDelegate.subIndicators != subIndicators ||
+        !sameMains ||
+        !sameSubs ||
         oldDelegate.truncationCheck != truncationCheck ||
         oldDelegate.showBuildingDash != showBuildingDash ||
         oldDelegate.earlyDynamicUnit != earlyDynamicUnit ||
@@ -14008,7 +14297,7 @@ class _KlineCompositePainter extends CustomPainter {
         oldDelegate.strategySignals != strategySignals ||
         oldDelegate.strategyFills != strategyFills ||
         oldDelegate.strategyRoundBySignalId != strategyRoundBySignalId ||
-        oldDelegate.highlightedStrategyIds != highlightedStrategyIds ||
+        !setEquals(oldDelegate.highlightedStrategyIds, highlightedStrategyIds) ||
         oldDelegate.chipConfig != chipConfig ||
         oldDelegate.tickDistConfig != tickDistConfig ||
         oldDelegate.mathIndicatorConfig != mathIndicatorConfig ||
@@ -14044,7 +14333,7 @@ class _KlineCompositePainter extends CustomPainter {
             oldDelegate.crosshairBarIdx != crosshairBarIdx ||
             oldDelegate.crosshairAnchorBarIdx != crosshairAnchorBarIdx ||
             oldDelegate.segAsOf != segAsOf ||
-            oldDelegate.subIndicators != subIndicators ||
+            !sameSubs ||
             oldDelegate.chipConfig != chipConfig ||
             oldDelegate.bars != bars;
     }

@@ -188,6 +188,12 @@ class ChartSyncController extends ChangeNotifier {
   bool _zoomBadgeVisible = false;
   Timer? _zoomBadgeTimer;
 
+  /// 缩放角标专用通知源：角标只是顶栏视觉提示，和十字线 / 视口无关。
+  /// 不能走 [notifyListeners]，否则每滚一格都会让全部分窗 KlineChart rebuild+repaint。
+  final ValueNotifier<int> _zoomBadgeRevision = ValueNotifier<int>(0);
+  Listenable get zoomBadgeListenable => _zoomBadgeRevision;
+  void _notifyZoomBadge() => _zoomBadgeRevision.value++;
+
   /// 胶囊当前代表的窗（滚轮最近触发的那窗）。
   int get zoomBadgeOwner => _zoomBadgeOwner ?? 0;
 
@@ -208,16 +214,16 @@ class ChartSyncController extends ChangeNotifier {
     if (!_zoomBadgeVisible) _zoomBadgeVisible = true;
     _zoomBadgeTimer = Timer(const Duration(milliseconds: 2400), () {
       _zoomBadgeVisible = false;
-      notifyListeners();
+      _notifyZoomBadge();
     });
-    notifyListeners();
+    _notifyZoomBadge();
   }
 
   /// 切换指定窗的横/竖方向；胶囊同时锚定到该窗。
   void toggleZoomHorizontal(int owner) {
     _zoomHorizontalByOwner[owner] = !zoomHorizontalFor(owner);
     _zoomBadgeOwner = owner;
-    notifyListeners();
+    _notifyZoomBadge();
   }
 
   /// 窗口数量/层级变了，胶囊条占位重新从默认值量起。
@@ -374,6 +380,7 @@ class ChartSyncController extends ChangeNotifier {
   @override
   void dispose() {
     _zoomBadgeTimer?.cancel();
+    _zoomBadgeRevision.dispose();
     super.dispose();
   }
 }

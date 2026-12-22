@@ -15,6 +15,11 @@ class MsgHistory {
 
   static const int _maxRows = 500;
 
+  /// 构建中虚线调试摘要开关（默认关闭）。
+  /// 这项摘要会遍历全部虚拟单元/判定/连线拼很长的字符串，属于开发期排查功能，
+  /// 不能放在绘制热路径上；需要排查时在调试器里临时置 true。
+  static bool debugBuildingLinesRuntimeEnabled = false;
+
   /// 方案B层号改口径是否已记录
   static bool _planBLayerRemapLogged = false;
 
@@ -1813,6 +1818,7 @@ class MsgHistory {
   }
 
   /// 运行时虚线摘要（内容变才追加；复制历史记录排查用）。
+  /// 默认关闭：仅在调试开关打开时才做字符串拼接，避免拖慢绘制。
   void appendDisplayBuildingLinesRuntime({
     required int kn,
     required int asOf,
@@ -1821,6 +1827,7 @@ class MsgHistory {
     required List<DisplayBuildingLine> lines,
     List<FractalJudgmentEvent> liveJudgments = const [],
   }) {
+    if (!debugBuildingLinesRuntimeEnabled) return;
     final jPart = liveJudgments
         .map((j) =>
             '${j.x}:${j.fx}(${j.fractalX1},${j.fractalX2}|r${j.rightX1}-${j.rightX2})')

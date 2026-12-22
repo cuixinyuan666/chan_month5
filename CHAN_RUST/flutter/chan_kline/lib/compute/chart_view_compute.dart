@@ -135,8 +135,10 @@ LevelConfirm? levelConfirmAt(
   List<LevelConfirm> confirms,
   int confirmX,
   int fractalX1,
-  int fractalX2,
-) {
+  int fractalX2, {
+  Map<(int, int, int), LevelConfirm>? index,
+}) {
+  if (index != null) return index[(confirmX, fractalX1, fractalX2)];
   for (final c in confirms) {
     if (c.x == confirmX &&
         c.fractalX1 == fractalX1 &&
@@ -147,12 +149,27 @@ LevelConfirm? levelConfirmAt(
   return null;
 }
 
+/// 确认分型索引：连线端点按 (confirmX, fractalX1, fractalX2) 直取，
+/// 避免每段连线都线性扫整个 confirms 列表（全览 8000+ K 时是主要热点）。
+/// 重复 key 保留最先出现者，与旧线性扫描的返回口径一致。
+Map<(int, int, int), LevelConfirm> buildLevelConfirmIndex(
+  List<LevelConfirm> confirms,
+) {
+  if (confirms.isEmpty) return const <(int, int, int), LevelConfirm>{};
+  final out = <(int, int, int), LevelConfirm>{};
+  for (final c in confirms) {
+    out.putIfAbsent((c.x, c.fractalX1, c.fractalX2), () => c);
+  }
+  return out;
+}
+
 /// Kn 连线端点：极点 K + 极点价（与 K1 连线同逻辑；方案 A 优先查表 `poleX`）。
 LevelLineEndpoint? levelSegmentEndpoint({
   required List<KlineBar> bars,
   required LevelSegmentN seg,
   required List<LevelConfirm> confirms,
   required bool isBegin,
+  Map<(int, int, int), LevelConfirm>? confirmIndex,
 }) {
   final poleField = isBegin ? seg.beginPoleX : seg.endPoleX;
   final fx1 = isBegin ? seg.beginFractalX1 : seg.endFractalX1;
@@ -174,7 +191,13 @@ LevelLineEndpoint? levelSegmentEndpoint({
     return LevelLineEndpoint(barIdx: idx, price: price);
   }
 
-  final conf = levelConfirmAt(confirms, confirmX, fx1, fx2);
+  final conf = levelConfirmAt(
+    confirms,
+    confirmX,
+    fx1,
+    fx2,
+    index: confirmIndex,
+  );
   final fx = conf?.fx ?? (wantHigh ? 'TOP' : 'BOTTOM');
   final poleIdx = resolvePoleBarIdx(
     bars: bars,

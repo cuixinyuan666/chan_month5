@@ -5926,7 +5926,7 @@ class _KlineHomePageState extends State<KlineHomePage>
     if (_useAndroidInteraction) return const SizedBox.shrink();
     if (sync == null) return const SizedBox.shrink();
     return ListenableBuilder(
-      listenable: sync,
+      listenable: sync.zoomBadgeListenable,
       builder: (context, _) {
         if (!sync.zoomBadgeVisible) return const SizedBox.shrink();
         return Padding(
