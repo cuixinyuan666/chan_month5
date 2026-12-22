@@ -131,6 +131,7 @@ import 'package:chan_kline/theme/app_palette.dart';
 import 'package:chan_kline/theme/theme_settings_store.dart';
 import 'settings/default_quote_store.dart';
 import 'data/kline_cache_store.dart';
+import 'data/kline_cache_merge.dart';
 import 'data/kline_cache_prune.dart';
 import 'data/pipeline_state_cache_store.dart';
 import 'data/crawler_levels.dart';
@@ -4116,56 +4117,6 @@ class _KlineHomePageState extends State<KlineHomePage>
     return hit;
   }
 
-  List<KlineBar> _mergeCachePrefixWithTail(
-    List<KlineBar> prefix,
-    List<KlineBar> tail,
-    String requestedBegin,
-    String requestedEnd,
-    String period,
-  ) {
-    final byTime = <int, KlineBar>{};
-    for (final b in prefix) {
-      byTime[b.timeMs] = b;
-    }
-    // 尾部数据优先，覆盖可能修订的边界交易日。
-    for (final b in tail) {
-      byTime[b.timeMs] = b;
-    }
-    final sorted = byTime.values.toList()
-      ..sort((a, b) => a.timeMs.compareTo(b.timeMs));
-    final reqB = KlineCacheStore.parseTimeMs(requestedBegin);
-    final reqE = KlineCacheStore.parseTimeMs(requestedEnd);
-    final intraday = period == 'tick' || RegExp(r'^\d+(m|h)$').hasMatch(period);
-    final out = <KlineBar>[];
-    for (final b in sorted) {
-      final t = DateTime.fromMillisecondsSinceEpoch(b.timeMs);
-      final bool keep;
-      if (reqB == null || reqE == null) {
-        keep = true;
-      } else if (intraday) {
-        keep = !t.isBefore(reqB) && !t.isAfter(reqE);
-      } else {
-        final d = DateTime(t.year, t.month, t.day);
-        keep = !d.isBefore(DateTime(reqB.year, reqB.month, reqB.day)) &&
-            !d.isAfter(DateTime(reqE.year, reqE.month, reqE.day));
-      }
-      if (!keep) continue;
-      out.add(KlineBar(
-        idx: out.length,
-        timeMs: b.timeMs,
-        timeText: b.timeText,
-        open: b.open,
-        high: b.high,
-        low: b.low,
-        close: b.close,
-        volume: b.volume,
-        amount: b.amount,
-        metrics: b.metrics,
-      ));
-    }
-    return out;
-  }
-
   /// 顶栏展示用中文名：实时/本地缓存优先，找不到回退内置映射。
   String? _stockNameOf(String? rawCode) {
     final normalized = StockNameService.normalizeCode(rawCode);
@@ -4284,7 +4235,7 @@ class _KlineHomePageState extends State<KlineHomePage>
             firstNBars: requestFirstNBars,
             fullHistory: false,
           );
-          final merged = _mergeCachePrefixWithTail(
+          final merged = mergeCachePrefixWithTail(
             cacheLookup.bars,
             loaded.bars,
             requestBegin,
