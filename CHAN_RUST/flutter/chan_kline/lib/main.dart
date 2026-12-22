@@ -70,6 +70,7 @@ import 'models/buy2_frame.dart';
 import 'models/sell2_frame.dart';
 import 'models/buy_n_frame.dart';
 import 'models/sell_n_frame.dart';
+import 'models/as_of_bundle_cache.dart';
 import 'models/kline_bar.dart';
 import 'models/tick_quality.dart';
 import 'models/k0_confirm_signal.dart';
@@ -470,6 +471,7 @@ class _KlineHomePageState extends State<KlineHomePage>
   int _asOfPipelineSourceLength = -1;
   String? _asOfPipelineCode;
   String? _asOfPipelinePeriod;
+  final AsOfBundleCache _asOfBundleCache = AsOfBundleCache(capacity: 32);
   /// 工作区全屏前的窗口矩形（还原用）
   Rect? _preWorkAreaBounds;
   DateTime _beginDate = _standardBeginDate;
@@ -3308,6 +3310,7 @@ class _KlineHomePageState extends State<KlineHomePage>
     _asOfPipelineSourceLength = -1;
     _asOfPipelineCode = null;
     _asOfPipelinePeriod = null;
+    _asOfBundleCache.clear();
   }
 
   /// 清空会话冻结历史：回首 K / 从 0 重跑走完前必须清，避免重复 merge 崩溃。
@@ -3382,6 +3385,23 @@ class _KlineHomePageState extends State<KlineHomePage>
   KlineCombineBundle? _bundleForSessionAsOf(int asOf) {
     if (_allBars.isEmpty) return null;
     final sourceBars = _allBars;
+    final preFirstHighHigh =
+        _preFirstFractalMode == PreFirstFractalMode.highHigh;
+    // 停在当前末根时，主会话已经持有完整末态 bundle，直接复用，避免首开十字线再恢复检查点。
+    final primary = _pipelineSession;
+    if (asOf == sourceBars.last.idx &&
+        primary != null &&
+        primary.isAlive &&
+        identical(_pipelineSessionSourceBars, sourceBars) &&
+        _pipelineSessionSourceLength == sourceBars.length &&
+        _pipelineSessionCode == _selectedCode &&
+        _pipelineSessionPeriod == _period &&
+        primary.truncationCheck == _truncationCheck &&
+        primary.earlyDynamicUnit == _earlyDynamicUnit &&
+        primary.preFirstHighHigh == preFirstHighHigh &&
+        primary.len == sourceBars.length) {
+      return primary.cachedBundle;
+    }
     if (_asOfPipelineSession == null ||
         !_asOfPipelineSession!.isAlive ||
         !identical(_asOfPipelineSourceBars, sourceBars) ||
@@ -3390,14 +3410,12 @@ class _KlineHomePageState extends State<KlineHomePage>
         _asOfPipelinePeriod != _period ||
         _asOfPipelineSession!.truncationCheck != _truncationCheck ||
         _asOfPipelineSession!.earlyDynamicUnit != _earlyDynamicUnit ||
-        _asOfPipelineSession!.preFirstHighHigh !=
-            (_preFirstFractalMode == PreFirstFractalMode.highHigh)) {
+        _asOfPipelineSession!.preFirstHighHigh != preFirstHighHigh) {
       _asOfPipelineSession?.dispose();
       _asOfPipelineSession = ChanPipelineSession.create(
         truncationCheck: _truncationCheck,
         earlyDynamicUnit: _earlyDynamicUnit,
-        preFirstHighHigh:
-            _preFirstFractalMode == PreFirstFractalMode.highHigh,
+        preFirstHighHigh: preFirstHighHigh,
         cacheStore: _cacheStoreForAsOf(sourceBars),
         datasetLength: sourceBars.length,
         bridge: _bridge,
@@ -3406,8 +3424,13 @@ class _KlineHomePageState extends State<KlineHomePage>
       _asOfPipelineSourceLength = sourceBars.length;
       _asOfPipelineCode = _selectedCode;
       _asOfPipelinePeriod = _period;
+      _asOfBundleCache.clear();
     }
-    return _asOfPipelineSession!.bundleAtAsOf(sourceBars, asOf);
+    final cached = _asOfBundleCache.get(asOf);
+    if (cached != null) return cached;
+    final bundle = _asOfPipelineSession!.bundleAtAsOf(sourceBars, asOf);
+    if (bundle != null) _asOfBundleCache.put(asOf, bundle);
+    return bundle;
   }
 
   /// 把当前步 History + Math 冻仓打进增量 Lookup（Painter 只消费这份）。

@@ -907,6 +907,7 @@ class _KlineChartState extends State<KlineChart> {
   /// 十字线 as-of 中枢 bundle 缓存（逐K当下 Rust 重算）
   int? _zsAsOfCacheKey;
   KlineCombineBundle? _zsAsOfBundle;
+  Object? _zsAsOfDataKey;
 
   /// 十字线防抖：线立即跟手（只重画十字线层），停稳后再整窗重算底图/连线/信息面板。
   static const int _crosshairSettleMs = 40;
@@ -935,23 +936,25 @@ class _KlineChartState extends State<KlineChart> {
       return null;
     }
     // 分窗：先命中全窗共享仓，避免 10 个窗各自重取同一段 as-of 结构。
+    final dataKey = widget.bars;
     final shared = widget.sync;
     if (shared != null &&
         shared.zsAsOfKey == asOf &&
+        identical(shared.zsAsOfDataKey, dataKey) &&
         shared.zsAsOfBundle != null) {
       _zsAsOfCacheKey = asOf;
       _zsAsOfBundle = shared.zsAsOfBundle;
+      _zsAsOfDataKey = dataKey;
       return shared.zsAsOfBundle;
     }
-    if (_zsAsOfCacheKey == asOf && _zsAsOfBundle != null) {
+    if (_zsAsOfCacheKey == asOf &&
+        identical(_zsAsOfDataKey, dataKey) &&
+        _zsAsOfBundle != null) {
       return _zsAsOfBundle;
     }
     final snap = widget.sessionAsOfBundle?.call(asOf);
     if (snap != null) {
-      _zsAsOfCacheKey = asOf;
-      _zsAsOfBundle = snap;
-      shared?.zsAsOfKey = asOf;
-      shared?.zsAsOfBundle = snap;
+      _rememberZsAsOf(asOf, dataKey, snap);
       return snap;
     }
     final slice = widget.bars.where((b) => b.idx <= asOf).toList();
@@ -964,14 +967,33 @@ class _KlineChartState extends State<KlineChart> {
         preFirstHighHigh:
             widget.preFirstFractalMode == PreFirstFractalMode.highHigh,
       );
-      _zsAsOfCacheKey = asOf;
-      _zsAsOfBundle = bundle;
-      shared?.zsAsOfKey = asOf;
-      shared?.zsAsOfBundle = bundle;
+      _rememberZsAsOf(asOf, dataKey, bundle);
       return bundle;
     } catch (_) {
       return null;
     }
+  }
+
+  void _rememberZsAsOf(int asOf, Object dataKey, KlineCombineBundle bundle) {
+    _zsAsOfCacheKey = asOf;
+    _zsAsOfBundle = bundle;
+    _zsAsOfDataKey = dataKey;
+    final shared = widget.sync;
+    shared?.zsAsOfKey = asOf;
+    shared?.zsAsOfBundle = bundle;
+    shared?.zsAsOfDataKey = dataKey;
+  }
+
+  /// 数据/口径变化时作废 as-of 结构缓存（本窗 + 全窗共享槽，含数据身份）。
+  void _clearAsOfCaches() {
+    _zsAsOfCacheKey = null;
+    _zsAsOfBundle = null;
+    _zsAsOfDataKey = null;
+    _asOfCache.clear();
+    final shared = widget.sync;
+    shared?.zsAsOfKey = null;
+    shared?.zsAsOfBundle = null;
+    shared?.zsAsOfDataKey = null;
   }
 
   /// 一次 step 一份 Lookup：引擎热路径；无引擎才回落 Full（测试/筹码）。
@@ -1820,21 +1842,17 @@ class _KlineChartState extends State<KlineChart> {
     }
 
     if (seriesChanged) {
-      _zsAsOfCacheKey = null;
-      _zsAsOfBundle = null;
-      _asOfCache.clear();
-      widget.sync?.zsAsOfKey = null;
-      widget.sync?.zsAsOfBundle = null;
+      _clearAsOfCaches();
     }
 
     // 层级早生成开关切换：as-of 缓存只按 asOf 命中，必须整体作废，
     // 否则十字线回看会命中旧开关的 bundle（种子/预锚口径不一致）。
     if (oldWidget.earlyDynamicUnit != widget.earlyDynamicUnit) {
-      _zsAsOfCacheKey = null;
-      _zsAsOfBundle = null;
-      _asOfCache.clear();
-      widget.sync?.zsAsOfKey = null;
-      widget.sync?.zsAsOfBundle = null;
+      _clearAsOfCaches();
+    }
+    if (oldWidget.preFirstFractalMode != widget.preFirstFractalMode ||
+        oldWidget.truncationCheck != widget.truncationCheck) {
+      _clearAsOfCaches();
     }
 
     if (widget.period != 'tick') {
@@ -1969,6 +1987,7 @@ class _KlineChartState extends State<KlineChart> {
       if (becameOwner) _publishCrosshairNow();
       return;
     }
+    final barChanged = barIdx != _crosshairBarIdx;
     _crosshairBarIdx = barIdx;
     _crosshairX = _viewport.barCenterX(barIdx, _chartSize.width);
     _crosshairY = y;
@@ -1978,8 +1997,12 @@ class _KlineChartState extends State<KlineChart> {
     }
     // 线立即跟手：只通知十字线层重画；底图/信息面板等停稳后防抖刷新。
     _bumpCrosshairRepaint();
+    // 同根 K 内只做 Y 方向移动：不触发整窗重建与信息面板重算。
+    // 先给主窗挂 settle 定时器再广播，保证跟随窗不会抢在主窗前自己算 as-of。
+    if (scheduleSettle && (barChanged || becameOwner)) {
+      _scheduleCrosshairSettle();
+    }
     if (publishNow) _publishCrosshairNow();
-    if (scheduleSettle) _scheduleCrosshairSettle();
   }
 
   /// 键盘方向键“按住连发加速”：单次 keydown 触发一次，按住超过阈值后按加速节奏连发；
@@ -2411,7 +2434,7 @@ class _KlineChartState extends State<KlineChart> {
     if (mounted) _crosshairRepaint.value++;
   }
 
-  /// 十字线移动防抖：期间底图/结构 as-of 不重算，停稳 90ms 后一次刷新。
+  /// 十字线移动防抖：期间底图/结构 as-of 不重算，停稳 [_crosshairSettleMs] 后一次刷新。
   void _scheduleCrosshairSettle() {
     _crosshairSettleTimer?.cancel();
     _crosshairSettleTimer = Timer(
@@ -2428,6 +2451,9 @@ class _KlineChartState extends State<KlineChart> {
     _crosshairSettleTimer = null;
     if (!mounted) return;
     if (!_crosshairEnabled || _crosshairBarIdx == null) return;
+    // 主窗先备好当前 asOf 的共享 bundle，再通知跟随窗重建；
+    // 跟随窗命中共享槽，不会抢在主窗之前各自重算一遍。
+    _bundleForZsAsOf(_crosshairPaintAsOfIdx());
     _publishTooltipToBridge();
     _scheduleRedraw();
   }
@@ -2977,50 +3003,52 @@ class _KlineChartState extends State<KlineChart> {
       knZsAfterKn: knZs,
       subIndicators: allSubs,
     );
-    // K0 筹码峰 / 笔数峰：与主图 profile 同 cutoff；按激活的筹码峰指标种类（空间/量级/纯量级）分别计算合并
-    final cut = asOf ?? bar.idx;
-    final step = widget.chipConfig.bucketStep;
-    final chipProfile = ChipProfileCompute.compute(
-      bars: widget.chipBars ?? widget.bars,
-      cutoffX: cut,
-      bucketStep: step,
-    );
-    final tickProfile = TickDistProfileCompute.compute(
-      bars: widget.bars,
-      cutoffX: cut,
-      bucketStep: step,
-    );
-    PeakRankConfig cfgForKind(MainIndicatorKind k) {
-      if (k == MainIndicatorKind.chipPeakVolume) {
-        return widget.chipConfig.peakRankVolumeConfig;
-      }
-      if (k == MainIndicatorKind.chipPeakPure) {
-        return widget.chipConfig.peakRankPureConfig;
-      }
-      return widget.chipConfig.peakRankSpatialConfig;
-    }
+    // K0 筹码峰 / 笔数峰：未勾选任何筹码峰指标时直接跳过两份 profile 计算。
     final activeChipKinds = widget.mainIndicators
         .where((i) => i.kind.isChipPeak)
         .map((i) => i.kind)
         .toSet();
     final chipPeaks = <ProfilePeakRow>[];
     final tickPeaks = <ProfilePeakRow>[];
-    for (final k in activeChipKinds) {
-      final cfg = cfgForKind(k);
-      chipPeaks.addAll(classifyProfilePeaks(
-        profile: chipProfile,
-        low: bar.low,
-        high: bar.high,
-        close: bar.close,
-        rank: cfg,
-      ));
-      tickPeaks.addAll(classifyProfilePeaks(
-        profile: tickProfile,
-        low: bar.low,
-        high: bar.high,
-        close: bar.close,
-        rank: cfg,
-      ));
+    if (activeChipKinds.isNotEmpty) {
+      final cut = asOf ?? bar.idx;
+      final step = widget.chipConfig.bucketStep;
+      final chipProfile = ChipProfileCompute.compute(
+        bars: widget.chipBars ?? widget.bars,
+        cutoffX: cut,
+        bucketStep: step,
+      );
+      final tickProfile = TickDistProfileCompute.compute(
+        bars: widget.bars,
+        cutoffX: cut,
+        bucketStep: step,
+      );
+      PeakRankConfig cfgForKind(MainIndicatorKind k) {
+        if (k == MainIndicatorKind.chipPeakVolume) {
+          return widget.chipConfig.peakRankVolumeConfig;
+        }
+        if (k == MainIndicatorKind.chipPeakPure) {
+          return widget.chipConfig.peakRankPureConfig;
+        }
+        return widget.chipConfig.peakRankSpatialConfig;
+      }
+      for (final k in activeChipKinds) {
+        final cfg = cfgForKind(k);
+        chipPeaks.addAll(classifyProfilePeaks(
+          profile: chipProfile,
+          low: bar.low,
+          high: bar.high,
+          close: bar.close,
+          rank: cfg,
+        ));
+        tickPeaks.addAll(classifyProfilePeaks(
+          profile: tickProfile,
+          low: bar.low,
+          high: bar.high,
+          close: bar.close,
+          rank: cfg,
+        ));
+      }
     }
     final out = lookup.crosshairTooltipRows(
       bar.idx,

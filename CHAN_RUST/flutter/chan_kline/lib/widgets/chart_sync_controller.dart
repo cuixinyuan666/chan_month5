@@ -106,6 +106,8 @@ class ChartSyncController extends ChangeNotifier {
   /// 全窗共享的 as-of 中枢 bundle（sessionAsOfBundle 未命中历史时避免每窗都打 FFI）。
   int? zsAsOfKey;
   KlineCombineBundle? zsAsOfBundle;
+  /// 共享槽对应的数据序列身份（bars 引用）；换股/换周期/重载时随 key 一起失效。
+  Object? zsAsOfDataKey;
 
   double _mainFraction;
   double get mainFraction => _mainFraction;
