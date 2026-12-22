@@ -225,6 +225,8 @@ List<SnugTrajectoryPoint?> _calcSnugTrajectorySeries({
   List<K0ConfirmSignal> k0Confirms = const [],
   List<LevelBundle> levels = const [],
   int? asOf,
+  int? windowStart,
+  int? windowEnd,
 }) {
   if (bars.isEmpty) return const [];
   final out = List<SnugTrajectoryPoint?>.filled(bars.length, null);
@@ -244,7 +246,38 @@ List<SnugTrajectoryPoint?> _calcSnugTrajectorySeries({
   var availEnd = 0;
   var maxPoleMaxX = -1;
   var bestAfterMaxIdx = -1;
-  for (var i = 0; i < bars.length; i++) {
+  var startIdx = 0;
+  var endIdx = bars.length - 1;
+  if (windowStart != null || windowEnd != null) {
+    final lo = windowStart ?? bars.first.idx;
+    final hi = windowEnd ?? bars.last.idx;
+    while (startIdx < bars.length && bars[startIdx].idx < lo) {
+      startIdx++;
+    }
+    endIdx = startIdx - 1;
+    while (endIdx + 1 < bars.length && bars[endIdx + 1].idx <= hi) {
+      endIdx++;
+    }
+    if (startIdx >= bars.length || startIdx > endIdx) return out;
+    final xStart = bars[startIdx].idx;
+    while (availEnd < versions.length &&
+        versions[availEnd].confirmMax <= xStart) {
+      final g = versions[availEnd];
+      if (g.poleMaxX > maxPoleMaxX) maxPoleMaxX = g.poleMaxX;
+      if (bestAfterMaxIdx < 0) {
+        bestAfterMaxIdx = availEnd;
+      } else {
+        final prevBest = versions[bestAfterMaxIdx];
+        if (g.poleMaxX > prevBest.poleMaxX ||
+            (g.poleMaxX == prevBest.poleMaxX &&
+                g.confirmMax >= prevBest.confirmMax)) {
+          bestAfterMaxIdx = availEnd;
+        }
+      }
+      availEnd++;
+    }
+  }
+  for (var i = startIdx; i <= endIdx; i++) {
     final x = bars[i].idx;
     if (asOf != null && x > asOf) continue;
     // 当下性：只放行「最后一枚极点已确认」的版本；更晚的版本对这根柱不存在。
@@ -289,6 +322,8 @@ List<SnugTrajectoryPoint?> calcBottomSnugTrajectorySeries({
   List<K0ConfirmSignal> k0Confirms = const [],
   List<LevelBundle> levels = const [],
   int? asOf,
+  int? windowStart,
+  int? windowEnd,
 }) {
   return _calcSnugTrajectorySeries(
     displayKn: displayKn,
@@ -299,6 +334,8 @@ List<SnugTrajectoryPoint?> calcBottomSnugTrajectorySeries({
     k0Confirms: k0Confirms,
     levels: levels,
     asOf: asOf,
+    windowStart: windowStart,
+    windowEnd: windowEnd,
   );
 }
 
@@ -310,6 +347,8 @@ List<SnugTrajectoryPoint?> calcTopSnugTrajectorySeries({
   List<K0ConfirmSignal> k0Confirms = const [],
   List<LevelBundle> levels = const [],
   int? asOf,
+  int? windowStart,
+  int? windowEnd,
 }) {
   return _calcSnugTrajectorySeries(
     displayKn: displayKn,
@@ -320,6 +359,8 @@ List<SnugTrajectoryPoint?> calcTopSnugTrajectorySeries({
     k0Confirms: k0Confirms,
     levels: levels,
     asOf: asOf,
+    windowStart: windowStart,
+    windowEnd: windowEnd,
   );
 }
 

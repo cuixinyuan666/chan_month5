@@ -1016,9 +1016,9 @@ class _KlineChartState extends State<KlineChart> {
   }) {
     final engine = widget.lookupEngine;
     if (engine != null && !engine.isEmpty) {
-      if (asOf != null &&
-          asOfBundle != null &&
-          asOf < engine.step) {
+      // 主图这五类轨迹按全历史逐柱读 lookup：勾选时才补齐全表，避免拖累默认启动。
+      if (_needsFullLookupHistory) engine.ensureFull();
+      if (asOf != null && asOfBundle != null && asOf < engine.step) {
         final cache = _asOfCache;
         if (!cache.matches(asOf, engine.gen)) {
           final bars = widget.bars;
@@ -1118,6 +1118,16 @@ class _KlineChartState extends State<KlineChart> {
   Set<SubChartIndicator> get _activeSubs => widget.subIndicators;
 
   Set<MainChartIndicator> get _activeMains => widget.mainIndicators;
+
+  /// 读 featureLookup 全历史轨迹的主图类别（默认关闭；勾选时才要求全表）。
+  bool get _needsFullLookupHistory => _drawnMains.any(
+    (e) =>
+        e.kind == MainIndicatorKind.regressionChannel ||
+        e.kind == MainIndicatorKind.fxQuadPair ||
+        e.kind == MainIndicatorKind.fxChordTranslated ||
+        e.kind == MainIndicatorKind.fxBottomSnug ||
+        e.kind == MainIndicatorKind.fxTopSnug,
+  );
 
   /// 实际绘制/读数：已选减去灰度关闭（单图口径）。
   ///

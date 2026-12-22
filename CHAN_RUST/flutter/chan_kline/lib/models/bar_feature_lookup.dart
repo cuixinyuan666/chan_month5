@@ -522,9 +522,24 @@ class BarFeatureLookup {
     int maxBsClass = 9,
     /// 可选外部共享展示轨（与本步 ratio/rhythm 等复用同一次重算）。
     DisplayTrackComputer? displayTrackOverride,
+
+    /// 可见窗口（按 bar.idx 闭区间）；null=全量。窗口化只产出该范围内的行，
+    /// 用于启动/换股时先建眼前范围，其余按需扩展。
+    int? windowStart,
+    int? windowEnd,
   }) {
     final trendModelConfig = mathIndicatorConfig.asTrendModel;
     final byIdx = <int, Map<String, dynamic>>{};
+    final winLo = windowStart ?? 0;
+    final winHi = windowEnd ?? (bars.isEmpty ? -1 : bars.last.idx);
+    final windowed = windowStart != null || windowEnd != null;
+    bool inWindow(int x) => !windowed || (x >= winLo && x <= winHi);
+    final windowBars = windowed
+        ? [
+            for (final b in bars)
+              if (inWindow(b.idx)) b,
+          ]
+        : bars;
 
     final featureByIdx = {for (final f in barFeatures) f.idx: f};
 
@@ -538,7 +553,7 @@ class BarFeatureLookup {
       levelConfirmByX[lv.level] = m;
     }
 
-    for (final b in bars) {
+    for (final b in windowBars) {
       final feat = featureByIdx[b.idx];
       byIdx[b.idx] = {
         'idx': b.idx,
@@ -578,12 +593,19 @@ class BarFeatureLookup {
       };
     }
 
-    writeChenhaoFeatures(bars: bars, byIdx: byIdx, asOf: asOf);
+    writeChenhaoFeatures(
+      bars: bars,
+      byIdx: byIdx,
+      asOf: asOf,
+      windowStart: windowed ? winLo : null,
+      windowEnd: windowed ? winHi : null,
+    );
 
     // 合并线框仅结构展示；十字线/ML 的 fx、count 取自 barFeatures 逐步口径
     // GG/DD=组内原始区间极值（原始K高低，逐K当下、无未来函数）；MG/MD=合并框框体高低点
     final barByIdx = {for (final b in bars) b.idx: b};
     for (final f in combineFrames) {
+      if (windowed && (f.x2 < winLo || f.x1 > winHi)) continue;
       var rangeHigh = double.negativeInfinity;
       var rangeLow = double.infinity;
       for (var x = f.x1; x <= f.x2; x++) {
@@ -592,7 +614,8 @@ class BarFeatureLookup {
           if (b.high > rangeHigh) rangeHigh = b.high;
           if (b.low < rangeLow) rangeLow = b.low;
         }
-        final row = byIdx.putIfAbsent(x, () => {'idx': x});
+        final row = byIdx[x];
+        if (row == null) continue;
         row['combine'] = {
           'x1': f.x1,
           'x2': f.x2,
@@ -615,18 +638,22 @@ class BarFeatureLookup {
       if (lv.level < 1) continue;
       final displayKn = lv.level;
       for (final f in lv.combineFrames) {
+        if (windowed && (f.x2 < winLo || f.x1 > winHi)) continue;
         for (var x = f.x1; x <= f.x2; x++) {
           if (asOf != null && x > asOf) continue;
-          final row = byIdx.putIfAbsent(x, () => {'idx': x});
+          final row = byIdx[x];
+          if (row == null) continue;
           row['combine_box_$displayKn'] = {'high': f.high, 'low': f.low};
         }
       }
     }
     // K1合并与主图展示轨同源（构建中虚线框也在 k1CombineFrames）
     for (final f in k1CombineFrames) {
+      if (windowed && (f.x2 < winLo || f.x1 > winHi)) continue;
       for (var x = f.x1; x <= f.x2; x++) {
         if (asOf != null && x > asOf) continue;
-        final row = byIdx.putIfAbsent(x, () => {'idx': x});
+        final row = byIdx[x];
+        if (row == null) continue;
         row['combine_box_1'] = {'high': f.high, 'low': f.low};
       }
     }
@@ -638,16 +665,12 @@ class BarFeatureLookup {
       var rangeHigh = double.negativeInfinity;
       var rangeLow = double.infinity;
       for (final b in bars) {
-        final row = byIdx[b.idx];
-        if (row == null) continue;
-        final snaps = row['levels'];
+        final snaps = featureByIdx[b.idx]?.levels ?? const <LevelSnap>[];
         LevelSnap? snap;
-        if (snaps is List<LevelSnap>) {
-          for (final s in snaps) {
-            if (s.level == lv.level) {
-              snap = s;
-              break;
-            }
+        for (final s in snaps) {
+          if (s.level == lv.level) {
+            snap = s;
+            break;
           }
         }
         if (snap == null || snap.unitIdx == null || snap.combineX1 < 0) {
@@ -661,13 +684,17 @@ class BarFeatureLookup {
         }
         if (snap.unitHigh > rangeHigh) rangeHigh = snap.unitHigh;
         if (snap.unitLow < rangeLow) rangeLow = snap.unitLow;
+        if (!inWindow(b.idx)) continue;
+        final row = byIdx[b.idx];
+        if (row == null) continue;
         row['combine_range_high_$displayKn'] = rangeHigh;
         row['combine_range_low_$displayKn'] = rangeLow;
       }
     }
 
     for (final sig in k0Confirms) {
-      final row = byIdx.putIfAbsent(sig.x, () => {'idx': sig.x});
+      final row = byIdx[sig.x];
+      if (row == null) continue;
       row['k0_confirm'] = {
         'x': sig.x,
         'fx': sig.fx,
@@ -686,7 +713,8 @@ class BarFeatureLookup {
     for (final sig in k1Analysis.k1Confirms) {
       if (sig.fx != 'TOP' && sig.fx != 'BOTTOM') continue;
       if (sig.value == 0) continue;
-      final row = byIdx.putIfAbsent(sig.x, () => {'idx': sig.x});
+      final row = byIdx[sig.x];
+      if (row == null) continue;
       row['k1_confirm_signal'] = {
         'x': sig.x,
         'fx': sig.fx,
@@ -698,8 +726,12 @@ class BarFeatureLookup {
     }
 
     for (final seg in k0Lines) {
+      if (windowed && (seg.endConfirmX < winLo || seg.beginConfirmX > winHi)) {
+        continue;
+      }
       for (var x = seg.beginConfirmX; x <= seg.endConfirmX; x++) {
-        final row = byIdx.putIfAbsent(x, () => {'idx': x});
+        final row = byIdx[x];
+        if (row == null) continue;
         row['k0_line'] = {
           'idx': seg.idx,
           'dir': seg.dir,
@@ -712,7 +744,8 @@ class BarFeatureLookup {
     }
 
     for (final snap in k1Analysis.barSubSnapshots) {
-      final row = byIdx.putIfAbsent(snap.idx, () => {'idx': snap.idx});
+      final row = byIdx[snap.idx];
+      if (row == null) continue;
       row['k1_snapshot'] = {
         'building_seg_dir': snap.buildingSegDir,
         'first_seg_dir': snap.firstSegDir,
@@ -752,10 +785,11 @@ class BarFeatureLookup {
         for (var i = 0; i < bars.length; i++) {
           // 与其余 tooltip 区段一致：悬停 asOf 之外的 K 不写入（防御性，保持当下性纪律统一）
           if (asOf != null && bars[i].idx > asOf) continue;
-          final row =
-              byIdx.putIfAbsent(bars[i].idx, () => {'idx': bars[i].idx});
-          final sub = row.putIfAbsent('sub', () => <String, dynamic>{})
-              as Map<String, dynamic>;
+          final row = byIdx[bars[i].idx];
+          if (row == null) continue;
+          final sub =
+              row.putIfAbsent('sub', () => <String, dynamic>{})
+                  as Map<String, dynamic>;
           sub['volume_${e.key}'] = i < series.length ? series[i] : 0.0;
           sub['buy_volume_${e.key}'] = i < buyS.length ? buyS[i] : 0.0;
           sub['sell_volume_${e.key}'] = i < sellS.length ? sellS[i] : 0.0;
@@ -794,18 +828,21 @@ class BarFeatureLookup {
         for (var i = 0; i < bars.length; i++) {
           // 与其余 tooltip 区段一致：悬停 asOf 之外的 K 不写入（防御性，保持当下性纪律统一）
           if (asOf != null && bars[i].idx > asOf) continue;
-          final row =
-              byIdx.putIfAbsent(bars[i].idx, () => {'idx': bars[i].idx});
-          final sub = row.putIfAbsent('sub', () => <String, dynamic>{})
-              as Map<String, dynamic>;
-          sub['tick_count_${e.key}'] =
-              i < series.length ? series[i] : 0.0;
-          sub['buy_tick_count_${e.key}'] =
-              i < buySeries.length ? buySeries[i] : 0.0;
-          sub['sell_tick_count_${e.key}'] =
-              i < sellSeries.length ? sellSeries[i] : 0.0;
-          sub['gray_tick_count_${e.key}'] =
-              i < graySeries.length ? graySeries[i] : 0.0;
+          final row = byIdx[bars[i].idx];
+          if (row == null) continue;
+          final sub =
+              row.putIfAbsent('sub', () => <String, dynamic>{})
+                  as Map<String, dynamic>;
+          sub['tick_count_${e.key}'] = i < series.length ? series[i] : 0.0;
+          sub['buy_tick_count_${e.key}'] = i < buySeries.length
+              ? buySeries[i]
+              : 0.0;
+          sub['sell_tick_count_${e.key}'] = i < sellSeries.length
+              ? sellSeries[i]
+              : 0.0;
+          sub['gray_tick_count_${e.key}'] = i < graySeries.length
+              ? graySeries[i]
+              : 0.0;
         }
       }
     }
@@ -837,10 +874,12 @@ class BarFeatureLookup {
           barCount,
           maxX: asOf,
         );
-        for (final b in bars) {
-          final row = byIdx.putIfAbsent(b.idx, () => {'idx': b.idx});
-          final sub = row.putIfAbsent('sub', () => <String, dynamic>{})
-              as Map<String, dynamic>;
+        for (final b in windowBars) {
+          final row = byIdx[b.idx];
+          if (row == null) continue;
+          final sub =
+              row.putIfAbsent('sub', () => <String, dynamic>{})
+                  as Map<String, dynamic>;
           if (b.idx >= 0 &&
               b.idx < buySeries.length &&
               buySeries[b.idx] != null) {
@@ -883,10 +922,12 @@ class BarFeatureLookup {
           barCount,
           maxX: asOf,
         );
-        for (final b in bars) {
-          final row = byIdx.putIfAbsent(b.idx, () => {'idx': b.idx});
-          final sub = row.putIfAbsent('sub', () => <String, dynamic>{})
-              as Map<String, dynamic>;
+        for (final b in windowBars) {
+          final row = byIdx[b.idx];
+          if (row == null) continue;
+          final sub =
+              row.putIfAbsent('sub', () => <String, dynamic>{})
+                  as Map<String, dynamic>;
           if (b.idx >= 0 &&
               b.idx < buySeries.length &&
               buySeries[b.idx] != null) {
@@ -951,10 +992,12 @@ class BarFeatureLookup {
             maxX: asOf,
             cls: cls,
           );
-          for (final b in bars) {
-            final row = byIdx.putIfAbsent(b.idx, () => {'idx': b.idx});
-            final sub = row.putIfAbsent('sub', () => <String, dynamic>{})
-                as Map<String, dynamic>;
+          for (final b in windowBars) {
+            final row = byIdx[b.idx];
+            if (row == null) continue;
+            final sub =
+                row.putIfAbsent('sub', () => <String, dynamic>{})
+                    as Map<String, dynamic>;
             if (b.idx >= 0 &&
                 b.idx < buySeries.length &&
                 buySeries[b.idx] != null) {
@@ -976,9 +1019,11 @@ class BarFeatureLookup {
 
     // 方案B：峰距键与 display 对齐；K0→_0；structure L≥1 → fractal_peak_dist_L
     for (final f in barFeatures) {
-      final row = byIdx.putIfAbsent(f.idx, () => {'idx': f.idx});
-      final sub = row.putIfAbsent('sub', () => <String, dynamic>{})
-          as Map<String, dynamic>;
+      final row = byIdx[f.idx];
+      if (row == null) continue;
+      final sub =
+          row.putIfAbsent('sub', () => <String, dynamic>{})
+              as Map<String, dynamic>;
       sub['fractal_peak_dist'] = f.fractalPeakDist;
       sub['fractal_peak_dist_0'] = f.fractalPeakDist;
     }
@@ -987,8 +1032,10 @@ class BarFeatureLookup {
       if (bundle.level < 1 || bars.isEmpty) continue;
       final series = _peakDistSeries(bars.length, bundle.confirms);
       for (var i = 0; i < bars.length; i++) {
-        final row = byIdx.putIfAbsent(bars[i].idx, () => {'idx': bars[i].idx});
-        (row['sub'] as Map<String, dynamic>)['fractal_peak_dist_${bundle.level}'] =
+        final row = byIdx[bars[i].idx];
+        if (row == null) continue;
+        (row['sub']
+                as Map<String, dynamic>)['fractal_peak_dist_${bundle.level}'] =
             series[i];
       }
     }
@@ -1006,8 +1053,9 @@ class BarFeatureLookup {
             ? expandJudgmentEventsToTruncSeries(history, bars.last.idx + 1,
                 maxX: asOf)
             : const <bool>[];
-        for (final b in bars) {
-          final row = byIdx.putIfAbsent(b.idx, () => {'idx': b.idx});
+        for (final b in windowBars) {
+          final row = byIdx[b.idx];
+          if (row == null) continue;
           final fx = b.idx >= 0 && b.idx < fxSeries.length
               ? fxSeries[b.idx]
               : 'UNKNOWN';
@@ -1025,25 +1073,29 @@ class BarFeatureLookup {
     if (bars.isNotEmpty) {
       final barCount = bars.last.idx + 1;
       for (final e in zsJudgmentHistoryByKn.entries) {
-        final series =
-            expandZsSignalToSeries(e.value, barCount, maxX: asOf);
-        for (final b in bars) {
-          final row = byIdx.putIfAbsent(b.idx, () => {'idx': b.idx});
-          final sub = row.putIfAbsent('sub', () => <String, dynamic>{})
-              as Map<String, dynamic>;
-          sub['zs_judgment_${e.key}'] =
-              b.idx >= 0 && b.idx < series.length ? series[b.idx] : 0;
+        final series = expandZsSignalToSeries(e.value, barCount, maxX: asOf);
+        for (final b in windowBars) {
+          final row = byIdx[b.idx];
+          if (row == null) continue;
+          final sub =
+              row.putIfAbsent('sub', () => <String, dynamic>{})
+                  as Map<String, dynamic>;
+          sub['zs_judgment_${e.key}'] = b.idx >= 0 && b.idx < series.length
+              ? series[b.idx]
+              : 0;
         }
       }
       for (final e in zsConfirmHistoryByKn.entries) {
-        final series =
-            expandZsSignalToSeries(e.value, barCount, maxX: asOf);
-        for (final b in bars) {
-          final row = byIdx.putIfAbsent(b.idx, () => {'idx': b.idx});
-          final sub = row.putIfAbsent('sub', () => <String, dynamic>{})
-              as Map<String, dynamic>;
-          sub['zs_confirm_${e.key}'] =
-              b.idx >= 0 && b.idx < series.length ? series[b.idx] : 0;
+        final series = expandZsSignalToSeries(e.value, barCount, maxX: asOf);
+        for (final b in windowBars) {
+          final row = byIdx[b.idx];
+          if (row == null) continue;
+          final sub =
+              row.putIfAbsent('sub', () => <String, dynamic>{})
+                  as Map<String, dynamic>;
+          sub['zs_confirm_${e.key}'] = b.idx >= 0 && b.idx < series.length
+              ? series[b.idx]
+              : 0;
         }
       }
     }
@@ -1052,24 +1104,30 @@ class BarFeatureLookup {
     if (bars.isNotEmpty) {
       final barCount = bars.last.idx + 1;
       for (final e in adjacentRatioHistoryByKn.entries) {
-        final series = expandAdjacentRatioToSeries(e.value, barCount, maxX: asOf);
-        for (final b in bars) {
-          final row = byIdx.putIfAbsent(b.idx, () => {'idx': b.idx});
-          final sub = row.putIfAbsent('sub', () => <String, dynamic>{})
-              as Map<String, dynamic>;
-          if (b.idx >= 0 &&
-              b.idx < series.length &&
-              series[b.idx] != null) {
+        final series = expandAdjacentRatioToSeries(
+          e.value,
+          barCount,
+          maxX: asOf,
+        );
+        for (final b in windowBars) {
+          final row = byIdx[b.idx];
+          if (row == null) continue;
+          final sub =
+              row.putIfAbsent('sub', () => <String, dynamic>{})
+                  as Map<String, dynamic>;
+          if (b.idx >= 0 && b.idx < series.length && series[b.idx] != null) {
             sub['adjacent_ratio_${e.key}'] = series[b.idx];
           }
         }
       }
       for (final e in stepRhythmHistoryByKn.entries) {
-        for (final b in bars) {
+        for (final b in windowBars) {
           if (asOf != null && b.idx > asOf) continue;
-          final row = byIdx.putIfAbsent(b.idx, () => {'idx': b.idx});
-          final sub = row.putIfAbsent('sub', () => <String, dynamic>{})
-              as Map<String, dynamic>;
+          final row = byIdx[b.idx];
+          if (row == null) continue;
+          final sub =
+              row.putIfAbsent('sub', () => <String, dynamic>{})
+                  as Map<String, dynamic>;
           // 同 K0 可多条节奏（0-0/0-1…）；tooltip 按动态名逐行显
           final at = e.value.where((p) => p.x == b.idx).toList();
           sub['step_rhythm_lines_${e.key}'] = [
@@ -1089,13 +1147,13 @@ class BarFeatureLookup {
       }
       for (final e in lineSlopeHistoryByKn.entries) {
         final series = expandLineSlopeToSeries(e.value, barCount, maxX: asOf);
-        for (final b in bars) {
-          final row = byIdx.putIfAbsent(b.idx, () => {'idx': b.idx});
-          final sub = row.putIfAbsent('sub', () => <String, dynamic>{})
-              as Map<String, dynamic>;
-          if (b.idx >= 0 &&
-              b.idx < series.length &&
-              series[b.idx] != null) {
+        for (final b in windowBars) {
+          final row = byIdx[b.idx];
+          if (row == null) continue;
+          final sub =
+              row.putIfAbsent('sub', () => <String, dynamic>{})
+                  as Map<String, dynamic>;
+          if (b.idx >= 0 && b.idx < series.length && series[b.idx] != null) {
             sub['line_slope_${e.key}'] = series[b.idx];
           }
         }
@@ -1122,6 +1180,8 @@ class BarFeatureLookup {
           k0Confirms: k0Confirms,
           levels: levels,
           asOf: asOf,
+          windowStart: windowed ? winLo : null,
+          windowEnd: windowed ? winHi : null,
         );
         final quadSeries = calcQuadPairTrajectorySeries(
           displayKn: dkn,
@@ -1129,6 +1189,8 @@ class BarFeatureLookup {
           k0Confirms: k0Confirms,
           levels: levels,
           asOf: asOf,
+          windowStart: windowed ? winLo : null,
+          windowEnd: windowed ? winHi : null,
         );
         final chordSeries = calcChordTranslatedTrajectorySeries(
           displayKn: dkn,
@@ -1136,13 +1198,18 @@ class BarFeatureLookup {
           k0Confirms: k0Confirms,
           levels: levels,
           asOf: asOf,
+          windowStart: windowed ? winLo : null,
+          windowEnd: windowed ? winHi : null,
         );
         for (var bi = 0; bi < bars.length; bi++) {
           final b = bars[bi];
+          if (!inWindow(b.idx)) continue;
+          final row = byIdx[b.idx];
+          if (row == null) continue;
           if (asOf != null && b.idx > asOf) continue;
-          final row = byIdx.putIfAbsent(b.idx, () => {'idx': b.idx});
-          final sub = row.putIfAbsent('sub', () => <String, dynamic>{})
-              as Map<String, dynamic>;
+          final sub =
+              row.putIfAbsent('sub', () => <String, dynamic>{})
+                  as Map<String, dynamic>;
           final tPx = bi < tripleSeries.length ? tripleSeries[bi]?.price : null;
           if (tPx != null) sub['fx_triple_price_$dkn'] = tPx;
           final q = bi < quadSeries.length ? quadSeries[bi] : null;
@@ -1211,6 +1278,8 @@ class BarFeatureLookup {
           k0Confirms: k0Confirms,
           levels: levels,
           asOf: asOf,
+          windowStart: windowed ? winLo : null,
+          windowEnd: windowed ? winHi : null,
         );
         final topSeries = calcTopSnugTrajectorySeries(
           displayKn: dkn,
@@ -1218,17 +1287,22 @@ class BarFeatureLookup {
           k0Confirms: k0Confirms,
           levels: levels,
           asOf: asOf,
+          windowStart: windowed ? winLo : null,
+          windowEnd: windowed ? winHi : null,
         );
         for (var bi = 0; bi < bars.length; bi++) {
           final b = bars[bi];
+          if (!inWindow(b.idx)) continue;
           if (asOf != null && b.idx > asOf) continue;
           final bottom =
               bi < bottomSeries.length ? bottomSeries[bi] : null;
           final top = bi < topSeries.length ? topSeries[bi] : null;
           if (bottom == null && top == null) continue;
-          final row = byIdx.putIfAbsent(b.idx, () => {'idx': b.idx});
-          final sub = row.putIfAbsent('sub', () => <String, dynamic>{})
-              as Map<String, dynamic>;
+          final row = byIdx[b.idx];
+          if (row == null) continue;
+          final sub =
+              row.putIfAbsent('sub', () => <String, dynamic>{})
+                  as Map<String, dynamic>;
           if (bottom != null) {
             sub['fx_bottom_snug_price_$dkn'] = bottom.price;
             sub['fx_bottom_snug_span_$dkn'] = bottom.tag;
@@ -1248,17 +1322,22 @@ class BarFeatureLookup {
           barFeatures: barFeatures,
           levels: levels,
           asOf: asOf,
+          windowStart: windowed ? winLo : null,
+          windowEnd: windowed ? winHi : null,
         );
         for (var bi = 0; bi < bars.length; bi++) {
+          final b = bars[bi];
+          if (!inWindow(b.idx)) continue;
           final tl = bi < trendSeries.length ? trendSeries[bi] : null;
           if (tl == null || (tl.support == null && tl.resistance == null)) {
             continue;
           }
-          final b = bars[bi];
           if (asOf != null && b.idx > asOf) continue;
-          final row = byIdx.putIfAbsent(b.idx, () => {'idx': b.idx});
-          final sub = row.putIfAbsent('sub', () => <String, dynamic>{})
-              as Map<String, dynamic>;
+          final row = byIdx[b.idx];
+          if (row == null) continue;
+          final sub =
+              row.putIfAbsent('sub', () => <String, dynamic>{})
+                  as Map<String, dynamic>;
           if (tl.support != null) {
             sub['trend_support_price_$dkn'] = tl.support;
           }
@@ -1287,11 +1366,13 @@ class BarFeatureLookup {
               periods: trendModelConfig.channelPeriods,
               asOf: asOf,
             );
-        for (final b in bars) {
+        for (final b in windowBars) {
           if (asOf != null && b.idx > asOf) continue;
-          final row = byIdx.putIfAbsent(b.idx, () => {'idx': b.idx});
-          final sub = row.putIfAbsent('sub', () => <String, dynamic>{})
-              as Map<String, dynamic>;
+          final row = byIdx[b.idx];
+          if (row == null) continue;
+          final sub =
+              row.putIfAbsent('sub', () => <String, dynamic>{})
+                  as Map<String, dynamic>;
           final meanParts = <String>[];
           for (final t in (means.keys.toList()..sort())) {
             final series = means[t]!;
@@ -1363,13 +1444,15 @@ class BarFeatureLookup {
                 config: mathIndicatorConfig,
                 asOf: asOf,
               );
-        final demark = computeDemarkForLevel(
-          displayKn: dkn,
-          bars: bars,
-          levels: levels,
-          config: mathIndicatorConfig,
-          asOf: asOf,
-        );
+        final demark =
+            mathFreezeStore?.demark(dkn) ??
+            computeDemarkForLevel(
+              displayKn: dkn,
+              bars: bars,
+              levels: levels,
+              config: mathIndicatorConfig,
+              asOf: asOf,
+            );
         // 回归通道不读冻结仓：基准=父层连线最后一段，随父层端点实时重算
         final hasParentLevel = levels.any((lv) => lv.level == dkn + 1);
         final historyForRegress = judgmentHistoryByKn[dkn + 1];
@@ -1409,6 +1492,8 @@ class BarFeatureLookup {
             asOf: asOf,
             displayFrames: frames,
             poleUnits: units,
+            windowStart: windowed ? winLo : null,
+            windowEnd: windowed ? winHi : null,
           );
         }
         // 回归通道历史轨迹（逐柱「当时那一段」）：与十字同一入口，
@@ -1427,14 +1512,18 @@ class BarFeatureLookup {
             barFeatures: barFeatures,
             truncationCheck: truncationCheck,
             preFirstFractalMode: preFirstFractalMode,
+            windowStart: windowed ? winLo : null,
+            windowEnd: windowed ? winHi : null,
           );
         }
-        for (final b in bars) {
+        for (final b in windowBars) {
           if (asOf != null && b.idx > asOf) continue;
           final i = b.idx;
-          final row = byIdx.putIfAbsent(i, () => {'idx': i});
-          final sub = row.putIfAbsent('sub', () => <String, dynamic>{})
-              as Map<String, dynamic>;
+          final row = byIdx[b.idx];
+          if (row == null) continue;
+          final sub =
+              row.putIfAbsent('sub', () => <String, dynamic>{})
+                  as Map<String, dynamic>;
           if (i >= 0 && i < classic.macd.dif.length) {
             final dif = classic.macd.dif[i];
             final dea = classic.macd.dea[i];
@@ -1532,12 +1621,14 @@ class BarFeatureLookup {
         for (final algo in DivergenceAlgoMeta.all) {
           final series = diverMap[algo];
           if (series == null) continue;
-          for (final b in bars) {
+          for (final b in windowBars) {
             if (asOf != null && b.idx > asOf) continue;
             final i = b.idx;
-            final row = byIdx.putIfAbsent(i, () => {'idx': i});
-            final sub = row.putIfAbsent('sub', () => <String, dynamic>{})
-                as Map<String, dynamic>;
+            final row = byIdx[i];
+            if (row == null) continue;
+            final sub =
+                row.putIfAbsent('sub', () => <String, dynamic>{})
+                    as Map<String, dynamic>;
             if (i >= 0 && i < series.inAt.length) {
               final vin = series.inAt[i];
               final vout = series.outAt[i];
@@ -1566,6 +1657,8 @@ class BarFeatureLookup {
       asOf: asOf,
       zsK0Frames: zsK0Frames,
       levels: levels,
+      windowStart: windowed ? winLo : null,
+      windowEnd: windowed ? winHi : null,
     );
 
     // tip 上界：入参与会话观察到的更高类取 max（至少 9）
@@ -1592,9 +1685,13 @@ class BarFeatureLookup {
     required int? asOf,
     required List<ZSFrame> zsK0Frames,
     required List<LevelBundle> levels,
+    int? windowStart,
+    int? windowEnd,
   }) {
     void paintFrame(ZSFrame f, int kn) {
-      for (var x = f.x1; x <= f.x2; x++) {
+      final lo = windowStart != null && f.x1 < windowStart ? windowStart : f.x1;
+      final hi = windowEnd != null && f.x2 > windowEnd ? windowEnd : f.x2;
+      for (var x = lo; x <= hi; x++) {
         if (asOf != null && x > asOf) continue;
         final row = byIdx[x];
         if (row == null) continue;

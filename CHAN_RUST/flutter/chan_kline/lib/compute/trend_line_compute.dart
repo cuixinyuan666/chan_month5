@@ -301,6 +301,8 @@ List<({double? support, double? resistance})> calcTrendLineTrajectorySeries({
   List<BarCrosshairFeature> barFeatures = const [],
   required List<LevelBundle> levels,
   int? asOf,
+  int? windowStart,
+  int? windowEnd,
 }) {
   final n = bars.length;
   final out =
@@ -470,9 +472,12 @@ List<({double? support, double? resistance})> calcTrendLineTrajectorySeries({
     return c != 0 ? c : a.idx.compareTo(b.idx);
   });
 
+  final winLo = windowStart ?? bars.first.idx;
+  final winHi = windowEnd ?? bars.last.idx;
   for (var bi = 0; bi < n; bi++) {
     final x = bars[bi].idx;
     if (x > maxX) break;
+    if (x < winLo || x > winHi) continue;
     final pAct = activeParentSpan(x);
     FxExtendGroup? activeGroup;
     if (pAct != null) {

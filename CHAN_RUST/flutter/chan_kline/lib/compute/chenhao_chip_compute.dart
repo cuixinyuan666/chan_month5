@@ -448,9 +448,18 @@ class ChenhaoSeriesCache {
 
   static int _ident = 0;
   static int _firstMs = 0;
+  static double _firstOpen = 0;
+  static double _firstHigh = 0;
+  static double _firstLow = 0;
+  static double _firstVol = 0;
   static int _built = 0;
+  static int _lastIdx = -1;
   static int _lastMs = 0;
+  static double _lastOpen = 0;
+  static double _lastHigh = 0;
+  static double _lastLow = 0;
   static double _lastClose = 0;
+  static double _lastVol = 0;
   static _ChenhaoEngine? _engine;
   static Map<int, ChenhaoSnap> _snaps = {};
   /// 当前引擎所用档数；设置变更时与目标不符即重建。
@@ -459,9 +468,18 @@ class ChenhaoSeriesCache {
   static void clear() {
     _ident = 0;
     _firstMs = 0;
+    _firstOpen = 0;
+    _firstHigh = 0;
+    _firstLow = 0;
+    _firstVol = 0;
     _built = 0;
+    _lastIdx = -1;
     _lastMs = 0;
+    _lastOpen = 0;
+    _lastHigh = 0;
+    _lastLow = 0;
     _lastClose = 0;
+    _lastVol = 0;
     _engine = null;
     _snaps = {};
     _bins = ChenhaoChip.maxBins;
@@ -474,19 +492,32 @@ class ChenhaoSeriesCache {
     if (_engine != null && wantBins != _bins) clear();
     final ident = identityHashCode(bars);
     final first = bars.first;
-    final canExtend = _engine != null &&
-        ident == _ident &&
+    final canExtend =
+        _engine != null &&
         first.timeMs == _firstMs &&
+        first.open == _firstOpen &&
+        first.high == _firstHigh &&
+        first.low == _firstLow &&
+        first.volume == _firstVol &&
         _built > 0 &&
         _built <= bars.length &&
+        bars[_built - 1].idx == _lastIdx &&
         bars[_built - 1].timeMs == _lastMs &&
-        bars[_built - 1].close == _lastClose;
+        bars[_built - 1].open == _lastOpen &&
+        bars[_built - 1].high == _lastHigh &&
+        bars[_built - 1].low == _lastLow &&
+        bars[_built - 1].close == _lastClose &&
+        bars[_built - 1].volume == _lastVol;
     if (!canExtend) {
       _engine = _ChenhaoEngine(bins: wantBins);
       _bins = wantBins;
       _snaps = {};
       _ident = ident;
       _firstMs = first.timeMs;
+      _firstOpen = first.open;
+      _firstHigh = first.high;
+      _firstLow = first.low;
+      _firstVol = first.volume;
       _built = 0;
     }
     final engine = _engine!;
@@ -495,8 +526,13 @@ class ChenhaoSeriesCache {
       engine.push(bar);
       _snaps[bar.idx] = engine.snapshot();
       _built = i + 1;
+      _lastIdx = bar.idx;
       _lastMs = bar.timeMs;
+      _lastOpen = bar.open;
+      _lastHigh = bar.high;
+      _lastLow = bar.low;
       _lastClose = bar.close;
+      _lastVol = bar.volume;
     }
     return ChenhaoSeries(Map<int, ChenhaoSnap>.from(_snaps));
   }
@@ -530,10 +566,14 @@ void writeChenhaoFeatures({
   required List<KlineBar> bars,
   required Map<int, Map<String, dynamic>> byIdx,
   int? asOf,
+  int? windowStart,
+  int? windowEnd,
 }) {
   if (bars.isEmpty) return;
   final series = ChenhaoSeriesCache.of(bars);
   for (final bar in bars) {
+    if (windowStart != null && bar.idx < windowStart) continue;
+    if (windowEnd != null && bar.idx > windowEnd) continue;
     if (asOf != null && bar.idx > asOf) continue;
     final row = byIdx[bar.idx];
     if (row == null) continue;

@@ -430,6 +430,8 @@ List<TripleTrajectoryPoint?> calcTripleTrajectorySeries({
   List<K0ConfirmSignal> k0Confirms = const [],
   List<LevelBundle> levels = const [],
   int? asOf,
+  int? windowStart,
+  int? windowEnd,
 }) {
   if (bars.isEmpty) return const [];
   final allPoles = collectLevelFxPoles(
@@ -514,7 +516,32 @@ List<TripleTrajectoryPoint?> calcTripleTrajectorySeries({
     return bestIdx;
   }
 
-  for (var i = 0; i < bars.length; i++) {
+  // 窗口化：直接把状态推进到窗口首根（poleEnd 计数 + 已扫窗组），再只算窗口内每柱
+  var startIdx = 0;
+  var endIdx = bars.length - 1;
+  if (windowStart != null || windowEnd != null) {
+    final lo = windowStart ?? bars.first.idx;
+    final hi = windowEnd ?? bars.last.idx;
+    while (startIdx < bars.length && bars[startIdx].idx < lo) {
+      startIdx++;
+    }
+    endIdx = startIdx - 1;
+    while (endIdx + 1 < bars.length && bars[endIdx + 1].idx <= hi) {
+      endIdx++;
+    }
+    if (startIdx >= bars.length || startIdx > endIdx) return out;
+    final xStart = bars[startIdx].idx;
+    while (poleEnd < allPoles.length && allPoles[poleEnd].confirmX <= xStart) {
+      poleEnd++;
+    }
+    while (scannedWindows + 3 <= poleEnd) {
+      appendWindow(scannedWindows);
+      scannedWindows++;
+    }
+    prevBarIdx = xStart;
+  }
+
+  for (var i = startIdx; i <= endIdx; i++) {
     final x = bars[i].idx;
     if (asOf != null && x > asOf) continue;
     if (prevBarIdx != null && x < prevBarIdx) {
@@ -550,6 +577,8 @@ List<({FxExtendGroup? group, int groupId})> _calcFxSlidingSelectionSeries({
   required List<FxExtendRay> Function(List<FxPole>) buildRays,
   required bool assignWindowTag,
   int? asOf,
+  int? windowStart,
+  int? windowEnd,
 }) {
   final out = List<({FxExtendGroup? group, int groupId})>.filled(
     bars.length,
@@ -627,7 +656,31 @@ List<({FxExtendGroup? group, int groupId})> _calcFxSlidingSelectionSeries({
     return bestIdx;
   }
 
-  for (var i = 0; i < bars.length; i++) {
+  var startIdx = 0;
+  var endIdx = bars.length - 1;
+  if (windowStart != null || windowEnd != null) {
+    final lo = windowStart ?? bars.first.idx;
+    final hi = windowEnd ?? bars.last.idx;
+    while (startIdx < bars.length && bars[startIdx].idx < lo) {
+      startIdx++;
+    }
+    endIdx = startIdx - 1;
+    while (endIdx + 1 < bars.length && bars[endIdx + 1].idx <= hi) {
+      endIdx++;
+    }
+    if (startIdx >= bars.length || startIdx > endIdx) return out;
+    final xStart = bars[startIdx].idx;
+    while (poleEnd < allPoles.length && allPoles[poleEnd].confirmX <= xStart) {
+      poleEnd++;
+    }
+    while (scannedWindows + windowSize <= poleEnd) {
+      appendWindow(scannedWindows);
+      scannedWindows++;
+    }
+    prevBarIdx = xStart;
+  }
+
+  for (var i = startIdx; i <= endIdx; i++) {
     final x = bars[i].idx;
     if (asOf != null && x > asOf) continue;
     if (prevBarIdx != null && x < prevBarIdx) {
@@ -669,6 +722,8 @@ List<QuadTrajectoryPoint?> calcQuadPairTrajectorySeries({
   List<K0ConfirmSignal> k0Confirms = const [],
   List<LevelBundle> levels = const [],
   int? asOf,
+  int? windowStart,
+  int? windowEnd,
 }) {
   if (bars.isEmpty) return const [];
   final allPoles = collectLevelFxPoles(
@@ -687,11 +742,16 @@ List<QuadTrajectoryPoint?> calcQuadPairTrajectorySeries({
     buildRays: calcQuadPairRays,
     assignWindowTag: true,
     asOf: asOf,
+    windowStart: windowStart,
+    windowEnd: windowEnd,
   );
   for (var i = 0; i < bars.length; i++) {
+    final x = bars[i].idx;
+    if (windowStart != null && x < windowStart) continue;
+    if (windowEnd != null && x > windowEnd) continue;
+    if (asOf != null && x > asOf) continue;
     final g = picked[i].group;
     if (g == null) continue;
-    final x = bars[i].idx;
     if (x < g.poleMinX) continue;
     double? top;
     double? bottom;
@@ -724,6 +784,8 @@ List<SlotTrajectoryPoint?> calcChordTranslatedTrajectorySeries({
   List<K0ConfirmSignal> k0Confirms = const [],
   List<LevelBundle> levels = const [],
   int? asOf,
+  int? windowStart,
+  int? windowEnd,
 }) {
   if (bars.isEmpty) return const [];
   final allPoles = collectLevelFxPoles(
@@ -745,11 +807,16 @@ List<SlotTrajectoryPoint?> calcChordTranslatedTrajectorySeries({
     },
     assignWindowTag: true,
     asOf: asOf,
+    windowStart: windowStart,
+    windowEnd: windowEnd,
   );
   for (var i = 0; i < bars.length; i++) {
+    final x = bars[i].idx;
+    if (windowStart != null && x < windowStart) continue;
+    if (windowEnd != null && x > windowEnd) continue;
+    if (asOf != null && x > asOf) continue;
     final g = picked[i].group;
     if (g == null) continue;
-    final x = bars[i].idx;
     if (x < g.poleMinX || g.rays.isEmpty) continue;
     out[i] = SlotTrajectoryPoint(
       price: rayPriceAt(g.rays.first, x),

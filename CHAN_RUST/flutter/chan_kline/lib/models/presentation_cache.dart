@@ -220,6 +220,8 @@ class PresentationCache {
     DivergenceFreezeStore? diverFreezeStore,
     int maxBsClass = 9,
     DisplayTrackComputer? displayTrack,
+    int? lookupWindowStart,
+    int? lookupWindowEnd,
   }) {
     if (bars.isEmpty) {
       lookupEngine.reset();
@@ -258,6 +260,8 @@ class PresentationCache {
         diverFreezeStore: diverFreezeStore,
         maxBsClass: maxBsClass,
         displayTrack: displayTrack,
+        windowStart: lookupWindowStart,
+        windowEnd: lookupWindowEnd,
       );
       return;
     }
@@ -284,6 +288,12 @@ class PresentationCache {
       mathFreezeStore: mathFreezeStore,
       diverFreezeStore: diverFreezeStore,
       maxBsClass: maxBsClass,
+      displayTrack: displayTrack,
     );
+  }
+
+  /// 全历史消费者（计优/回测/寻优/ML）调用前补齐 lookup 全表。
+  void ensureFullLookup() {
+    lookupEngine.ensureFull();
   }
 }

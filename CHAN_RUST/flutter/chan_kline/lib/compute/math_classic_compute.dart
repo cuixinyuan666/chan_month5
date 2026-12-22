@@ -276,6 +276,8 @@ RegressionChannelK0Series computeRegressionChannelForLevel({
   List<KnOhlcSample>? samples,
   List<KlineCombineFrame> displayFrames = const [],
   List<K1Bar> poleUnits = const [],
+  int? windowStart,
+  int? windowEnd,
 }) {
   final len = bars.length;
   final mid = List<double?>.filled(len, null);
@@ -350,8 +352,10 @@ RegressionChannelK0Series computeRegressionChannelForLevel({
   final theta = math.sqrt(resVar / m); // 残差总体标准差（除 m，与布林同口径）
   final t = theta == 0 ? 1e-7 : theta;
 
-  // ④ 从基准起点一路平行外推到 asOf 截断
-  for (var i = x1; i <= asOfEff && i < len; i++) {
+  // ④ 从基准起点一路平行外推到 asOf 截断（窗口化时只填窗口范围，前面由线性公式直接可取）
+  final fillFrom = windowStart != null && windowStart > x1 ? windowStart : x1;
+  final fillTo = windowEnd != null && windowEnd < asOfEff ? windowEnd : asOfEff;
+  for (var i = fillFrom; i <= fillTo && i < len; i++) {
     final fitMid = aInter + bSlope * i;
     mid[i] = fitMid;
     up[i] = fitMid + k * t;
@@ -402,6 +406,8 @@ RegressionChannelHistory computeRegressionChannelHistoryFast({
   List<BarCrosshairFeature> barFeatures = const [],
   bool truncationCheck = true,
   PreFirstFractalMode preFirstFractalMode = PreFirstFractalMode.defaultMode,
+  int? windowStart,
+  int? windowEnd,
 }) {
   final n = bars.length;
   final mid = List<double?>.filled(n, null);
@@ -589,7 +595,21 @@ RegressionChannelHistory computeRegressionChannelHistoryFast({
     hasFit = true;
   }
 
-  for (var x = 0; x < n; x++) {
+  var xFrom = 0;
+  var xTo = n - 1;
+  if (windowStart != null || windowEnd != null) {
+    xFrom = (windowStart ?? 0).clamp(0, n - 1);
+    xTo = (windowEnd ?? (n - 1)).clamp(0, n - 1);
+    if (xFrom > xTo) {
+      return RegressionChannelHistory(mid: mid, up: up, down: down, span: span);
+    }
+    // 窗口化：把段状态推进到窗口起点，等价于从 0..xFrom-1 走完后进入 xFrom 的状态
+    while (ptr < segs.length && segs[ptr].confirmX <= xFrom) {
+      take(segs[ptr].a, segs[ptr].b);
+      ptr++;
+    }
+  }
+  for (var x = xFrom; x <= xTo; x++) {
     while (ptr < segs.length && segs[ptr].confirmX <= x) {
       take(segs[ptr].a, segs[ptr].b);
       ptr++;

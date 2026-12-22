@@ -2811,6 +2811,7 @@ class _KlineHomePageState extends State<KlineHomePage>
         (await IndicatorSearchSettingsStore.resultsFile()).path;
     final logPath = (await IndicatorSearchSettingsStore.logFile()).path;
     if (!mounted) throw AgentApiError('主界面未就绪');
+    _ensureFullLookupForAnalysis();
     final task = _newAgentTask('search');
     final job = IndicatorSearchJob(IndicatorSearchJobParams(
       code: curCode,
@@ -3605,13 +3606,25 @@ class _KlineHomePageState extends State<KlineHomePage>
   }
 
   /// 把当前步 History + Math 冻仓打进增量 Lookup（Painter 只消费这份）。
+  /// 启动/换股只先建最近窗口，其余历史格由十字线/平移按需补建。
   void _syncPresentationLookup(
     List<KlineBar> bars,
     KlineCombineBundle bundle, {
     DisplayTrackComputer? displayTrack,
+    int? lookupWindowStart,
+    int? lookupWindowEnd,
   }) {
     final sess = _pipelineSession;
     if (sess == null || !sess.isAlive) return;
+    const lookupInitialWindow = 512;
+    final lastIdx = bars.isEmpty ? -1 : bars.last.idx;
+    final autoStart = lastIdx < 0
+        ? null
+        : (lastIdx - lookupInitialWindow + 1 < 0
+              ? 0
+              : lastIdx - lookupInitialWindow + 1);
+    final winStart = lookupWindowStart ?? autoStart;
+    final winEnd = lookupWindowEnd ?? (lastIdx < 0 ? null : lastIdx);
     final maxKn = chartMaxKn(levels: bundle.levels, k0Lines: bundle.k0Lines);
     final _subSet = buildSubIndicatorCatalog(
       maxKn,
@@ -3642,7 +3655,18 @@ class _KlineHomePageState extends State<KlineHomePage>
       diverFreezeStore: _stepFreeze.diverFreezeStore,
       maxBsClass: _maxBsClass,
       displayTrack: displayTrack,
+      lookupWindowStart: winStart,
+      lookupWindowEnd: winEnd,
     );
+  }
+
+  /// 计优/回测/寻优/ML 需要全历史行：调用前先补齐 lookup 全表（启动默认只建窗口）。
+  void _ensureFullLookupForAnalysis() {
+    final sess = _pipelineSession;
+    if (sess == null || !sess.isAlive) return;
+    if (!sess.cache.lookupEngine.isEmpty && !sess.cache.lookupEngine.isFull) {
+      sess.cache.ensureFullLookup();
+    }
   }
 
   /// 切换股票时对齐各自默认加载区间。
@@ -6897,6 +6921,7 @@ class _KlineHomePageState extends State<KlineHomePage>
       Navigator.pop(context);
       _settingsSheetSetState = null;
     }
+    _ensureFullLookupForAnalysis();
     setState(() => _indicatorSearchRunning = true);
     _msgHistory.append(
       restore != null
@@ -6972,6 +6997,7 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
       _showSnack('计优需要全部指标先跑完：请先步进到区间最后一根 K（可一键跳末）');
       return;
     }
+    _ensureFullLookupForAnalysis();
     final lookup = _pipelineSession?.cache.lookup;
     if (lookup == null || lookup.byIdx.isEmpty) {
       _showSnack('主图冻结账为空：请先步进 K 线再点计优');
@@ -7027,6 +7053,7 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
       _showSnack('请先选择股票');
       return;
     }
+    _ensureFullLookupForAnalysis();
     await showDialog<void>(
       context: context,
       barrierDismissible: true,
@@ -7098,6 +7125,7 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
       maxKn: snap.maxKn,
       resultsFilePath: snap.resultsFilePath,
     );
+    if (matches) _ensureFullLookupForAnalysis();
     await showDialog<void>(
       context: context,
       // 点遮罩＝关闭；恢复态不扫描，同 PopScope 允许 pop
@@ -7178,6 +7206,7 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
       _showSnack('请先退出机器学习');
       return;
     }
+    _ensureFullLookupForAnalysis();
     if (closeSettingsSheet && Navigator.canPop(context)) {
       Navigator.pop(context);
       _settingsSheetSetState = null;
@@ -7664,6 +7693,7 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
       _showSnack('请先加载 K 线并走到至少一根');
       return;
     }
+    _ensureFullLookupForAnalysis();
     final maxKn = chartMaxKn(levels: _levels, k0Lines: _k0Lines);
     final run = _computeStrategyBacktest(cfg);
     final scope = run.sourceRange;
@@ -8315,6 +8345,7 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
   }) {
     final sess = _pipelineSession;
     if (sess != null && sess.isAlive && !sess.cache.lookupEngine.isEmpty) {
+      if (!sess.cache.lookupEngine.isFull) sess.cache.ensureFullLookup();
       return sess.cache.lookup;
     }
     if (bars.isEmpty) return BarFeatureLookup.empty();

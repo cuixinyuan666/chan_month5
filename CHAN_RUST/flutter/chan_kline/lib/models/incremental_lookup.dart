@@ -1,4 +1,5 @@
 import '../compute/adjacent_ratio_compute.dart';
+import '../compute/chenhao_chip_compute.dart';
 import '../compute/class_n_bs_compute.dart';
 import '../compute/demark_compute.dart';
 import '../compute/display_track_compute.dart';
@@ -44,6 +45,16 @@ class IncrementalBarFeatureLookup {
   int totalLevels = 0;
   int maxBsClass = 9;
   int _gen = 0;
+
+  /// 窗口化种子：只建 [windowStart, windowEnd] 的行；其它位置按块调用 [_seed]
+  /// 延迟补建。`_fullRows=true` 表示整表已在 byIdx 中。
+  _LookupSeed? _seed;
+  bool _fullRows = true;
+  int _minBarIdx = 0;
+  int _maxBarIdx = -1;
+  static const int _windowBlock = 256;
+
+  bool get isFull => _fullRows;
 
   final Set<String> _sureZs = {};
   final Map<String, ({int x1, int x2, int kn})> _unsureZs = {};
@@ -145,6 +156,9 @@ class IncrementalBarFeatureLookup {
     _k0SellTick.clear();
     _k0GrayTick.clear();
     _regressSpan.clear();
+    _seed = null;
+    _fullRows = true;
+    _maxBarIdx = -1;
     _gen++;
   }
 
@@ -159,6 +173,35 @@ class IncrementalBarFeatureLookup {
       knZsAfterKn: knZsAfterKn,
       maxBsClass: maxBsClass,
     );
+  }
+
+  /// 确保 [idx] 这一行已在 byIdx（窗口化种子下按 256 根块延迟补建）。
+  bool ensureRow(int idx) {
+    if (byIdx.containsKey(idx)) return true;
+    if (_fullRows || _seed == null) return false;
+    if (idx < _minBarIdx || idx > _maxBarIdx) return false;
+    final blockStart =
+        _minBarIdx + ((idx - _minBarIdx) ~/ _windowBlock) * _windowBlock;
+    var blockEnd = blockStart + _windowBlock - 1;
+    if (blockEnd > _maxBarIdx) blockEnd = _maxBarIdx;
+    final rows = _seed!.build(blockStart, blockEnd).byIdx;
+    byIdx.addAll({for (final e in rows.entries) e.key: e.value});
+    return byIdx.containsKey(idx);
+  }
+
+  /// 全量补齐（计优/回测/寻优/ML 等全历史消费者用）。
+  void ensureFull() {
+    if (_fullRows) return;
+    final seed = _seed;
+    if (seed == null) {
+      _fullRows = true;
+      return;
+    }
+    final rows = seed.build(null, null).byIdx;
+    byIdx
+      ..clear()
+      ..addAll({for (final e in rows.entries) e.key: e.value});
+    _fullRows = true;
   }
 
   /// 首包/回退：一次性 Full build 种仓（N=1 或 snapshot 回填）。
@@ -184,18 +227,17 @@ class IncrementalBarFeatureLookup {
     DivergenceFreezeStore? diverFreezeStore,
     int maxBsClass = 9,
     DisplayTrackComputer? displayTrack,
+    int? windowStart,
+    int? windowEnd,
   }) {
     _truncationCheck = truncationCheck;
     final pf = _pfOf(bundle);
-    final full = BarFeatureLookup.build(
+    final seed = _LookupSeed(
       bars: bars,
-      combineFrames: pf.k0,
-      k0Confirms: bundle.k0Confirms,
-      barFeatures: bundle.barFeatures,
-      k0Lines: bundle.k0Lines,
-      k1Analysis: bundle.k1Analysis,
+      bundle: bundle,
+      k0: pf.k0,
       levels: pf.levels,
-      k1CombineFrames: pf.k1,
+      k1: pf.k1,
       buy1HistoryByKn: buy1HistoryByKn,
       sell1HistoryByKn: sell1HistoryByKn,
       buy2HistoryByKn: buy2HistoryByKn,
@@ -205,25 +247,26 @@ class IncrementalBarFeatureLookup {
       adjacentRatioHistoryByKn: adjacentRatioHistoryByKn,
       stepRhythmHistoryByKn: stepRhythmHistoryByKn,
       lineSlopeHistoryByKn: lineSlopeHistoryByKn,
-      buy1K0Frames: bundle.buy1K0Frames,
-      sell1K0Frames: bundle.sell1K0Frames,
-      buy2K0Frames: bundle.buy2K0Frames,
-      sell2K0Frames: bundle.sell2K0Frames,
-      buyNK0Frames: bundle.buyNK0Frames,
-      sellNK0Frames: bundle.sellNK0Frames,
-      subIndicators: subIndicators,
-      truncationCheck: truncationCheck,
       judgmentHistoryByKn: judgmentHistoryByKn,
       zsJudgmentHistoryByKn: zsJudgmentHistoryByKn,
       zsConfirmHistoryByKn: zsConfirmHistoryByKn,
-      asOf: bars.isEmpty ? null : bars.last.idx,
+      subIndicators: subIndicators,
+      truncationCheck: truncationCheck,
       mathIndicatorConfig: mathIndicatorConfig,
       mathFreezeStore: mathFreezeStore,
       diverFreezeStore: diverFreezeStore,
-      zsK0Frames: bundle.zsK0Frames,
       maxBsClass: maxBsClass,
-      displayTrackOverride: displayTrack,
+      displayTrack: displayTrack,
     );
+    final windowed = windowStart != null || windowEnd != null;
+    final full = seed.build(
+      windowed ? windowStart : null,
+      windowed ? windowEnd : null,
+    );
+    _seed = windowed ? seed : null;
+    _fullRows = !windowed;
+    _minBarIdx = bars.isEmpty ? 0 : bars.first.idx;
+    _maxBarIdx = bars.isEmpty ? -1 : bars.last.idx;
     byIdx
       ..clear()
       ..addAll({for (final e in full.byIdx.entries) e.key: e.value});
@@ -280,6 +323,7 @@ class IncrementalBarFeatureLookup {
     MathSeriesFreezeStore? mathFreezeStore,
     DivergenceFreezeStore? diverFreezeStore,
     int maxBsClass = 9,
+    DisplayTrackComputer? displayTrack,
   }) {
     if (bars.isEmpty) return;
     _truncationCheck = truncationCheck;
@@ -307,6 +351,7 @@ class IncrementalBarFeatureLookup {
         mathFreezeStore: mathFreezeStore,
         diverFreezeStore: diverFreezeStore,
         maxBsClass: maxBsClass,
+        displayTrack: displayTrack,
       );
       return;
     }
@@ -452,6 +497,39 @@ class IncrementalBarFeatureLookup {
       diverFreezeStore: diverFreezeStore,
     );
     _step = x;
+    if (!_fullRows) {
+      final pf2 = _pfOf(bundle);
+      _seed = _LookupSeed(
+        bars: bars,
+        bundle: bundle,
+        k0: pf2.k0,
+        levels: pf2.levels,
+        k1: pf2.k1,
+        buy1HistoryByKn: buy1HistoryByKn,
+        sell1HistoryByKn: sell1HistoryByKn,
+        buy2HistoryByKn: buy2HistoryByKn,
+        sell2HistoryByKn: sell2HistoryByKn,
+        buyNHistoryByKn: buyNHistoryByKn,
+        sellNHistoryByKn: sellNHistoryByKn,
+        adjacentRatioHistoryByKn: adjacentRatioHistoryByKn,
+        stepRhythmHistoryByKn: stepRhythmHistoryByKn,
+        lineSlopeHistoryByKn: lineSlopeHistoryByKn,
+        judgmentHistoryByKn: judgmentHistoryByKn,
+        zsJudgmentHistoryByKn: zsJudgmentHistoryByKn,
+        zsConfirmHistoryByKn: zsConfirmHistoryByKn,
+        subIndicators: subIndicators,
+        truncationCheck: truncationCheck,
+        mathIndicatorConfig: mathIndicatorConfig,
+        mathFreezeStore: mathFreezeStore,
+        diverFreezeStore: diverFreezeStore,
+        maxBsClass: maxBsClass,
+        displayTrack: displayTrack,
+      );
+      if (bars.isNotEmpty) {
+        _minBarIdx = bars.first.idx;
+        _maxBarIdx = bars.last.idx;
+      }
+    }
     _gen++;
   }
 
@@ -475,6 +553,8 @@ class IncrementalBarFeatureLookup {
     Map<int, List<CrosshairTooltipRow>> knZsAfterKn = const {},
   }) {
     final view = <int, Map<String, dynamic>>{};
+    // 窗口化：历史十字线落到尚未建表的块时，先补建该块（256 根），保证 tooltip 有值。
+    if (!byIdx.containsKey(asOf)) ensureRow(asOf);
     for (final e in byIdx.entries) {
       if (e.key > asOf) continue;
       view[e.key] = e.value;
@@ -611,7 +691,8 @@ class IncrementalBarFeatureLookup {
         if (b.high > rangeHigh) rangeHigh = b.high;
         if (b.low < rangeLow) rangeLow = b.low;
       }
-      final row = byIdx.putIfAbsent(xi, () => {'idx': xi, 'sub': <String, dynamic>{}});
+      final row = byIdx[xi];
+      if (row == null) continue;
       row['combine'] = {
         'x1': f.x1,
         'x2': f.x2,
@@ -637,14 +718,16 @@ class IncrementalBarFeatureLookup {
       if (lv.level < 1 || lv.combineFrames.isEmpty) continue;
       final f = lv.combineFrames.last;
       for (var xi = f.x1; xi <= f.x2 && xi <= x; xi++) {
-        final row = byIdx.putIfAbsent(xi, () => {'idx': xi, 'sub': <String, dynamic>{}});
+        final row = byIdx[xi];
+        if (row == null) continue;
         row['combine_box_${lv.level}'] = {'high': f.high, 'low': f.low};
       }
     }
     if (k1.isNotEmpty) {
       final f = k1.last;
       for (var xi = f.x1; xi <= f.x2 && xi <= x; xi++) {
-        final row = byIdx.putIfAbsent(xi, () => {'idx': xi, 'sub': <String, dynamic>{}});
+        final row = byIdx[xi];
+        if (row == null) continue;
         row['combine_box_1'] = {'high': f.high, 'low': f.low};
       }
     }
@@ -1447,6 +1530,15 @@ class IncrementalBarFeatureLookup {
     bool truncationCheck = true,
   }) {
     if (bars.isEmpty) return;
+    final dest = into ?? byIdx;
+    // 陈浩筹码序列：只写当步 x（序列缓存按前缀增量推进，不重算全历史）。
+    writeChenhaoFeatures(
+      bars: bars,
+      byIdx: dest,
+      asOf: asOf,
+      windowStart: onlyX ?? asOf,
+      windowEnd: onlyX ?? asOf,
+    );
     if (bundle.k0Confirms.isEmpty &&
         bundle.levels.isEmpty &&
         bundle.zsK0Frames.isEmpty) {
@@ -1469,7 +1561,6 @@ class IncrementalBarFeatureLookup {
       preFirstFractalMode: _preFirstFractalMode,
       truncationCheck: truncationCheck,
     );
-    final dest = into ?? byIdx;
     void atBar(int x, void Function(Map<String, dynamic> sub) fn) {
       final row = dest.putIfAbsent(x, () => {'idx': x});
       fn(row.putIfAbsent('sub', () => <String, dynamic>{})
@@ -1837,5 +1928,103 @@ class IncrementalBarFeatureLookup {
         _writtenHist.add('sn|${e.key}|${p.cls}|${p.segIdx}|${p.label}|${p.x}');
       }
     }
+  }
+}
+
+/// 窗口化种子构建器：持有种子所需全部输入，按任意 [windowStart, windowEnd]
+/// 调 [BarFeatureLookup.build] 产出该范围的行，供启动窗口与后续按块补建共用。
+class _LookupSeed {
+  final List<KlineBar> bars;
+  final KlineCombineBundle bundle;
+  final List<KlineCombineFrame> k0;
+  final List<LevelBundle> levels;
+  final List<KlineCombineFrame> k1;
+  final Map<int, List<Buy1Frame>> buy1HistoryByKn;
+  final Map<int, List<Sell1Frame>> sell1HistoryByKn;
+  final Map<int, List<Buy2Frame>> buy2HistoryByKn;
+  final Map<int, List<Sell2Frame>> sell2HistoryByKn;
+  final Map<int, List<BuyNFrame>> buyNHistoryByKn;
+  final Map<int, List<SellNFrame>> sellNHistoryByKn;
+  final Map<int, List<AdjacentRatioPoint>> adjacentRatioHistoryByKn;
+  final Map<int, List<StepRhythmLinePoint>> stepRhythmHistoryByKn;
+  final Map<int, List<LineSlopePoint>> lineSlopeHistoryByKn;
+  final Map<int, List<FractalJudgmentEvent>> judgmentHistoryByKn;
+  final Map<int, List<ZsSignalEvent>> zsJudgmentHistoryByKn;
+  final Map<int, List<ZsSignalEvent>> zsConfirmHistoryByKn;
+  final Set<SubChartIndicator> subIndicators;
+  final bool truncationCheck;
+  final MathIndicatorConfig mathIndicatorConfig;
+  final MathSeriesFreezeStore? mathFreezeStore;
+  final DivergenceFreezeStore? diverFreezeStore;
+  final int maxBsClass;
+  final DisplayTrackComputer? displayTrack;
+
+  _LookupSeed({
+    required this.bars,
+    required this.bundle,
+    required this.k0,
+    required this.levels,
+    required this.k1,
+    required this.buy1HistoryByKn,
+    required this.sell1HistoryByKn,
+    required this.buy2HistoryByKn,
+    required this.sell2HistoryByKn,
+    required this.buyNHistoryByKn,
+    required this.sellNHistoryByKn,
+    required this.adjacentRatioHistoryByKn,
+    required this.stepRhythmHistoryByKn,
+    required this.lineSlopeHistoryByKn,
+    required this.judgmentHistoryByKn,
+    required this.zsJudgmentHistoryByKn,
+    required this.zsConfirmHistoryByKn,
+    required this.subIndicators,
+    required this.truncationCheck,
+    required this.mathIndicatorConfig,
+    required this.mathFreezeStore,
+    required this.diverFreezeStore,
+    required this.maxBsClass,
+    required this.displayTrack,
+  });
+
+  BarFeatureLookup build(int? windowStart, int? windowEnd) {
+    return BarFeatureLookup.build(
+      bars: bars,
+      combineFrames: k0,
+      k0Confirms: bundle.k0Confirms,
+      barFeatures: bundle.barFeatures,
+      k0Lines: bundle.k0Lines,
+      k1Analysis: bundle.k1Analysis,
+      levels: levels,
+      k1CombineFrames: k1,
+      buy1HistoryByKn: buy1HistoryByKn,
+      sell1HistoryByKn: sell1HistoryByKn,
+      buy2HistoryByKn: buy2HistoryByKn,
+      sell2HistoryByKn: sell2HistoryByKn,
+      buyNHistoryByKn: buyNHistoryByKn,
+      sellNHistoryByKn: sellNHistoryByKn,
+      adjacentRatioHistoryByKn: adjacentRatioHistoryByKn,
+      stepRhythmHistoryByKn: stepRhythmHistoryByKn,
+      lineSlopeHistoryByKn: lineSlopeHistoryByKn,
+      buy1K0Frames: bundle.buy1K0Frames,
+      sell1K0Frames: bundle.sell1K0Frames,
+      buy2K0Frames: bundle.buy2K0Frames,
+      sell2K0Frames: bundle.sell2K0Frames,
+      buyNK0Frames: bundle.buyNK0Frames,
+      sellNK0Frames: bundle.sellNK0Frames,
+      subIndicators: subIndicators,
+      truncationCheck: truncationCheck,
+      judgmentHistoryByKn: judgmentHistoryByKn,
+      zsJudgmentHistoryByKn: zsJudgmentHistoryByKn,
+      zsConfirmHistoryByKn: zsConfirmHistoryByKn,
+      asOf: bars.isEmpty ? null : bars.last.idx,
+      mathIndicatorConfig: mathIndicatorConfig,
+      mathFreezeStore: mathFreezeStore,
+      diverFreezeStore: diverFreezeStore,
+      zsK0Frames: bundle.zsK0Frames,
+      maxBsClass: maxBsClass,
+      displayTrackOverride: displayTrack,
+      windowStart: windowStart,
+      windowEnd: windowEnd,
+    );
   }
 }
