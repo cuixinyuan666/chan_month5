@@ -13744,29 +13744,39 @@ class _KlineCompositePainter extends CustomPainter {
 
     final plotW = math.max(1.0, w - KlineViewport.padL - KlineViewport.padR);
     final span = math.max(viewport.xSpan, 1e-6);
-    final minuteLike = KlineAxisFormat.isMinuteLike(visible.isNotEmpty ? visible : bars);
-    // tick 周期：X 轴标签到秒（同分钟秒位有递进，分钟切换自然变化）
-    final secondLike = period == 'tick' ||
-        KlineAxisFormat.isSecondLike(visible.isNotEmpty ? visible : bars);
+    final axisBars = visible.isNotEmpty ? visible : bars;
     final i0 = viewport.viewXMin.floor().clamp(0, bars.length - 1);
-    final sample = KlineAxisFormat.xLabel(bars[i0].timeText,
-        minuteLike: minuteLike, secondLike: secondLike);
+    // 刻度间隔按首个完整标签估算，避免按缩写后的短标签排得过密。
+    final sample = KlineAxisFormat.xAxisLabels(
+      [bars[i0].timeText],
+      period: period,
+      bars: axisBars,
+    ).first;
     final interval = KlineAxisFormat.xTickInterval(plotW, span, sample);
 
     final startX = ((viewport.viewXMin / interval).ceil() * interval).toInt();
     final endX = viewport.viewXMax.ceil().clamp(0, bars.length - 1);
+    final tickIndices = <int>[];
+    for (var xi = startX; xi <= endX; xi += interval) {
+      if (xi < 0 || xi >= bars.length) continue;
+      tickIndices.add(xi);
+    }
+    final tickLabels = KlineAxisFormat.xAxisLabels(
+      [for (final xi in tickIndices) bars[xi].timeText],
+      period: period,
+      bars: axisBars,
+    );
     final tickPaint = Paint()
       ..color = AppPalette.border
       ..strokeWidth = 1;
     final labelStyle = TextStyle(color: AppPalette.textSecondary, fontSize: 9);
 
-    for (var xi = startX; xi <= endX; xi += interval) {
-      if (xi < 0 || xi >= bars.length) continue;
+    for (var ti = 0; ti < tickIndices.length; ti++) {
+      final xi = tickIndices[ti];
       final cx = viewport.barCenterX(xi, w);
       canvas.drawLine(Offset(cx, axisTop), Offset(cx, axisTop + 4), tickPaint);
 
-      final label = KlineAxisFormat.xLabel(bars[xi].timeText,
-          minuteLike: minuteLike, secondLike: secondLike);
+      final label = tickLabels[ti];
       final tp = TextPainter(
         text: TextSpan(text: label, style: labelStyle),
         textDirection: TextDirection.ltr,
