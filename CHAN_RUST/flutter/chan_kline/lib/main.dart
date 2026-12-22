@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -11,6 +12,7 @@ import 'package:flutter/services.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'bridge/chan_bridge.dart';
+import 'bridge/as_of_worker.dart';
 import 'data/mobile_data_root.dart';
 import 'data/telegram_data_source.dart';
 import 'data/telegram_tick_source.dart';
@@ -472,6 +474,16 @@ class _KlineHomePageState extends State<KlineHomePage>
   String? _asOfPipelineCode;
   String? _asOfPipelinePeriod;
   final AsOfBundleCache _asOfBundleCache = AsOfBundleCache(capacity: 32);
+  /// 历史十字 asOf 后台计算 isolate：重放不占主线程，连续拖动只保留最新目标。
+  AsOfWorkerClient? _asOfWorker;
+  bool _asOfWorkerStarting = false;
+  bool _asOfWorkerFailed = false;
+  bool _asOfWorkerBusy = false;
+  bool _asOfSlimFeaturesOk = false;
+  int _asOfWorkerToken = 0;
+  int _asOfWorkerEpoch = 0;
+  int _asOfWantedAsOf = -1;
+  int _asOfRenderRevision = 0;
   /// 工作区全屏前的窗口矩形（还原用）
   Rect? _preWorkAreaBounds;
   DateTime _beginDate = _standardBeginDate;
@@ -3304,6 +3316,9 @@ class _KlineHomePageState extends State<KlineHomePage>
     _pipelineSessionSourceLength = -1;
     _pipelineSessionCode = null;
     _pipelineSessionPeriod = null;
+    _disposeAsOfWorker();
+    _asOfWorkerFailed = false;
+    _asOfSlimFeaturesOk = false;
     _asOfPipelineSession?.dispose();
     _asOfPipelineSession = null;
     _asOfPipelineSourceBars = null;
@@ -3311,6 +3326,7 @@ class _KlineHomePageState extends State<KlineHomePage>
     _asOfPipelineCode = null;
     _asOfPipelinePeriod = null;
     _asOfBundleCache.clear();
+    _asOfRenderRevision++;
   }
 
   /// 清空会话冻结历史：回首 K / 从 0 重跑走完前必须清，避免重复 merge 崩溃。
@@ -3400,6 +3416,7 @@ class _KlineHomePageState extends State<KlineHomePage>
         primary.earlyDynamicUnit == _earlyDynamicUnit &&
         primary.preFirstHighHigh == preFirstHighHigh &&
         primary.len == sourceBars.length) {
+      _asOfWantedAsOf = -1;
       return primary.cachedBundle;
     }
     if (_asOfPipelineSession == null ||
@@ -3411,13 +3428,44 @@ class _KlineHomePageState extends State<KlineHomePage>
         _asOfPipelineSession!.truncationCheck != _truncationCheck ||
         _asOfPipelineSession!.earlyDynamicUnit != _earlyDynamicUnit ||
         _asOfPipelineSession!.preFirstHighHigh != preFirstHighHigh) {
+      _disposeAsOfWorker();
+      _asOfWorkerFailed = false;
       _asOfPipelineSession?.dispose();
+      _asOfSlimFeaturesOk = false;
+      final primaryForSlim = _pipelineSession;
+      final slimFeaturesOk =
+          !kIsWeb &&
+          _dataRoot.isNotEmpty &&
+          (_selectedCode ?? '').isNotEmpty &&
+          _bridge.supportsSlimSnapshot &&
+          primaryForSlim != null &&
+          primaryForSlim.isAlive &&
+          identical(_pipelineSessionSourceBars, sourceBars) &&
+          _pipelineSessionSourceLength == sourceBars.length &&
+          _pipelineSessionCode == _selectedCode &&
+          _pipelineSessionPeriod == _period &&
+          primaryForSlim.truncationCheck == _truncationCheck &&
+          primaryForSlim.earlyDynamicUnit == _earlyDynamicUnit &&
+          primaryForSlim.preFirstHighHigh == preFirstHighHigh &&
+          primaryForSlim.len == sourceBars.length &&
+          primaryForSlim.cachedBundle.barFeatures.length == sourceBars.length;
+      _asOfSlimFeaturesOk = slimFeaturesOk;
       _asOfPipelineSession = ChanPipelineSession.create(
         truncationCheck: _truncationCheck,
         earlyDynamicUnit: _earlyDynamicUnit,
         preFirstHighHigh: preFirstHighHigh,
         cacheStore: _cacheStoreForAsOf(sourceBars),
         datasetLength: sourceBars.length,
+        useSlimSnapshots: slimFeaturesOk,
+        featurePrefixProvider: slimFeaturesOk
+            ? (len) {
+                final p = _pipelineSession;
+                if (p == null || !p.isAlive) return null;
+                final feats = p.cachedBundle.barFeatures;
+                if (feats.length < len) return null;
+                return feats.length == len ? feats : feats.sublist(0, len);
+              }
+            : null,
         bridge: _bridge,
       );
       _asOfPipelineSourceBars = sourceBars;
@@ -3425,12 +3473,135 @@ class _KlineHomePageState extends State<KlineHomePage>
       _asOfPipelineCode = _selectedCode;
       _asOfPipelinePeriod = _period;
       _asOfBundleCache.clear();
+      _asOfRenderRevision++;
     }
+    _asOfWantedAsOf = asOf;
     final cached = _asOfBundleCache.get(asOf);
     if (cached != null) return cached;
+    if (_asOfSlimFeaturesOk && !_asOfWorkerFailed) {
+      if (_asOfWorker == null) {
+        if (!_asOfWorkerStarting) {
+          _startAsOfWorker(sourceBars, preFirstHighHigh);
+        }
+        return null;
+      }
+      if (_asOfWorker!.isReady && !_asOfWorkerBusy) {
+        _sendAsOfWorkerRequest(asOf);
+      }
+      return null;
+    }
     final bundle = _asOfPipelineSession!.bundleAtAsOf(sourceBars, asOf);
     if (bundle != null) _asOfBundleCache.put(asOf, bundle);
     return bundle;
+  }
+
+  bool _asOfAsyncAvailable() {
+    if (kIsWeb || _asOfWorkerFailed) return false;
+    if (_dataRoot.isEmpty || (_selectedCode ?? '').isEmpty) return false;
+    if (!_bridge.supportsSlimSnapshot) return false;
+    final primary = _pipelineSession;
+    if (primary == null || !primary.isAlive) return false;
+    final bars = _allBars;
+    return identical(_pipelineSessionSourceBars, bars) &&
+        _pipelineSessionSourceLength == bars.length &&
+        _pipelineSessionCode == _selectedCode &&
+        _pipelineSessionPeriod == _period &&
+        primary.truncationCheck == _truncationCheck &&
+        primary.earlyDynamicUnit == _earlyDynamicUnit &&
+        primary.preFirstHighHigh ==
+            (_preFirstFractalMode == PreFirstFractalMode.highHigh) &&
+        primary.len == bars.length &&
+        primary.cachedBundle.barFeatures.length == bars.length;
+  }
+
+  void _startAsOfWorker(List<KlineBar> sourceBars, bool preFirstHighHigh) {
+    final primary = _pipelineSession;
+    if (primary == null || !primary.isAlive) return;
+    final features = primary.cachedBundle.barFeatures;
+    if (features.length != sourceBars.length) return;
+    _asOfWorkerStarting = true;
+    final epoch = _asOfWorkerEpoch;
+    final root = _dataRoot;
+    final code = _selectedCode ?? '';
+    final period = _period;
+    final truncation = _truncationCheck;
+    final early = _earlyDynamicUnit;
+    final client = AsOfWorkerClient(onResult: _handleAsOfWorkerResult);
+    client
+        .start(
+          bars: sourceBars,
+          features: features,
+          dataRoot: root,
+          code: code,
+          period: period,
+          truncationCheck: truncation,
+          earlyDynamicUnit: early,
+          preFirstHighHigh: preFirstHighHigh,
+        )
+        .then((_) {
+      if (!mounted || epoch != _asOfWorkerEpoch) {
+        client.dispose();
+        return;
+      }
+      _asOfWorkerStarting = false;
+      _asOfWorker = client;
+      if (_asOfWantedAsOf >= 0 && _asOfWorkerBusy == false) {
+        _sendAsOfWorkerRequest(_asOfWantedAsOf);
+      }
+    }).catchError((Object _) {
+      client.dispose();
+      if (epoch != _asOfWorkerEpoch) return;
+      _asOfWorkerStarting = false;
+      _asOfWorkerFailed = true;
+      _asOfRenderRevision++;
+      if (mounted) setState(() {});
+    });
+  }
+
+  void _sendAsOfWorkerRequest(int asOf) {
+    final client = _asOfWorker;
+    if (client == null || !client.isReady) return;
+    _asOfWorkerBusy = true;
+    final token = ++_asOfWorkerToken;
+    client.request(token, asOf);
+  }
+
+  void _handleAsOfWorkerResult(Map<Object?, Object?> msg) {
+    if (!mounted) return;
+    final token = msg['token'];
+    if (token != _asOfWorkerToken) return;
+    _asOfWorkerBusy = false;
+    final asOf = msg['asOf'] as int?;
+    final error = msg['error'];
+    if (error != null || asOf == null) {
+      _asOfWorkerFailed = true;
+      _disposeAsOfWorker();
+      _asOfWantedAsOf = -1;
+      _asOfRenderRevision++;
+      setState(() {});
+      return;
+    }
+    final bundle = msg['bundle'] as KlineCombineBundle?;
+    if (bundle != null) _asOfBundleCache.put(asOf, bundle);
+    final wanted = _asOfWantedAsOf;
+    if (wanted >= 0 && wanted != asOf && _asOfBundleCache.get(wanted) == null) {
+      _sendAsOfWorkerRequest(wanted);
+      return;
+    }
+    if (wanted == asOf && bundle != null) {
+      _asOfRenderRevision++;
+      setState(() {});
+    }
+  }
+
+  void _disposeAsOfWorker() {
+    _asOfWorkerEpoch++;
+    _asOfWorkerToken++;
+    _asOfWorker?.dispose();
+    _asOfWorker = null;
+    _asOfWorkerStarting = false;
+    _asOfWorkerBusy = false;
+    _asOfWantedAsOf = -1;
   }
 
   /// 把当前步 History + Math 冻仓打进增量 Lookup（Painter 只消费这份）。
@@ -7790,6 +7961,8 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
       lineSlopeHistoryByKn: _stepFreeze.lineSlopeHistoryByKn,
       lookupEngine: _pipelineSession?.cache.lookupEngine,
       sessionAsOfBundle: _bundleForSessionAsOf,
+      sessionAsOfAsync: _asOfAsyncAvailable(),
+      sessionAsOfRevision: _asOfRenderRevision,
       mainIndicators: split ? _splitMainIndicators : _mainIndicators,
       onMainIndicatorsChanged:
           split ? _applySplitMainIndicators : _applyMainIndicators,

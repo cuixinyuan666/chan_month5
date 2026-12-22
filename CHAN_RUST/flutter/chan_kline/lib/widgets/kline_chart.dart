@@ -284,6 +284,8 @@ class KlineChart extends StatefulWidget {
     this.tvRows = const [],
     this.lookupEngine,
     this.sessionAsOfBundle,
+    this.sessionAsOfAsync = false,
+    this.sessionAsOfRevision = 0,
     this.strategySignals = const [],
     this.strategyFills = const [],
     this.strategyRoundBySignalId = const {},
@@ -468,6 +470,10 @@ class KlineChart extends StatefulWidget {
   final IncrementalBarFeatureLookup? lookupEngine;
   /// 步进当步仓：十字 asOf 优先取这份（与当时管道仓同构），未命中才回落 Full FFI。
   final KlineCombineBundle? Function(int asOf)? sessionAsOfBundle;
+  /// true 时 asOf 由后台 isolate 计算：未就绪返回 null 不回落本地满量同步重算。
+  final bool sessionAsOfAsync;
+  /// 后台 asOf 结果版本；变化时使十字渲染缓存失效并重取。
+  final int sessionAsOfRevision;
 
   /// 策略买/卖点：有成交才画，位置用成交根；与缠论 1Ba 分开。
   final List<SignalEvent> strategySignals;
@@ -956,6 +962,10 @@ class _KlineChartState extends State<KlineChart> {
     if (snap != null) {
       _rememberZsAsOf(asOf, dataKey, snap);
       return snap;
+    }
+    // 后台 asOf 尚未算完：不缓存空结果、不回落本地满量同步重算，避免卡住手势帧。
+    if (widget.sessionAsOfAsync && widget.sessionAsOfBundle != null) {
+      return null;
     }
     final slice = widget.bars.where((b) => b.idx <= asOf).toList();
     if (slice.isEmpty) return null;
@@ -2168,6 +2178,7 @@ class _KlineChartState extends State<KlineChart> {
       widget.barFeatures,
       widget.defaultK0Policy,
       widget.sessionAsOfBundle,
+      widget.sessionAsOfRevision,
       widget.chipOnlyMode,
       widget.stepIdx,
       widget.truncationCheck,
@@ -2197,6 +2208,7 @@ class _KlineChartState extends State<KlineChart> {
       widget.k1CombineFrames,
       widget.barFeatures,
       widget.sessionAsOfBundle,
+      widget.sessionAsOfRevision,
       widget.chipOnlyMode,
       widget.stepIdx,
       widget.truncationCheck,
@@ -2225,6 +2237,7 @@ class _KlineChartState extends State<KlineChart> {
       widget.defaultK0Policy,
       widget.truncationCheck,
       widget.sessionAsOfBundle,
+      widget.sessionAsOfRevision,
       widget.chipOnlyMode,
       widget.stepIdx,
       widget.earlyDynamicUnit,
