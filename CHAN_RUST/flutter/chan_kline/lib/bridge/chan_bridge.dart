@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:ffi/ffi.dart';
 
 import '../models/kline_bar.dart';
+import '../models/bar_crosshair_feature.dart';
 import '../models/kline_combine_bundle.dart';
 import '../models/kline_combine_frame.dart';
 import '../models/pipeline_delta.dart';
@@ -317,6 +318,30 @@ class ChanBridge {
     ensureInitialized();
     _ensureAppendBatchLookup();
     return _pipelineAppendBatchFn != null;
+  }
+
+  Pointer<Utf8> Function(int)? _pipelineSnapshotSlimFn;
+  bool _snapshotSlimLookedUp = false;
+
+  void _ensureSnapshotSlimLookup() {
+    if (_snapshotSlimLookedUp) return;
+    _snapshotSlimLookedUp = true;
+    try {
+      _pipelineSnapshotSlimFn = _lib
+          .lookup<NativeFunction<Pointer<Utf8> Function(Uint64)>>(
+            'chan_pipeline_snapshot_slim',
+          )
+          .asFunction();
+    } catch (_) {
+      _pipelineSnapshotSlimFn = null;
+    }
+  }
+
+  /// 新库支持不含整段 bar_features 的结构快照（十字 asOf 加速路径）。
+  bool get supportsSlimSnapshot {
+    ensureInitialized();
+    _ensureSnapshotSlimLookup();
+    return _pipelineSnapshotSlimFn != null;
   }
 
   late final Pointer<Utf8> Function(int) _pipelineSnapshot = _lib
@@ -707,6 +732,7 @@ class ChanBridge {
     int handle,
     List<KlineBar> bars, {
     bool withBundle = false,
+    bool slim = false,
   }) {
     ensureInitialized();
     _ensureAppendBatchLookup();
@@ -717,6 +743,7 @@ class ChanBridge {
     final payload = <String, dynamic>{
       'bars': bars.map((b) => b.toJson()).toList(growable: false),
       'with_bundle': withBundle,
+      if (slim) 'slim': true,
     };
     final ptr = _toNative(jsonEncode(payload));
     try {
@@ -737,6 +764,16 @@ class ChanBridge {
   KlineCombineBundle pipelineSnapshot(int handle) {
     ensureInitialized();
     final data = _decode(_takeJson(_pipelineSnapshot(handle)));
+    return KlineCombineBundle.fromJson(Map<String, dynamic>.from(data as Map));
+  }
+
+  /// 不含历史 bar_features 的结构快照（旧库缺失该符号时返回 null）。
+  KlineCombineBundle? pipelineSnapshotSlim(int handle) {
+    ensureInitialized();
+    _ensureSnapshotSlimLookup();
+    final fn = _pipelineSnapshotSlimFn;
+    if (fn == null) return null;
+    final data = _decode(_takeJson(fn(handle)));
     return KlineCombineBundle.fromJson(Map<String, dynamic>.from(data as Map));
   }
 
@@ -918,6 +955,8 @@ class ChanPipelineSession {
     this.preferDelta = true,
     this.cacheStore,
     this.datasetLength = 0,
+    this.useSlimSnapshots = false,
+    this.featurePrefixProvider,
   });
 
   final ChanBridge _bridge;
@@ -931,6 +970,10 @@ class ChanPipelineSession {
   final bool preferDelta;
   final PipelineStateCacheStore? cacheStore;
   final int datasetLength;
+
+  /// 十字线 asOf 会话专用：Rust 只回结构快照，逐根特征从主会话前缀补回。
+  final bool useSlimSnapshots;
+  final List<BarCrosshairFeature>? Function(int len)? featurePrefixProvider;
   /// 走完循环可跳过 k1 分析等纯展示表；冻段/合并框仍解析（比例/节奏与单步同口径）。
   /// 末根关掉，补齐 k1 展示字段。
   bool slimDeltaStructure = false;
@@ -950,6 +993,8 @@ class ChanPipelineSession {
     PipelineStateCacheStore? cacheStore,
     int datasetLength = 0,
     int initialMaxLen = 0,
+    bool useSlimSnapshots = false,
+    List<BarCrosshairFeature>? Function(int len)? featurePrefixProvider,
     ChanBridge? bridge,
   }) {
     final b = bridge ?? ChanBridge.instance;
@@ -967,6 +1012,8 @@ class ChanPipelineSession {
       preferDelta: preferDelta,
       cacheStore: cacheStore,
       datasetLength: datasetLength,
+      useSlimSnapshots: useSlimSnapshots,
+      featurePrefixProvider: featurePrefixProvider,
     );
     if (cacheStore != null && initialMaxLen > 0) {
       for (final file in cacheStore.stateFilesAtMost(initialMaxLen)) {
@@ -994,6 +1041,31 @@ class ChanPipelineSession {
   int get len => _len;
   bool get isAlive => _alive;
   KlineCombineBundle get cachedBundle => cache.bundle;
+
+  bool get _slimActive => useSlimSnapshots && _bridge.supportsSlimSnapshot;
+
+  KlineCombineBundle _hydrateFeatures(KlineCombineBundle bundle, int len) {
+    if (bundle.barFeatures.isNotEmpty || len <= 0) return bundle;
+    final feats = featurePrefixProvider?.call(len);
+    if (feats == null || feats.length < len) return bundle;
+    return bundle.withBarFeatures(
+      feats.length == len ? feats : feats.sublist(0, len),
+    );
+  }
+
+  KlineCombineBundle _hydrateOrFull(KlineCombineBundle bundle, int len) {
+    final hydrated = _hydrateFeatures(bundle, len);
+    if (hydrated.barFeatures.length >= len) return hydrated;
+    // 旧库忽略 slim 参数时 bundle 本身带特征；这里兜底只在缺前缀时走满量快照。
+    return _bridge.pipelineSnapshot(handle);
+  }
+
+  KlineCombineBundle _currentSnapshotForCache() {
+    if (!_slimActive) return _bridge.pipelineSnapshot(handle);
+    final slim = _bridge.pipelineSnapshotSlim(handle);
+    if (slim == null) return _bridge.pipelineSnapshot(handle);
+    return _hydrateOrFull(slim, _len);
+  }
 
   void _resetLocal() {
     _bridge.pipelineReset(handle);
@@ -1027,9 +1099,13 @@ class ChanPipelineSession {
       }
       final restored = _restoreClosestCheckpoint(targetLen);
       if (!restored) _resetLocal();
+    } else if (_slimActive && targetLen - _len > 400) {
+      // 大跨度前跳（如从早期检查点跳回末端）：直接从最近检查点重放，别逐根补几千根。
+      _restoreClosestCheckpoint(targetLen);
     }
     final store = cacheStore;
-    if (targetLen - _len >= 64 && _bridge.supportsAppendBatch) {
+    if ((_slimActive || targetLen - _len >= 64) &&
+        _bridge.supportsAppendBatch) {
       try {
         while (_len < targetLen) {
           var chunkEnd = targetLen;
@@ -1046,10 +1122,14 @@ class ChanPipelineSession {
             handle,
             visible.sublist(_len, chunkEnd),
             withBundle: wantBundle,
+            slim: wantBundle && _slimActive,
           );
           _len = res.len;
           if (wantBundle) {
-            cache.seedFromFull(res.bundle!);
+            final raw = res.bundle!;
+            cache.seedFromFull(
+              _slimActive ? _hydrateOrFull(raw, _len) : raw,
+            );
           }
           if (store != null &&
               store.shouldCheckpoint(_len, datasetLength) &&
@@ -1109,7 +1189,15 @@ class ChanPipelineSession {
         );
         if (restored.restored && restored.len <= maxLen) {
           _len = restored.len;
-          cache.seedFromFull(_bridge.pipelineSnapshot(handle));
+          if (_slimActive) {
+            cache.reset();
+            // 恰好停在检查点上：立即补一份当前快照；还需向前重放时等最终 bundle 再落仓。
+            if (_len == maxLen) {
+              cache.seedFromFull(_currentSnapshotForCache());
+            }
+          } else {
+            cache.seedFromFull(_bridge.pipelineSnapshot(handle));
+          }
           return true;
         }
         store.remove(file);

@@ -95,7 +95,7 @@ void main() {
     }
   });
 
-  test('large datasets retain sparse checkpoints and the final prefix', () {
+  test('large datasets keep a dense 200-bar grid and the final prefix', () {
     final store = PipelineStateCacheStore.forDataset(
       dataRoot: Directory.systemTemp.path,
       code: 'test',
@@ -105,14 +105,16 @@ void main() {
       earlyDynamicUnit: true,
       preFirstHighHigh: true,
     );
-    expect(store.shouldCheckpoint(3250, 26000), isTrue);
-    expect(store.shouldCheckpoint(6500, 26000), isTrue);
-    expect(store.shouldCheckpoint(6499, 26000), isFalse);
+    expect(store.checkpointIntervalFor(26000), 200);
+    expect(store.shouldCheckpoint(3200, 26000), isTrue);
+    expect(store.shouldCheckpoint(6400, 26000), isTrue);
+    expect(store.shouldCheckpoint(6399, 26000), isFalse);
     expect(store.shouldCheckpoint(26000, 26000), isTrue);
     expect(store.shouldCheckpoint(3, 4), isFalse);
-    expect(store.nextCheckpointAfter(0, 26000, 26000), 3250);
-    expect(store.nextCheckpointAfter(3250, 26000, 26000), 6500);
-    expect(store.nextCheckpointAfter(24375, 26000, 26000), isNull);
+    expect(store.nextCheckpointAfter(0, 26000, 26000), 200);
+    expect(store.nextCheckpointAfter(3200, 26000, 26000), 3400);
+    expect(store.nextCheckpointAfter(24375, 26000, 26000), 24400);
+    expect(store.nextCheckpointAfter(25999, 26000, 26000), isNull);
     expect(store.nextCheckpointAfter(0, 4, 4), isNull);
   });
 

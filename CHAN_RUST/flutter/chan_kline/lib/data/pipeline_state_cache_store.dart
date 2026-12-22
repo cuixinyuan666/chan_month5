@@ -17,6 +17,7 @@ class PipelineStateCacheStore {
   PipelineStateCacheStore._(this.rootDirectory, this.directory, this.dataKey);
 
   static const int formatVersion = 2;
+  static const int targetCheckpointInterval = 200;
   static const int maxBytesPerDataset = 256 * 1024 * 1024;
   static const int maxBytesAcrossDatasets = 512 * 1024 * 1024;
   static const Duration _orphanTempAge = Duration(days: 1);
@@ -86,7 +87,15 @@ class PipelineStateCacheStore {
 
   bool hasStateAtLength(int length) => File(pathForLength(length)).existsSync();
 
-  /// Keep a small, evenly spaced set across a full dataset plus the final state.
+  /// 长历史加密检查点：按固定根数间距（上限 200 根）保存，避免按 8 等分
+  /// 时万根日线一次重放上千根。短序列保持稀疏，仅留末态。
+  int checkpointIntervalFor(int datasetLength) {
+    final even = (datasetLength + 7) ~/ 8;
+    if (even <= 0) return 1;
+    return even < targetCheckpointInterval ? even : targetCheckpointInterval;
+  }
+
+  /// Keep an evenly spaced set across a full dataset plus the final state.
   /// Short series only keep the final state to avoid one disk write per bar.
   bool shouldCheckpoint(int length, int datasetLength) {
     if (length <= 0 || datasetLength <= 0 || length > datasetLength) {
@@ -94,7 +103,7 @@ class PipelineStateCacheStore {
     }
     if (length == datasetLength) return true;
     if (datasetLength < 256) return false;
-    final interval = (datasetLength + 7) ~/ 8;
+    final interval = checkpointIntervalFor(datasetLength);
     return length % interval == 0;
   }
 
@@ -102,7 +111,7 @@ class PipelineStateCacheStore {
   /// Used by batched replay so intermediate checkpoints are still produced.
   int? nextCheckpointAfter(int afterLen, int maxLen, int datasetLength) {
     if (maxLen <= afterLen || datasetLength < 256) return null;
-    final interval = (datasetLength + 7) ~/ 8;
+    final interval = checkpointIntervalFor(datasetLength);
     if (interval <= 0) return null;
     var next = ((afterLen ~/ interval) + 1) * interval;
     if (next <= afterLen) next += interval;

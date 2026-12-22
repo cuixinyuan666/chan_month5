@@ -1,10 +1,10 @@
 //! Flutter `dart:ffi` 桥：返回 JSON 字符串指针，调用方负责 `chan_free_string`。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::ffi::{c_char, CStr, CString};
+use std::path::PathBuf;
 use std::ptr;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Condvar, Mutex, OnceLock};
 
 use chan_data::{
     build_kline_combine_bundle_from_state, build_kline_combine_bundle_with, chip_profile,
@@ -472,17 +472,52 @@ fn pipeline_registry() -> &'static Mutex<PipelineRegistry> {
     })
 }
 
-fn pipeline_cache_save_busy() -> &'static AtomicBool {
-    static BUSY: AtomicBool = AtomicBool::new(false);
-    &BUSY
+struct PipelineCacheSaveJob {
+    snapshot: PipelineState,
+    path: PathBuf,
+    data_key: String,
 }
 
-struct PipelineCacheSaveBusyGuard;
+type PipelineCacheSaveQueue = (Mutex<VecDeque<PipelineCacheSaveJob>>, Condvar);
 
-impl Drop for PipelineCacheSaveBusyGuard {
-    fn drop(&mut self) {
-        pipeline_cache_save_busy().store(false, Ordering::Release);
+const PIPELINE_CACHE_SAVE_QUEUE_LIMIT: usize = 128;
+
+fn pipeline_cache_save_queue() -> &'static PipelineCacheSaveQueue {
+    static QUEUE: OnceLock<PipelineCacheSaveQueue> = OnceLock::new();
+    QUEUE.get_or_init(|| (Mutex::new(VecDeque::new()), Condvar::new()))
+}
+
+fn pipeline_cache_save_worker_loop() {
+    let (lock, cv) = pipeline_cache_save_queue();
+    loop {
+        let job = {
+            let mut queue = match lock.lock() {
+                Ok(g) => g,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            while queue.is_empty() {
+                queue = match cv.wait(queue) {
+                    Ok(g) => g,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+            }
+            queue.pop_front()
+        };
+        if let Some(mut job) = job {
+            let _ = job.snapshot.save_cache_file(&job.path, &job.data_key);
+        }
     }
+}
+
+fn ensure_pipeline_cache_save_worker() -> bool {
+    static READY: OnceLock<bool> = OnceLock::new();
+    *READY.get_or_init(|| {
+        let _ = pipeline_cache_save_queue();
+        std::thread::Builder::new()
+            .name("chan-pipeline-cache-save".into())
+            .spawn(pipeline_cache_save_worker_loop)
+            .is_ok()
+    })
 }
 
 fn parse_pipeline_opt(raw: &str) -> Result<PipelineOptions, String> {
@@ -639,30 +674,15 @@ pub extern "C" fn chan_pipeline_save_cache_async(
     if req.data_key.is_empty() || req.expected_len == 0 {
         return to_json_err("pipeline async cache data_key / expected_len 无效");
     }
-    if pipeline_cache_save_busy()
-        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-        .is_err()
-    {
-        return to_json_ok(Out {
-            queued: false,
-            len: req.expected_len,
-        });
-    }
-
-    let mut snapshot = {
+    let snapshot = {
         let mut reg = match pipeline_registry().lock() {
             Ok(g) => g,
-            Err(_) => {
-                pipeline_cache_save_busy().store(false, Ordering::Release);
-                return to_json_err("pipeline registry lock poisoned");
-            }
+            Err(_) => return to_json_err("pipeline registry lock poisoned"),
         };
         let Some(state) = reg.map.get_mut(&handle) else {
-            pipeline_cache_save_busy().store(false, Ordering::Release);
             return to_json_err(&format!("invalid pipeline handle: {handle}"));
         };
         if state.len() != req.expected_len {
-            pipeline_cache_save_busy().store(false, Ordering::Release);
             return to_json_err(&format!(
                 "pipeline cache expected len {}, got {}",
                 req.expected_len,
@@ -673,19 +693,31 @@ pub extern "C" fn chan_pipeline_save_cache_async(
         state.clone()
     };
 
-    let path = std::path::PathBuf::from(req.path);
+    if !ensure_pipeline_cache_save_worker() {
+        return to_json_err("pipeline cache worker 启动失败");
+    }
+    let path = PathBuf::from(req.path);
     let data_key = req.data_key;
     let len = snapshot.len();
-    let spawn = std::thread::Builder::new()
-        .name("chan-pipeline-cache-save".into())
-        .spawn(move || {
-            let _busy = PipelineCacheSaveBusyGuard;
-            let _ = snapshot.save_cache_file(&path, &data_key);
+    let (lock, cv) = pipeline_cache_save_queue();
+    {
+        let mut queue = match lock.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if queue.len() >= PIPELINE_CACHE_SAVE_QUEUE_LIMIT {
+            return to_json_ok(Out {
+                queued: false,
+                len,
+            });
+        }
+        queue.push_back(PipelineCacheSaveJob {
+            snapshot,
+            path,
+            data_key,
         });
-    if let Err(e) = spawn {
-        pipeline_cache_save_busy().store(false, Ordering::Release);
-        return to_json_err(&format!("pipeline cache worker 启动失败: {e}"));
     }
+    cv.notify_one();
     to_json_ok(Out { queued: true, len })
 }
 
@@ -774,6 +806,9 @@ pub extern "C" fn chan_pipeline_append_batch(
         bars: Vec<KlineBar>,
         #[serde(default = "default_true")]
         with_bundle: bool,
+        /// 十字 asOf 专用：只回结构，省掉整段历史 bar_features 的 JSON 编解码。
+        #[serde(default)]
+        slim: bool,
     }
     fn default_true() -> bool {
         true
@@ -788,17 +823,17 @@ pub extern "C" fn chan_pipeline_append_batch(
         return to_json_err("batch_json 不能为空");
     };
     let trimmed = raw.trim_start();
-    let (bars, with_bundle) = if trimmed.starts_with('[') {
+    let (bars, with_bundle, slim) = if trimmed.starts_with('[') {
         (match serde_json::from_str::<Vec<KlineBar>>(raw) {
             Ok(v) => v,
             Err(e) => return to_json_err(&format!("batch_json 解析失败: {e}")),
-        }, true)
+        }, true, false)
     } else {
         let req = match serde_json::from_str::<Req>(raw) {
             Ok(v) => v,
             Err(e) => return to_json_err(&format!("batch_json 解析失败: {e}")),
         };
-        (req.bars, req.with_bundle)
+        (req.bars, req.with_bundle, req.slim)
     };
     let mut reg = match pipeline_registry().lock() {
         Ok(g) => g,
@@ -811,8 +846,11 @@ pub extern "C" fn chan_pipeline_append_batch(
         state.append(bar);
     }
     let bundle = if with_bundle {
-        let b = build_kline_combine_bundle_from_state(state);
+        let mut b = build_kline_combine_bundle_from_state(state);
         state.prime_sparse_base(&b);
+        if slim {
+            b.bar_features = std::sync::Arc::new(Vec::new());
+        }
         Some(b)
     } else {
         None
@@ -897,6 +935,21 @@ pub extern "C" fn chan_pipeline_snapshot(handle: u64) -> *mut c_char {
         return to_json_err(&format!("invalid pipeline handle: {handle}"));
     };
     to_json_ok(build_kline_combine_bundle_from_state(state))
+}
+
+/// 非消费结构快照：不含历史 bar_features（十字 asOf 用，调用方按前缀补回）。
+#[no_mangle]
+pub extern "C" fn chan_pipeline_snapshot_slim(handle: u64) -> *mut c_char {
+    let mut reg = match pipeline_registry().lock() {
+        Ok(g) => g,
+        Err(_) => return to_json_err("pipeline registry lock poisoned"),
+    };
+    let Some(state) = reg.map.get_mut(&handle) else {
+        return to_json_err(&format!("invalid pipeline handle: {handle}"));
+    };
+    let mut b = build_kline_combine_bundle_from_state(state);
+    b.bar_features = std::sync::Arc::new(Vec::new());
+    to_json_ok(b)
 }
 
 /// reset：清空已喂入 K，保留选项（随后 replay）。
