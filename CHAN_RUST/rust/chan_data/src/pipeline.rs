@@ -1321,46 +1321,63 @@ impl LevelState {
             Action::Pair => {
                 used = true;
                 let a = self.anchor.clone().expect("Pair 必有锚点");
-                let idx = self.segments.len() as i64;
-                let dir = if a.fx == FxKind::Bottom { 1 } else { -1 };
-                // 开盘=锚点分型极值；高低收取极点后段身
-                let (o, h, l, c, v) =
-                    kn_unit_ohlcv(bars, dir, a.unit_x1, pole_x, a.high, a.low);
-                self.segments.push(LevelSegment {
-                    idx,
-                    dir,
-                    begin_confirm_x: a.confirm_x,
-                    end_confirm_x: bar_x,
-                    begin_pole_x: a.pole_x,
-                    end_pole_x: pole_x,
-                    open: o,
-                    high: h,
-                    low: l,
-                    close: c,
-                    volume: v,
-                    begin_fractal_x1: a.fx1,
-                    begin_fractal_x2: a.fx2,
-                    end_fractal_x1: ev_x1,
-                    end_fractal_x2: ev_x2,
-                    begin_fractal_high: a.high,
-                    begin_fractal_low: a.low,
-                    end_fractal_high: ev_high,
-                    end_fractal_low: ev_low,
-                    is_bootstrap: false,
-                    is_promoted_default: false,
-                });
-                // 增量中枢：新段永久冻结后 feed
-                let seg_idx = self.segments.len() - 1;
-                self.zs_inc.on_new_seg(&self.segments, seg_idx);
-                let ub = make_unit_bar(bars, idx, dir, a.unit_x1, pole_x, bar_x, a.high, a.low);
-                self.unit_bars.push(ub.clone());
-                outs.push(ub);
-                // 种子框次分型：首个配对即 B→C 的 C 点
-                if self.seed_phase == 1 {
-                    self.seed_c_x = pole_x;
-                    self.seed_phase = 2;
+                if pole_x <= a.unit_x1 {
+                    // 首框合成单元右端（或上一单元右端）与本次反向确认极点重叠：
+                    // 合并框合成的本层 K 线与第一根连线合成的 K 线重叠，按同一根 K 线算，
+                    // 不再冻结零跨度段/单元（全层同构，禁止用锚点价退化填充）。
+                    // 锚点推进到本次反向分型，unit_x1 仍贴齐现有单元右沿，供后续进行中单元续出。
+                    if self.seed_phase == 1 {
+                        self.seed_c_x = pole_x;
+                        self.seed_phase = 2;
+                    }
+                    let keep_x1 = a.unit_x1;
+                    self.set_anchor(fx, ev_x1, ev_x2, ev_high, ev_low, pole_x, bar_x);
+                    if let Some(anchor) = self.anchor.as_mut() {
+                        anchor.unit_x1 = keep_x1;
+                    }
+                } else {
+                    let idx = self.segments.len() as i64;
+                    let dir = if a.fx == FxKind::Bottom { 1 } else { -1 };
+                    // 开盘=锚点分型极值；高低收取极点后段身
+                    let (o, h, l, c, v) =
+                        kn_unit_ohlcv(bars, dir, a.unit_x1, pole_x, a.high, a.low);
+                    self.segments.push(LevelSegment {
+                        idx,
+                        dir,
+                        begin_confirm_x: a.confirm_x,
+                        end_confirm_x: bar_x,
+                        begin_pole_x: a.pole_x,
+                        end_pole_x: pole_x,
+                        open: o,
+                        high: h,
+                        low: l,
+                        close: c,
+                        volume: v,
+                        begin_fractal_x1: a.fx1,
+                        begin_fractal_x2: a.fx2,
+                        end_fractal_x1: ev_x1,
+                        end_fractal_x2: ev_x2,
+                        begin_fractal_high: a.high,
+                        begin_fractal_low: a.low,
+                        end_fractal_high: ev_high,
+                        end_fractal_low: ev_low,
+                        is_bootstrap: false,
+                        is_promoted_default: false,
+                    });
+                    // 增量中枢：新段永久冻结后 feed
+                    let seg_idx = self.segments.len() - 1;
+                    self.zs_inc.on_new_seg(&self.segments, seg_idx);
+                    let ub =
+                        make_unit_bar(bars, idx, dir, a.unit_x1, pole_x, bar_x, a.high, a.low);
+                    self.unit_bars.push(ub.clone());
+                    outs.push(ub);
+                    // 种子框次分型：首个配对即 B→C 的 C 点
+                    if self.seed_phase == 1 {
+                        self.seed_c_x = pole_x;
+                        self.seed_phase = 2;
+                    }
+                    self.set_anchor(fx, ev_x1, ev_x2, ev_high, ev_low, pole_x, bar_x);
                 }
-                self.set_anchor(fx, ev_x1, ev_x2, ev_high, ev_low, pole_x, bar_x);
             }
         }
 
@@ -2355,7 +2372,7 @@ pub struct PipelineState {
 
 /// Persistent state format. Bump when a structural rule, cached state layout, or
 /// option interpretation changes so older logical results can never be restored.
-pub const PIPELINE_STATE_CACHE_VERSION: u32 = 2;
+pub const PIPELINE_STATE_CACHE_VERSION: u32 = 3;
 
 #[derive(Serialize, Deserialize)]
 struct PipelineStateCacheEnvelope {
