@@ -16,7 +16,7 @@ import '../models/kline_bar.dart';
 class PipelineStateCacheStore {
   PipelineStateCacheStore._(this.rootDirectory, this.directory, this.dataKey);
 
-  static const int formatVersion = 2;
+  static const int formatVersion = 3;
   static const int targetCheckpointInterval = 200;
   static const int maxBytesPerDataset = 256 * 1024 * 1024;
   static const int maxBytesAcrossDatasets = 512 * 1024 * 1024;
