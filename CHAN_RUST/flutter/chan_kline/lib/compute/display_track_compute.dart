@@ -171,17 +171,75 @@ class DisplayTrackComputer {
   }
 
   /// 按 asOf 重建某结构层基础虚拟单元（同层同 asOf 只算一次）。
+  ///
+  /// 冻结历史直接取本层 `unitBars` 的真实冻结区间（按 confirmX/x2 <= asOf 过滤），
+  /// 不能用 `asOfLevelSegments` 的极点段代替单元——那段只保存结构极点跨度，
+  /// 首段会出现 `0..0` 退化跨度，导致后续按父层极点重复派生单元、裁出零跨度鬼单元。
   List<K1Bar> _asOfVirtualUnits(int unitLevel, int asOf) {
     final key = '$unitLevel|$asOf';
     final cached = _asOfVirtualUnitsMemo[key];
     if (cached != null) return cached;
-    final out = asOfLevelVirtualK1Bars(
-      levels: levels,
-      barFeatures: barFeatures,
-      level: unitLevel,
-      asOf: asOf,
-      includeBuilding: true,
-    );
+    LevelBundle? bundle;
+    for (final b in levels) {
+      if (b.level == unitLevel) {
+        bundle = b;
+        break;
+      }
+    }
+    if (bundle == null) return const [];
+    final out = <K1Bar>[
+      for (final u in bundle.unitBars)
+        if (u.confirmX <= asOf && u.x2 <= asOf) levelUnitToK1Bar(u),
+    ];
+    LevelSnap? snap;
+    if (asOf < barFeatures.length && barFeatures[asOf].idx == asOf) {
+      for (final ls in barFeatures[asOf].levels) {
+        if (ls.level == unitLevel) {
+          snap = ls;
+          break;
+        }
+      }
+    } else {
+      for (final f in barFeatures) {
+        if (f.idx != asOf) continue;
+        for (final ls in f.levels) {
+          if (ls.level == unitLevel) {
+            snap = ls;
+            break;
+          }
+        }
+        if (snap != null) break;
+      }
+    }
+    final unitIdx = snap?.unitIdx;
+    if (unitIdx != null) {
+      final s = snap!;
+      final contained = out.any((v) => v.idx == unitIdx && v.x2 >= s.unitX2);
+      if (!contained && s.unitX1 >= 0 && s.unitX2 >= s.unitX1) {
+        out.add(K1Bar(
+          idx: unitIdx,
+          dir: s.unitDir,
+          x1: s.unitX1,
+          x2: s.unitX2,
+          open: s.unitOpen,
+          high: s.unitHigh,
+          low: s.unitLow,
+          close: s.unitClose,
+          confirmX: asOf,
+        ));
+      }
+    }
+    if (out.isEmpty) {
+      final fallback = asOfLevelVirtualK1Bars(
+        levels: levels,
+        barFeatures: barFeatures,
+        level: unitLevel,
+        asOf: asOf,
+        includeBuilding: true,
+      );
+      _asOfVirtualUnitsMemo[key] = fallback;
+      return fallback;
+    }
     _asOfVirtualUnitsMemo[key] = out;
     return out;
   }
@@ -628,7 +686,6 @@ class DisplayTrackComputer {
       for (final p in poles)
         if (p.barIdx > anchor.x2) p,
     ];
-    if (newer.isEmpty) return units;
 
     final out = <K1Bar>[
       for (final u in units)
@@ -668,6 +725,10 @@ class DisplayTrackComputer {
       prevPrice = p.price;
     }
 
+    // 关键：即使没有比锚点更靠右的新父层极点（newer 为空），也必须按父层区间
+    // 真实极值重建/校准进行中尾段。不能直接 return units 沿用引擎活动单元——
+    // 否则单图步进会保留引擎 active 的旧 open/high/low（如 300949 idx71 K3
+    // 的 open/high=143、low=52.65，漏掉边界 K 47 的 52.58）。
     if (prevX < asOf) {
       final openDir = fxs.last == 'BOTTOM' ? 1 : -1;
       final range = _parentRangeExtremes(unitLevel, prevX, asOf);

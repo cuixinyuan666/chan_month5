@@ -745,9 +745,13 @@ List<K1Bar> boxedFirstFractalCandleBars({
   if (box == null) return units;
   out.add(box);
   for (final u in units.skip(1)) {
+    // 与首分型框完全重合/落在框内的后续单元已由首框覆盖，直接丢弃；
+    // 不能再裁成 [fx2..fx2] 的零跨度鬼单元（300949 idx71 K3 的 47..47）。
+    if (u.x1 >= firstFractalX1 && u.x2 <= firstFractalX2) continue;
     final trimmed = u.x1 < firstFractalX2;
     final nx1 = trimmed ? firstFractalX2 : u.x1;
     final nx2 = u.x2 < nx1 ? nx1 : u.x2;
+    if (trimmed && nx2 <= nx1) continue;
     final reb = _rangeK1Bar(
       bars,
       x1: nx1,
