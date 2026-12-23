@@ -144,6 +144,87 @@ void main() {
     }
   });
 
+  test('300949 日线 idx72：K3 重叠单元合并，idx1=47..72 动态尾段', () async {
+    final repo = RobotVerifyPaths.resolveRepoRoot(
+      klineRoot: Directory.current.path,
+    );
+    if (repo == null) return;
+    final path = '$repo${Platform.pathSeparator}a_Data${Platform.pathSeparator}'
+        '.kline_cache${Platform.pathSeparator}v2${Platform.pathSeparator}300949'
+        '${Platform.pathSeparator}1d__src-protocol__mode-native__ft-0__fb-0__full.csv';
+    if (!File(path).existsSync()) return;
+    final all = await KlineCacheStore.readBars(path);
+    if (all == null || all.length <= 72) return;
+    final bars = all.sublist(0, 73);
+    ChanBridge.instance.ensureInitialized();
+    final bundle = ChanBridge.instance.buildKlineCombineBundle(
+      bars,
+      truncationCheck: true,
+      earlyDynamicUnit: true,
+      preFirstHighHigh: true,
+    );
+    final k3Raw = bundle.levels.firstWhere((l) => l.level == 2);
+    expect(k3Raw.unitBars.map((u) => '${u.x1}..${u.x2}').toList(), ['0..47'],
+        reason: 'K3 原始冻结单元不得再产出 47..47 重叠鬼单元');
+
+    for (final subWindow in [true, false]) {
+      for (final segAsOf in [72, null]) {
+        final track = DisplayTrackComputer(
+          bars: bars,
+          levels: bundle.levels,
+          barFeatures: bundle.barFeatures,
+          combineFrames: bundle.frames,
+          k1CombineFrames: bundle.k1CombineFrames,
+          segAsOf: segAsOf,
+          subWindow: subWindow,
+          earlyDynamicUnit: true,
+          preFirstFractalMode: PreFirstFractalMode.highHigh,
+          truncationCheck: true,
+        );
+        final tag = 'sub=$subWindow asOf=$segAsOf';
+        final frames = track.displayFrames(3);
+        expect(frames.length, 1, reason: '$tag K3 frame count');
+        final f = frames.single;
+        expect('${f.x1}..${f.x2}', '0..72', reason: '$tag span');
+        expect(f.fx, 'UNKNOWN', reason: '$tag fx');
+        expect(f.high, 143.0, reason: '$tag high');
+        expect(f.low, 52.58, reason: '$tag low');
+        expect(f.count, 2, reason: '$tag count');
+        expect(f.beforeFirstStandardFx, isTrue, reason: '$tag pre');
+
+        final units = track.poleUnitsOfLevel(3);
+        expect(units.map((u) => '${u.x1}..${u.x2}').toList(),
+            ['0..47', '47..72'],
+            reason: '$tag K3 units');
+        for (final u in units) {
+          expect(u.x1 < u.x2, isTrue,
+              reason: '$tag zero-span unit ${u.idx}: ${u.x1}..${u.x2}');
+        }
+        final tail = units.last;
+        expect(tail.idx, 1, reason: '$tag idx1');
+        expect(tail.open, 52.58, reason: '$tag idx1 open');
+        expect(tail.high, 57.38, reason: '$tag idx1 high');
+        expect(tail.low, 52.58, reason: '$tag idx1 low');
+        expect(tail.close, 54.88, reason: '$tag idx1 close');
+        expect(tail.confirmX, 73, reason: '$tag idx1 confirmX');
+
+        final lines = linesFromStampedFrames(
+          bars: bars,
+          asOf: 72,
+          frames: frames,
+          virtualUnits: units,
+          frozenIdx: {
+            for (final u in units)
+              if (u.confirmX <= 72) u.idx,
+          },
+          poleUnits: units,
+          refineUnitEndpointToFirstBar: true,
+        );
+        expect(lines.length, 0, reason: '$tag K3 lines');
+      }
+    }
+  });
+
   test('boxedFirstFractalCandleBars：重合单元丢弃，不裁出零跨度单元', () {
     final bars = <KlineBar>[
       for (var i = 0; i < 4; i++)
