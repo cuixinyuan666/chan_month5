@@ -2,9 +2,10 @@ import 'package:chan_kline/widgets/chart_sync_controller.dart';
 import 'package:chan_kline/widgets/kline_viewport.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// 层级分窗联动（第二版口径）：
+/// 层级分窗联动（2026-12-24 口径）：
 /// - 每窗一份独立视口，缩放/平移互不牵连；
-/// - 十字线任一窗可开，开启时全窗切到主窗视口，关闭时各自还原；
+/// - 十字线任一窗可开，但开启/换主窗/关闭都只广播坐标与信息开关，
+///   绝不接管、平移或还原任何窗视口；
 /// - 主副比例、副图胶囊条、as-of 缓存仍全窗共享。
 void main() {
   /// 造一份「各窗视口明显不同」的状态，便于验证接管与还原。
@@ -52,86 +53,98 @@ void main() {
     });
   });
 
-  group('十字线接管与还原', () {
-    test('开启时其余窗切到主窗同一视口；关闭后各自还原', () {
-      final sync = ChartSyncController();
-      seedDistinctViewports(sync);
-      final k0Before = _snap(sync.viewportFor(0));
-      final k1Before = _snap(sync.viewportFor(1));
-      final k2Before = _snap(sync.viewportFor(2));
-
-      sync.publishCrosshair(on: true, barIdx: 250, price: 12.3, ownerLevel: 0);
-      expect(sync.crosshairOn, isTrue);
-      expect(sync.crosshairOwnerLevel, 0);
-      expect(sync.crosshairBarIdx, 250);
-      expect(sync.crosshairPrice, 12.3);
-      for (final lv in <int>[1, 2, 3]) {
-        expect(sync.viewportFor(lv).viewXMin, closeTo(k0Before['xMin']!, 1e-9));
-        expect(sync.viewportFor(lv).viewXMax, closeTo(k0Before['xMax']!, 1e-9));
-        expect(sync.viewportFor(lv).yZoomRatio,
-            closeTo(k0Before['yZoom']!, 1e-9));
-        expect(
-            sync.viewportFor(lv).yShiftRatio, closeTo(k0Before['yShift']!, 1e-9));
+  group('十字线不改各窗视口', () {
+    void expectAllViewports(Map<int, Map<String, double>> before,
+        ChartSyncController sync, String reason) {
+      for (var lv = 0; lv < 4; lv++) {
+        final now = _snap(sync.viewportFor(lv));
+        for (final k in before[lv]!.keys) {
+          expect(now[k], closeTo(before[lv]![k]!, 1e-9),
+              reason: 'K$lv.$k: $reason');
+        }
       }
-      // 主窗自己不动。
-      expect(sync.viewportFor(0).viewXMin, closeTo(k0Before['xMin']!, 1e-9));
+    }
 
-      sync.publishCrosshair(on: false);
-      expect(sync.crosshairOn, isFalse);
-      for (final lv in <int>[1, 2]) {
-        final before = lv == 1 ? k1Before : k2Before;
-        expect(sync.viewportFor(lv).viewXMin, closeTo(before['xMin']!, 1e-9));
-        expect(sync.viewportFor(lv).viewXMax, closeTo(before['xMax']!, 1e-9));
-        expect(sync.viewportFor(lv).yZoomRatio, closeTo(before['yZoom']!, 1e-9));
-        expect(
-            sync.viewportFor(lv).yShiftRatio, closeTo(before['yShift']!, 1e-9));
-      }
-    });
-
-    test('换主窗：新主窗视口接管，关闭后所有窗（含原主窗）还原', () {
+    test('开启/换主窗/关闭：所有窗视口始终一动不动', () {
       final sync = ChartSyncController();
       seedDistinctViewports(sync);
       final before = <int, Map<String, double>>{
         for (var lv = 0; lv < 4; lv++) lv: _snap(sync.viewportFor(lv)),
       };
 
-      sync.publishCrosshair(on: true, barIdx: 100, price: 5, ownerLevel: 0);
-      // 用户在 K1 窗点线 → K1 成为主窗。
-      sync.publishCrosshair(on: true, barIdx: 101, price: 5.1, ownerLevel: 1);
+      sync.publishCrosshair(on: true, barIdx: 250, price: 12.3, ownerLevel: 0);
+      expect(sync.crosshairOn, isTrue);
+      expect(sync.crosshairOwnerLevel, 0);
+      expect(sync.crosshairBarIdx, 250);
+      expect(sync.crosshairPrice, 12.3);
+      expectAllViewports(before, sync, '开启不得接管其余窗');
+
+      // 用户在 K1 窗点线 → K1 成为主窗，视口仍各不相同。
+      sync.publishCrosshair(on: true, barIdx: 251, price: 12.4, ownerLevel: 1);
       expect(sync.crosshairOwnerLevel, 1);
-      expect(sync.crosshairBarIdx, 101);
-      final k1 = _snap(sync.viewportFor(1));
-      for (final lv in <int>[0, 2, 3]) {
-        expect(sync.viewportFor(lv).viewXMin, closeTo(k1['xMin']!, 1e-9));
-        expect(sync.viewportFor(lv).yZoomRatio, closeTo(k1['yZoom']!, 1e-9));
-      }
+      expect(sync.crosshairBarIdx, 251);
+      expectAllViewports(before, sync, '换主窗不得接管其余窗');
 
       sync.publishCrosshair(on: false);
-      for (var lv = 0; lv < 4; lv++) {
-        expect(sync.viewportFor(lv).viewXMin,
-            closeTo(before[lv]!['xMin']!, 1e-9),
-            reason: 'K$lv 关闭后必须回到开十字线前的位置');
-        expect(sync.viewportFor(lv).viewXMax,
-            closeTo(before[lv]!['xMax']!, 1e-9));
-      }
+      expect(sync.crosshairOn, isFalse);
+      expectAllViewports(before, sync, '关闭不得还原或重置任何窗');
     });
 
-    test('十字线开着时主窗缩放/平移，其余窗继续跟随', () {
+    test('十字线开着时某窗缩放/平移，只动本窗，其余窗不跟随', () {
       final sync = ChartSyncController();
       seedDistinctViewports(sync);
       sync.publishCrosshair(on: true, barIdx: 50, price: 9, ownerLevel: 0);
+      final others = <int, Map<String, double>>{
+        for (var lv = 1; lv < 4; lv++) lv: _snap(sync.viewportFor(lv)),
+      };
 
       final vp0 = sync.viewportFor(0);
       vp0.viewXMin = 10;
       vp0.viewXMax = 20;
       vp0.yZoomRatio = 2.0;
-      // 主窗改完后再次广播（bar/价格不变）也要把新视口抄出去。
+      // 主窗改完后再次广播（bar/价格不变）也不能把新视口抄出去。
       sync.publishCrosshair(on: true, barIdx: 50, price: 9, ownerLevel: 0);
       for (final lv in <int>[1, 2, 3]) {
-        expect(sync.viewportFor(lv).viewXMin, 10);
-        expect(sync.viewportFor(lv).viewXMax, 20);
-        expect(sync.viewportFor(lv).yZoomRatio, 2.0);
+        final now = _snap(sync.viewportFor(lv));
+        for (final k in others[lv]!.keys) {
+          expect(now[k], closeTo(others[lv]![k]!, 1e-9),
+              reason: 'K0 缩放不得影响 K$lv 的 $k');
+        }
       }
+      expect(sync.viewportFor(0).viewXMin, 10);
+      expect(sync.viewportFor(0).viewXMax, 20);
+      expect(sync.viewportFor(0).yZoomRatio, 2.0);
+    });
+
+    test('关闭后再次开启：仍保留用户当前视口，不快照、不还原', () {
+      final sync = ChartSyncController();
+      seedDistinctViewports(sync);
+      sync.publishCrosshair(on: true, barIdx: 10, price: 1, ownerLevel: 0);
+      sync.publishCrosshair(on: false);
+
+      // 用户把 K1 挪到别处，再开一次十字线。
+      final k1 = sync.viewportFor(1)..viewXMin = 777;
+      final k1Max = k1.viewXMax;
+      final k1Zoom = k1.yZoomRatio;
+      sync.publishCrosshair(on: true, barIdx: 20, price: 2, ownerLevel: 0);
+      expect(k1.viewXMin, 777, reason: '开启时不得覆盖 K1 自己的视口');
+      expect(k1.viewXMax, k1Max);
+      expect(k1.yZoomRatio, k1Zoom);
+      sync.publishCrosshair(on: false);
+      expect(k1.viewXMin, 777, reason: '关闭时也不得还原成旧快照');
+    });
+
+    test('只关十字信息开关：不改主窗、不挪十字线位置', () {
+      final sync = ChartSyncController();
+      sync.publishCrosshair(
+          on: true, barIdx: 88, price: 6.6, ownerLevel: 1, tooltip: true);
+      expect(sync.crosshairTooltip, isTrue);
+      sync.setCrosshairTooltip(false);
+      expect(sync.crosshairTooltip, isFalse);
+      expect(sync.crosshairOn, isTrue);
+      expect(sync.crosshairOwnerLevel, 1);
+      expect(sync.crosshairBarIdx, 88);
+      expect(sync.crosshairPrice, 6.6);
     });
 
     test('同一状态重复广播不抖动；坐标移动只走窄通知不触发全窗重建', () {
@@ -161,20 +174,7 @@ void main() {
       expect(notified, 2);
     });
 
-    test('关闭后再次开启：重新记录当时的视口（不沿用上一次快照）', () {
-      final sync = ChartSyncController();
-      seedDistinctViewports(sync);
-      sync.publishCrosshair(on: true, barIdx: 10, price: 1, ownerLevel: 0);
-      sync.publishCrosshair(on: false);
-
-      // 用户把 K1 挪到别处，再开一次十字线。
-      final k1 = sync.viewportFor(1)..viewXMin = 777;
-      sync.publishCrosshair(on: true, barIdx: 20, price: 2, ownerLevel: 0);
-      expect(k1.viewXMin, isNot(777), reason: '开启时被主窗接管');
-      sync.publishCrosshair(on: false);
-      expect(sync.viewportFor(1).viewXMin, 777, reason: '还原到第二次开启前');
     });
-  });
 
   group('全窗共享项', () {
     test('主副比例：一个值全窗照用，同一值不重复通知', () {

@@ -741,11 +741,14 @@ class _KlineChartState extends State<KlineChart> {
   bool get _crosshairEnabled => _crosshairMode != CrosshairMode.off;
 
   /// 十字信息是否显示。
-  /// 分窗时以联动控制器为准：鼠标跨到别的窗，信息跟着新主窗走，
-  /// 不因为本窗本地还停在「只开线」就把信息弄丢。
+  /// 停靠态由共享面板统一显示；分窗悬浮态只有开启十字线的主窗显示，
+  /// 被动窗只跟十字线，不跟着长出信息窗。
   bool get _crosshairShowTooltip {
     final s = widget.sync;
-    if (s != null && s.crosshairOn) return s.crosshairTooltip;
+    if (s != null && s.crosshairOn) {
+      if (!widget.dockTooltipPanel) return _iAmCrosshairOwner && s.crosshairTooltip;
+      return s.crosshairTooltip;
+    }
     return _crosshairMode == CrosshairMode.withTooltip;
   }
   /// tooltip 滚轮下翻（显示 tooltip 时接管滚轮，不缩放）
@@ -1355,22 +1358,11 @@ class _KlineChartState extends State<KlineChart> {
       b.shown.value = false;
     }
     // 分窗时信息开关存在联动控制器里：只改本窗，广播仍带着「开着」，
-    // 面板会立刻被重新打开。这里把共用开关一起关掉。
+    // 面板会立刻被重新打开。这里只改共用信息开关，不重新 broadcast 本窗的
+    // 坐标/层号，避免关闭钮落在被动窗时偷换主窗、挪走十字线。
     final s = widget.sync;
     if (s != null && s.crosshairOn) {
-      s.publishCrosshair(
-        on: true,
-        barIdx: _crosshairBarIdx,
-        price: _crosshairPriceNow(),
-        ownerLevel: widget.displayLevel,
-        ownerKey: _effectiveOwnerKey,
-        matchMode: widget.crosshairMatchMode,
-        barTimeMs: _crosshairTimeMsNow(),
-        tooltip: false,
-        dataFrozen: _crosshairFrozen,
-        frozenTimeMs: _frozenBarTimeMs(),
-        anchorTimeMs: _crosshairAnchorTimeMsNow(),
-      );
+      s.setCrosshairTooltip(false);
     }
     _publishTooltipToBridge();
   }
@@ -1466,7 +1458,6 @@ class _KlineChartState extends State<KlineChart> {
   /// bar/价格原样盖回去，甚至互相抢主窗。只有用户在本窗开十字线/点图/按方向键
   /// 时才升级为主窗（见 `_cycleCrosshair` / `_onZoneTapAt` / `_moveCrosshairBy`）。
   bool _iAmCrosshairOwner = false;
-  bool _sawCrosshairOn = false;
 
   /// 本帧结束后把十字线状态广播给其余窗（只能在帧后做：广播会触发别的窗 setState，
   /// 在 build 期间直接 notify 会撞「setState during build」）。
@@ -1593,11 +1584,9 @@ class _KlineChartState extends State<KlineChart> {
       // 保持用户要求的「各窗缩放/平移始终独立」。
       idx = barIndexAtTimeMs(widget.bars, s.crosshairBarTimeMs!);
     } else {
-      // 旧层级口径：各窗 bars 同源同长，下标直接套用，越界时带进可见区。
+      // 层级分窗口径：各窗 bars 同源同长，下标直接套用；
+      // 绝不自动平移被动窗，各窗视口（位置/缩放）始终独立。
       idx = barIdx.clamp(0, widget.bars.length - 1);
-      if (idx < _viewport.viewXMin || idx > _viewport.viewXMax) {
-        _viewport.ensureBarVisible(idx);
-      }
     }
     _crosshairBarIdx = idx;
     _crosshairX = _viewport.barCenterX(idx, width);
@@ -1648,6 +1637,8 @@ class _KlineChartState extends State<KlineChart> {
       if (!mounted) return;
       if (_mainIndicatorReadoutExpanded) _measureMainChipBar();
       if (_subIndicatorReadoutExpanded) _measureSubChipBar();
+      // 停靠面板是共享桥：新窗初建时先清掉上一次遗留的 shown，避免旧面板复活。
+      if (widget.dockTooltipPanel) _publishTooltipToBridge(forceShown: false);
       if (_iAmCrosshairOwner) _publishCrosshairNow();
     });
     _bindInteraction();
@@ -1710,9 +1701,6 @@ class _KlineChartState extends State<KlineChart> {
   void _onSyncChanged() {
     if (!mounted) return;
     final s = widget.sync;
-    final crosshairOn = s?.crosshairOn ?? false;
-    final turnedOff = _sawCrosshairOn && !crosshairOn;
-    _sawCrosshairOn = crosshairOn;
     if (s != null) {
       // 别的窗把十字线关了：本地状态跟着清（含 tooltip）。
       // 但「本窗刚开、还没广播出去」这一段不能清：联动控制器此时仍是 off，
@@ -1722,9 +1710,6 @@ class _KlineChartState extends State<KlineChart> {
           !_iAmCrosshairOwner) {
         setState(() {
           _clearCrosshairState();
-          if (widget.displayLevel != null && widget.bars.isNotEmpty) {
-            _viewport.showAllBars();
-          }
         });
         return;
       }
@@ -1739,10 +1724,14 @@ class _KlineChartState extends State<KlineChart> {
         return;
       }
     }
-    if (turnedOff &&
-        widget.displayLevel != null &&
-        widget.bars.isNotEmpty) {
-      _viewport.showAllBars();
+    // 关闭十字线只清十字线状态，不重置各窗视口：分窗每窗缩放/位置保持不变。
+    // 主窗本地三态与共用信息开关对齐（例如别处关掉停靠面板时）。
+    if (s != null &&
+        s.crosshairOn &&
+        _crosshairMode != CrosshairMode.off) {
+      _crosshairMode = s.crosshairTooltip
+          ? CrosshairMode.withTooltip
+          : CrosshairMode.linesOnly;
     }
     setState(() {});
   }
@@ -2506,8 +2495,7 @@ class _KlineChartState extends State<KlineChart> {
   void _onWheel(PointerScrollEvent e, double mainPlotH) {
     _clearTickIdleYinYang();
     if (widget.bars.isEmpty || !_viewport.ready || _chartSize.width <= 0) return;
-    // 十字线开着时在本窗缩放：本窗接管为主窗，其余窗跟着切到同一视口，
-    // 否则竖线/横线会与其它窗错位。
+    // 十字线开着时可在本窗自行缩放/平移：只改本窗视口，绝不影响其它分窗。
     if (_crosshairEnabled) _iAmCrosshairOwner = true;
 
     // 滚轮一动手，顶边栏亮出「横向/竖向」标志（翻信息框时也亮，提示当前轴）；
@@ -3490,8 +3478,8 @@ class _KlineChartState extends State<KlineChart> {
   /// 关 → 仅十字线（滚轮可缩放）→ 十字线+tooltip → 全关。
   ///
   /// 回到「全关」后下一次必定从「仅十字线」重新开始。多窗时必须把开关广播出去：
-  /// 其余窗靠 `ChartSyncController.publishCrosshair` 跟线，关态还要触发
-  /// `_restoreViewports()`，这正是「第三次双击还原到双击前状态」的来源。
+  /// 其余窗靠 `ChartSyncController.publishCrosshair` 跟线；关闭十字线只清状态，
+  /// 不改各窗原有的缩放/平移（开启时也不接管，所以不需要还原）。
   void _cycleCrosshair(Offset pos, double plotTop, double contentBottom) {
     _clearTickIdleYinYang(rebuild: false);
     // 切态时先解除 Ctrl 图表冻结：冻结只属于「图表不动、信息窗随线读历史」的那一段。
@@ -3622,7 +3610,7 @@ class _KlineChartState extends State<KlineChart> {
 
     // 十字线激活：屏蔽步退/步进/播放，只保留中间双击切三态 + 点击跟线
     if (_crosshairEnabled) {
-      // 在别的窗点线也接管主窗：各窗视口本来就已对齐，不会跳。
+      // 在别的窗点线也接管主窗：各窗保持各自视口，不跳。
       _iAmCrosshairOwner = true;
       if (zone != 1) {
         _middleTapTimer?.cancel();
@@ -5167,11 +5155,11 @@ class _KlineChartState extends State<KlineChart> {
 
         // 非主窗：把主窗广播的十字线落到本窗坐标系。
         // 按「bar 下标 + 价格」换算：竖线是同一根 K，横线是同一价格；
-        // 十字线开启时各窗视口已被控制器切到同一段，两者落在同一像素。
+        // 各窗视口始终独立，同一根 K 在各自缩放/平移下落到各自的位置。
         // 主窗自己绝不走这一支：主窗刚开、还没广播时 owner 还是 null，
         // 若按「身份不相等」判断会把主窗自己的十字线当场清掉。
-        // timeMs 跨周期口径：视口不接管，所有非主窗都要把线落上去；
-        // levelIdx 旧口径：仍按 owner 身份判定，行为与原来一致。
+        // timeMs 跨周期口径：所有非主窗都按时刻把线落上去；
+        // levelIdx 层级口径：按 owner 身份判定。
         final syncedCrosshair = widget.sync != null &&
             !_iAmCrosshairOwner &&
             (widget.sync!.crosshairMatchMode == CrosshairMatchMode.timeMs ||

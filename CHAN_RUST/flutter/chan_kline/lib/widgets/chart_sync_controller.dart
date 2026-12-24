@@ -7,11 +7,11 @@ import 'kline_viewport.dart';
 
 /// 十字线联动口径。
 ///
-/// - [levelIdx]（旧）：层级分窗专用。owner = 层号，各窗 bars 同源同长，
-///   开启时接管其余窗视口，bar 下标直接套用；关闭时还原。
-/// - [timeMs]（新）：K线画板跨周期专用。owner = 槽位（画板四窗 displayLevel
-///   可能相同，不能用层号），广播带时点、**绝不接管视口**，各窗按 timeMs
-///   在自己 bars 上找「同一时刻」的 K。
+/// - [levelIdx]：层级分窗专用。owner = 层号，各窗 bars 同源同长，
+///   bar 下标直接套用；**只广播坐标，绝不接管/还原任何窗视口**。
+/// - [timeMs]：K线画板跨周期专用。owner = 槽位（画板四窗 displayLevel
+///   可能相同，不能用层号），广播带时点，各窗按 timeMs 在自己 bars 上
+///   找「同一时刻」的 K；同样绝不改视口。
 ///
 /// 两套口径互不干扰：main.dart 层级窗与分笔画板不传新参数，默认走 levelIdx。
 enum CrosshairMatchMode { levelIdx, timeMs }
@@ -40,45 +40,13 @@ class AsOfLookupCache {
   }
 }
 
-/// 十字线接管前的视口快照：关掉十字线时原样还回去。
-///
-/// 只记「怎么看」（x 窗口 / y 缩放与平移），不记 `allXMax` 这类数据边界：
-/// 接管期间如果又步进了新 K，边界必须跟着数据走，不能被旧快照倒推回去。
-class _ViewportSnapshot {
-  _ViewportSnapshot.of(KlineViewport v)
-      : viewXMin = v.viewXMin,
-        viewXMax = v.viewXMax,
-        yZoomRatio = v.yZoomRatio,
-        yShiftRatio = v.yShiftRatio,
-        ready = v.ready,
-        userAdjustedView = v.userAdjustedView;
-
-  final double viewXMin;
-  final double viewXMax;
-  final double yZoomRatio;
-  final double yShiftRatio;
-  final bool ready;
-  final bool userAdjustedView;
-
-  void applyTo(KlineViewport v) {
-    v.viewXMin = viewXMin;
-    v.viewXMax = viewXMax;
-    v.yZoomRatio = yZoomRatio;
-    v.yShiftRatio = yShiftRatio;
-    v.ready = ready;
-    v.userAdjustedView = userAdjustedView;
-  }
-}
-
-/// 层级分窗联动控制器（第二版口径，2026-11-02 用户确认）。
+/// 层级分窗联动控制器（2026-12-24 口径）。
 ///
 /// - 每窗各自一份 [KlineViewport]：放大/缩小/平移互不牵连；
 /// - 主副比例仍全窗共用一份：拖任一窗分割线，所有窗几何一起变；
-/// - 十字线：任一窗都能开启。开启瞬间，该窗成为「主窗」，其余窗的视口
-///   临时切到主窗同一段（同一根 K 同一列、同一价格同一行）；关闭后，
-///   其余窗恢复各自开启前的缩放/位置；
-/// - 十字线开启期间，若某窗视窗里看不到十字线那根 K，该窗自己平移把它带进可见区
-///   （只平移、不改缩放，见 `KlineChart._applySyncedCrosshair`）；
+/// - 十字线：任一窗都能开启。只广播 bar/价格/信息开关，**绝不接管、平移、
+///   还原任何窗的视口**；开启窗保持自己的缩放，关闭后各窗也原样不动；
+/// - 分窗十字信息窗停在开启它的那一格 K 线图上，不搬去独立停靠面板；
 /// - as-of 结构（中枢/合并/连线）全窗同源，禁止非主窗看见末态未来数据。
 class ChartSyncController extends ChangeNotifier {
   ChartSyncController({double mainFraction = kDefaultMainFraction})
@@ -148,7 +116,7 @@ class ChartSyncController extends ChangeNotifier {
   /// 轮盘「向后移动」松手后留下的冻结起点竖线时间戳；null=没有锚点线。
   int? _crosshairAnchorTimeMs;
 
-  /// 每次「十字线开启 / 换主窗」自增；窗用它判断要不要重新接管视口。
+  /// 每次「十字线开启 / 换主窗」自增；窗用它判断要不要重算联动状态。
   int _crosshairTakeoverSeq = 0;
 
   /// 十字线坐标窄通知源：只移动十字线（bar/价格变化、开关/主窗/冻结/视口都没变）
@@ -158,12 +126,6 @@ class ChartSyncController extends ChangeNotifier {
   Listenable get crosshairVisualListenable => _crosshairVisualRevision;
   int get crosshairVisualRevision => _crosshairVisualRevision.value;
   void _notifyCrosshairVisual() => _crosshairVisualRevision.value++;
-
-  /// 开启前各窗视口快照：关闭时还原。
-  final Map<int, _ViewportSnapshot> _savedViewports = {};
-
-  /// 主窗上次被抄走的视口签名：十字线开着时主窗缩放/平移，其余窗要继续跟。
-  String? _ownerViewportSig;
 
   bool get crosshairOn => _crosshairOn;
   int? get crosshairBarIdx => _crosshairBarIdx;
@@ -248,9 +210,8 @@ class ChartSyncController extends ChangeNotifier {
   ///
   /// [ownerLevel] 为层级窗身份（旧口径）；[ownerKey] 为真实窗口身份
   /// （K线画板传 slot，因为它的多个周期窗 displayLevel 都是 0）。
-  /// [matchMode] 决定用哪套联动语义，默认 [CrosshairMatchMode.levelIdx]：
-  /// 旧口径开启/换主窗时接管其余窗视口、关闭时还原；
-  /// [CrosshairMatchMode.timeMs] 跨周期口径只广播时点，**绝不碰视口**。
+  /// [matchMode] 决定用哪套联动语义，默认 [CrosshairMatchMode.levelIdx]；
+  /// 两套口径都只广播信息，**绝不碰任何窗视口**。
   /// [barTimeMs] 为主窗十字线那根 K 的时间戳，供其它周期窗对位。
   /// [tooltip] 为十字信息是否打开：鼠标跨窗后信息跟着新主窗走。
   /// [anchorTimeMs] 为轮盘「向后移动」松手留下的冻结起点竖线时间戳。
@@ -272,7 +233,6 @@ class ChartSyncController extends ChangeNotifier {
           _crosshairBarIdx != null ||
           _crosshairTooltip ||
           _crosshairAnchorTimeMs != null;
-      final wasLevelIdx = _crosshairMatchMode == CrosshairMatchMode.levelIdx;
       _crosshairOn = false;
       _crosshairBarIdx = null;
       _crosshairPrice = null;
@@ -284,9 +244,6 @@ class ChartSyncController extends ChangeNotifier {
       _crosshairFrozenTimeMs = null;
       _crosshairAnchorTimeMs = null;
       _crosshairMatchMode = CrosshairMatchMode.levelIdx;
-      _ownerViewportSig = null;
-      // 跨周期口径从不接管视口，关闭时自然无需还原。
-      if (wasLevelIdx) _restoreViewports();
       if (changed) notifyListeners();
       return;
     }
@@ -323,31 +280,13 @@ class ChartSyncController extends ChangeNotifier {
     _crosshairMatchMode = mode;
     _crosshairBarTimeMs = barTimeMs;
 
-    var viewportChanged = false;
-    if (mode == CrosshairMatchMode.timeMs) {
-      // 跨周期联动：只广播信息，绝不接管视口。各窗保持自己的缩放/平移，
-      // 换主窗只自增序号让被动窗重算，不动任何视口。
-      if (ownerChanged) _crosshairTakeoverSeq++;
-    } else {
-      // 旧层级口径：接管/还原/主窗缩放跟随逻辑原样保留。
-      if (effectiveOwner != null && (!wasOn || ownerChanged || modeChanged)) {
-        if (!wasOn) _captureViewports();
-        _takeOverViewport(effectiveOwner);
-        _ownerViewportSig = _viewportSignature(effectiveOwner);
-        _crosshairTakeoverSeq++;
-      } else if (effectiveOwner != null) {
-        final sig = _viewportSignature(effectiveOwner);
-        if (sig != _ownerViewportSig) {
-          _ownerViewportSig = sig;
-          _takeOverViewport(effectiveOwner);
-          viewportChanged = true;
-        }
-      }
+    // 只广播信息，绝不碰任何窗视口：各窗始终保持自己的缩放/平移。
+    // 开启/换主窗只自增序号让被动窗重算，不动任何视口。
+    if (effectiveOwner != null && (!wasOn || ownerChanged || modeChanged)) {
+      _crosshairTakeoverSeq++;
     }
 
-    final structuralChanged =
-        structuralBefore || viewportChanged;
-    if (structuralChanged) {
+    if (structuralBefore) {
       notifyListeners();
     } else if (visualChanged) {
       // 仅坐标移动：走窄通知，不触发全窗 setState/build。
@@ -355,42 +294,14 @@ class ChartSyncController extends ChangeNotifier {
     }
   }
 
-  String _viewportSignature(int level) {
-    final v = _viewports[level];
-    if (v == null) return '';
-    return '${v.viewXMin}/${v.viewXMax}/${v.yZoomRatio}/${v.yShiftRatio}';
-  }
-
-  /// 开十字线前记下各窗各自的视口（含主窗）。
+  /// 只切换十字信息开关，不改十字线位置、不改主窗（关闭停靠面板用）。
   ///
-  /// 主窗也要记：十字线开着时若用户改到别的窗操作（主窗换手），原主窗会被
-  /// 接管成新主窗的视口，关闭时必须能还回它自己开十字线前的位置。
-  void _captureViewports() {
-    _savedViewports.clear();
-    for (final e in _viewports.entries) {
-      _savedViewports[e.key] = _ViewportSnapshot.of(e.value);
-    }
-  }
-
-  /// 把主窗的视口抄给其余窗：同一根 K 同一列、同一价格同一行。
-  void _takeOverViewport(int owner) {
-    final src = _viewports[owner];
-    if (src == null) return;
-    final snap = _ViewportSnapshot.of(src);
-    for (final e in _viewports.entries) {
-      if (e.key == owner) continue;
-      snap.applyTo(e.value);
-    }
-  }
-
-  /// 关十字线：各窗回到开启前自己的缩放/位置。
-  void _restoreViewports() {
-    if (_savedViewports.isEmpty) return;
-    for (final e in _savedViewports.entries) {
-      final vp = _viewports[e.key];
-      if (vp != null) e.value.applyTo(vp);
-    }
-    _savedViewports.clear();
+  /// 关闭钮回调可能落在并不持有十字线的窗上，不能拿那窗的坐标/层号重新
+  /// broadcast，否则会偷换主窗并把十字线位置挪走。
+  void setCrosshairTooltip(bool show) {
+    if (!_crosshairOn || _crosshairTooltip == show) return;
+    _crosshairTooltip = show;
+    notifyListeners();
   }
 
   @override

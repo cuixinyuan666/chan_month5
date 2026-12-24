@@ -83,7 +83,7 @@ void main() {
     expect(sync.crosshairMatchMode, CrosshairMatchMode.levelIdx);
   });
 
-  test('旧 levelIdx 口径不变：仍按层号接管与还原视口', () {
+  test('levelIdx 口径：开启/关闭同样不接管、不还原任何窗视口', () {
     final sync = ChartSyncController();
     for (var k = 0; k < 4; k++) {
       sync.viewportFor(k)
@@ -92,11 +92,16 @@ void main() {
     }
 
     sync.publishCrosshair(on: true, barIdx: 9, price: 11.0, ownerLevel: 2);
-    expect(sync.viewportFor(0).viewXMin, sync.viewportFor(2).viewXMin,
-        reason: '旧口径仍把其余窗视口抄成主窗');
+    expect(sync.viewportFor(0).viewXMin, 0.0,
+        reason: '各窗保持自己的视口，不得抄成主窗');
+    expect(sync.viewportFor(1).viewXMin, 100.0);
+    expect(sync.viewportFor(3).viewXMin, 300.0);
     expect(sync.crosshairOwnerLevel, 2);
 
     sync.publishCrosshair(on: false);
-    expect(sync.viewportFor(0).viewXMin, 0.0, reason: '旧口径关闭后还原');
+    expect(sync.viewportFor(0).viewXMin, 0.0, reason: '关闭后也不改动视口');
+    expect(sync.viewportFor(1).viewXMin, 100.0);
+    expect(sync.viewportFor(2).viewXMin, 200.0);
+    expect(sync.viewportFor(3).viewXMin, 300.0);
   });
 }

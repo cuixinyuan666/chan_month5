@@ -7464,13 +7464,16 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
           return ValueListenableBuilder<bool>(
             valueListenable: _tooltipBridge.shown,
             builder: (context, shown, _) {
+              // 分窗内悬浮信息窗不经过共享桥；即使桥里残留旧 shown，也不得
+              // 在分窗模式下弹出独立停靠窗去推挤网格、改动各窗视口。
+              final dockShown = shown && !_splitActive;
               if (landscape) {
                 // 横屏：左侧固定停靠，图表让位到右侧。
                 return Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Offstage(
-                      offstage: !shown,
+                      offstage: !dockShown,
                       child: SizedBox(
                         width: _tooltipPanelWidth,
                         child: _buildDockedTooltipPanel(h),
@@ -7487,7 +7490,7 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
                 children: [
                   Expanded(child: child),
                   Offstage(
-                    offstage: !shown,
+                    offstage: !dockShown,
                     child: SizedBox(
                       height: panelH,
                       child: _buildDockedTooltipPanel(
@@ -7510,17 +7513,18 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
         return ValueListenableBuilder<bool>(
           valueListenable: _tooltipBridge.shown,
           builder: (context, shown, _) {
+            final dockShown = shown && !_splitActive;
             return Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Offstage(
-                  offstage: !shown,
+                  offstage: !dockShown,
                   child: SizedBox(
                     width: _tooltipPanelWidth,
                     child: _buildDockedTooltipPanel(h),
                   ),
                 ),
-                Offstage(offstage: !shown, child: _buildTooltipDragHandle()),
+                Offstage(offstage: !dockShown, child: _buildTooltipDragHandle()),
                 Expanded(child: child),
               ],
             );
@@ -8080,12 +8084,10 @@ Future<void> _openKeyPointStats({bool closeSettingsSheet = false}) async {
       mobileLayout: split ? false : _useAndroidInteraction,
       // 点击热区闪光与布局无关：安卓交互模式下单图/分窗都闪。
       tapFlashEnabled: _useAndroidInteraction,
-      // tooltip 停靠面板只有一块，但每个窗都要能往里写：
-      // 鼠标跨到哪个窗，信息就换成那个窗所在层级的内容。
-      tooltipBridge: _tooltipBridge,
-      // 十字信息统一走桥接、由父层按方向停靠（桌面左侧 / 安卓横屏左侧 / 安卓竖屏底部）。
-      // 之前安卓为 false 走 chart 内部悬浮，现改为 true 关闭悬浮、改停靠。
-      dockTooltipPanel: true,
+      // 分窗：每窗内部悬浮信息窗，保留在开启十字线的那一格 K 线图上，
+            // 不占宽、不推挤分窗网格，也不改各窗缩放比例。
+            tooltipBridge: split ? null : _tooltipBridge,
+            dockTooltipPanel: !split,
     );
     // 子窗口全屏按钮已迁到顶栏（下拉选目标子窗口）；窗格内不再放按钮，
     // K 标签统一贴格子右缘（由 LevelChartGrid 的 _PaneChrome 绘制）。

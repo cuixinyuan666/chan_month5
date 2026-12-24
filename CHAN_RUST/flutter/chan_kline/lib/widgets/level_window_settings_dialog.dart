@@ -119,8 +119,8 @@ class _LevelWindowSettingsDialogState extends State<LevelWindowSettingsDialog> {
                 '副图指标一律不默认启用；要看就点该窗对应的指标面板自行勾选。\n'
                 '每一窗都能操作：步进（颗粒度＝K0 一根 K）、播放、缩放、平移、十字线；'
                 '各窗缩放/位置互不影响。\n'
-                '开启十字线时，其余窗会切到开启窗同一段视口：'
-                '同一根 K 的竖线、同一价格的横线落在同一像素；关闭后各窗恢复原位。',
+                '开启/关闭十字线或十字信息窗时不会接管、还原或改动任何窗的缩放比例；'
+                '十字信息窗保留在开启它的那一格 K 线图上。',
                 style: TextStyle(fontSize: 12, height: 1.6),
               ),
               const SizedBox(height: 12),
