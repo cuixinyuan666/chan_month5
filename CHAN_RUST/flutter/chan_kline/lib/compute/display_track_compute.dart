@@ -694,12 +694,24 @@ class DisplayTrackComputer {
     var nextIdx = anchor.idx + 1;
     var prevX = anchor.x2;
     var prevPrice = anchor.close;
+    LevelLineEndpoint? anchorPole;
     for (final p in poles) {
       if (p.barIdx == anchor.x2) {
-        prevPrice = p.price;
+        anchorPole = p;
         break;
       }
     }
+    if (anchorPole == null && anchor.idx == 0 && anchor.x2 > anchor.x1) {
+      // 首框合成单元右沿是合并框边界，不一定恰好是分型极点所在根。
+      // 按锚点终点极值取首框内对应的父层盖章极点价作为下一根起价；
+      // 直接退回 anchor.close 会丢掉首框极点（如 300418 K0 idx=31 的 12@85）。
+      final extreme = anchor.dir >= 0 ? anchor.high : anchor.low;
+      for (final p in poles) {
+        if (p.barIdx < anchor.x1 || p.barIdx > anchor.x2) continue;
+        if ((p.price - extreme).abs() <= 1e-9) anchorPole = p;
+      }
+    }
+    if (anchorPole != null) prevPrice = anchorPole.price;
     for (final p in newer) {
       if (p.barIdx <= prevX) continue;
       final range = _parentRangeExtremes(unitLevel, prevX, p.barIdx);
