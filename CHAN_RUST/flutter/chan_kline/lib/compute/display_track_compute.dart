@@ -387,6 +387,17 @@ class DisplayTrackComputer {
     }
     if (waitConfirm) return const [];
     if (virtualUnits.isNotEmpty) {
+      final parentHeadFrames = displayFrames(unitLevel);
+      final parentFormal = parentHeadFrames.isNotEmpty &&
+          !parentHeadFrames.first.beforeFirstStandardFx;
+      if (parentFormal) {
+        // 首根重算必须先于尾段派生：否则尾段仍按引擎旧首框起算，
+        // 重算后首框扩张会与尾段/冻结单元重叠（全层同构，禁止层级特例）。
+        virtualUnits = _rebaseHeadOnParentFrame(
+          virtualUnits,
+          unitLevel: unitLevel,
+        );
+      }
       virtualUnits = _syncTailUnitsWithParentDisplay(
         unitLevel,
         asOf ?? (bars.isEmpty ? -1 : bars.last.idx),
@@ -651,12 +662,6 @@ class DisplayTrackComputer {
         s.idx,
     };
     if (frozenIdx.isEmpty) return units;
-    K1Bar? anchor;
-    for (final u in units) {
-      if (!frozenIdx.contains(u.idx)) continue;
-      if (anchor == null || u.idx > anchor.idx) anchor = u;
-    }
-    if (anchor == null) return units;
 
     final parentUnits =
         unitLevel >= 1 ? poleUnitsOfLevel(unitLevel) : const <K1Bar>[];
@@ -682,14 +687,50 @@ class DisplayTrackComputer {
     }
     if (poles.isEmpty) return units;
 
+    // 首框重算后，引擎已冻结的后续单元若仍按旧首框起点生成，会和重算后的
+    // 首框重叠（如 601098 idx3239 K5 的 0..1618 与 508..2617）。
+    // 冻结历史保留，但重叠左段裁到前一根右沿并按父层区间/极点重算四价；
+    // 完全被前一根覆盖的冻结单元按同一根 K 线处理直接丢弃（全层同构）。
+    final keptFrozen = <K1Bar>[];
+    var overlapAdjusted = false;
+    for (final u in units) {
+      if (!frozenIdx.contains(u.idx)) continue;
+      if (keptFrozen.isEmpty) {
+        keptFrozen.add(u);
+        continue;
+      }
+      final prev = keptFrozen.last;
+      if (u.x2 <= prev.x2) {
+        overlapAdjusted = true;
+        continue;
+      }
+      if (u.x1 < prev.x2) {
+        overlapAdjusted = true;
+        final rebuilt = _reclipOverlappedFrozenUnit(
+          unitLevel: unitLevel,
+          unit: u,
+          prev: prev,
+          poles: poles,
+        );
+        if (rebuilt != null) keptFrozen.add(rebuilt);
+        continue;
+      }
+      keptFrozen.add(u);
+    }
+    if (keptFrozen.isEmpty) return units;
+    final anchor = keptFrozen.last;
+
     final newer = <LevelLineEndpoint>[
       for (final p in poles)
         if (p.barIdx > anchor.x2) p,
     ];
 
     final out = <K1Bar>[
-      for (final u in units)
-        if (u.idx <= anchor.idx) u,
+      if (overlapAdjusted)
+        ...keptFrozen
+      else
+        for (final u in units)
+          if (u.idx <= anchor.idx) u,
     ];
     var nextIdx = anchor.idx + 1;
     var prevX = anchor.x2;
@@ -808,6 +849,60 @@ class DisplayTrackComputer {
     }
     if (high == null || low == null) return null;
     return (high: high!, low: low!);
+  }
+
+  /// 前一根单元端点对应的父层极点价：优先右端精确对齐的极点，
+  /// 否则在单元框内取与端点同极值的父层极点；找不到退回收盘。
+  double _unitPolePrice(K1Bar unit, List<LevelLineEndpoint> poles) {
+    for (final p in poles) {
+      if (p.barIdx == unit.x2) return p.price;
+    }
+    final extreme = unit.dir >= 0 ? unit.high : unit.low;
+    for (final p in poles) {
+      if (p.barIdx < unit.x1 || p.barIdx > unit.x2) continue;
+      if ((p.price - extreme).abs() <= 1e-9) return p.price;
+    }
+    return unit.close;
+  }
+
+  /// 引擎冻结单元左端与重算后的前一根单元重叠：保留右端与 idx/确认步，
+  /// 左端裁到前一根右沿，按前一根端点极点价 + 父层区间极值重算四价。
+  K1Bar? _reclipOverlappedFrozenUnit({
+    required int unitLevel,
+    required K1Bar unit,
+    required K1Bar prev,
+    required List<LevelLineEndpoint> poles,
+  }) {
+    final nx1 = prev.x2;
+    final nx2 = unit.x2;
+    if (nx1 >= nx2) return null;
+    final startPrice = _unitPolePrice(prev, poles);
+    var endPrice = unit.close;
+    for (final p in poles) {
+      if (p.barIdx == nx2) {
+        endPrice = p.price;
+        break;
+      }
+    }
+    final range = _parentRangeExtremes(unitLevel, nx1, nx2);
+    var high = range?.high ?? (startPrice > endPrice ? startPrice : endPrice);
+    var low = range?.low ?? (startPrice < endPrice ? startPrice : endPrice);
+    if (startPrice > high) high = startPrice;
+    if (endPrice > high) high = endPrice;
+    if (startPrice < low) low = startPrice;
+    if (endPrice < low) low = endPrice;
+    final dir = endPrice >= startPrice ? 1 : -1;
+    return K1Bar(
+      idx: unit.idx,
+      dir: dir,
+      x1: nx1,
+      x2: nx2,
+      open: startPrice,
+      high: high,
+      low: low,
+      close: endPrice,
+      confirmX: unit.confirmX,
+    );
   }
 
   /// idx>=2 的续接动态 K（2026-11-24 口径，全层同构）。
@@ -1269,6 +1364,14 @@ class DisplayTrackComputer {
 
     final parentPreFirst = displayFrames(unitLevel).isNotEmpty &&
         displayFrames(unitLevel).first.beforeFirstStandardFx;
+    if (!parentPreFirst && virtualUnits.isNotEmpty) {
+      // 合并框轨与蜡烛轨同源：正式分型阶段必须先做首框重算，再派生尾段，
+      // 否则首框跨度与尾段/冻结单元脱节，合并框会裂框或盖错章（全层同构）。
+      virtualUnits = _rebaseHeadOnParentFrame(
+        virtualUnits,
+        unitLevel: unitLevel,
+      );
+    }
     if (parentPreFirst &&
         preFirstEngineUnitsUseParentHead(
           unitLevel: unitLevel,
