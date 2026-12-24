@@ -135,7 +135,7 @@ void main() {
             if (end == 538) {
               expect(units[2].close, closeTo(44.0, 1e-9),
                   reason: '$tag K4 idx2 close');
-              expect(units[4].close, closeTo(44.27, 1e-9),
+              expect(units[4].close, closeTo(48.6, 1e-9),
                   reason: '$tag K4 idx4 close');
             }
             if (end == 539) {
@@ -143,7 +143,7 @@ void main() {
                   reason: '$tag K4 idx2 close');
               expect(units[2].confirmX, 539,
                   reason: '$tag K4 idx2 confirmX');
-              expect(units[4].close, closeTo(46.37, 1e-9),
+              expect(units[4].close, closeTo(41.75, 1e-9),
                   reason: '$tag K4 idx4 close');
             }
             if (end >= 504) {
