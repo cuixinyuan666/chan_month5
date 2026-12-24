@@ -205,7 +205,7 @@ void main() {
         expect(tail.open, 52.58, reason: '$tag idx1 open');
         expect(tail.high, 57.38, reason: '$tag idx1 high');
         expect(tail.low, 52.58, reason: '$tag idx1 low');
-        expect(tail.close, 54.88, reason: '$tag idx1 close');
+        expect(tail.close, 53.03, reason: '$tag idx1 close');
         expect(tail.confirmX, 73, reason: '$tag idx1 confirmX');
 
         final lines = linesFromStampedFrames(

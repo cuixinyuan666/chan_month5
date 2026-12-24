@@ -837,7 +837,13 @@ class DisplayTrackComputer {
       var low = range?.low ?? prevPrice;
       if (prevPrice > high) high = prevPrice;
       if (prevPrice < low) low = prevPrice;
-      final tailClose = _parentTailClose(unitLevel, asOf) ?? prevPrice;
+      // 全层同构（2026-12-22 口径）：尾段收盘取上一窗口最新 K 收盘。
+      // K1 的上一层是 K0 原始 K，`_parentTailClose(0)` 为 null（该分支保留给
+      // 首分型前 K1 idx=1 的待定口径）；正式阶段尾段派生必须直接取 K0 当前
+      // 那根收盘，否则 K1 退回 prevPrice 并沿 K2/K3… 逐层继承旧收盘。
+      final tailClose = (unitLevel == 0 && bars.isNotEmpty)
+          ? bars[asOf < bars.length ? asOf : bars.length - 1].close
+          : (_parentTailClose(unitLevel, asOf) ?? prevPrice);
       final close = tailClose.clamp(low, high).toDouble();
       out.add(K1Bar(
         idx: nextIdx,
