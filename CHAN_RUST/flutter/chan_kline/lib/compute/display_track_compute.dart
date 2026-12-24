@@ -693,6 +693,7 @@ class DisplayTrackComputer {
     // 完全被前一根覆盖的冻结单元按同一根 K 线处理直接丢弃（全层同构）。
     final keptFrozen = <K1Bar>[];
     var overlapAdjusted = false;
+    var gapAdjusted = false;
     for (final u in units) {
       if (!frozenIdx.contains(u.idx)) continue;
       if (keptFrozen.isEmpty) {
@@ -715,10 +716,53 @@ class DisplayTrackComputer {
         if (rebuilt != null) keptFrozen.add(rebuilt);
         continue;
       }
+      if (u.x1 > prev.x2) {
+        // 首框重算缩窄后，引擎冻结单元仍可能按旧首框右沿起算，
+        // 在 prev.x2 与 u.x1 之间留下空隙（如 300949 idx539 K4 的 65→405）。
+        // 必须先用父层盖章极点补齐缺失腿；补不齐则丢弃这份旧锚冻结段，
+        // 由后面的父层极点统一派生，禁止把带空隙的旧单元直接当锚点保留。
+        gapAdjusted = true;
+        var bx = prev.x2;
+        var bp = _unitPolePrice(prev, poles);
+        for (final p in poles) {
+          if (p.barIdx <= bx || p.barIdx > u.x1) continue;
+          keptFrozen.add(_derivedDisplayLeg(
+            unitLevel: unitLevel,
+            idx: -1,
+            prevX: bx,
+            prevPrice: bp,
+            p: p,
+          ));
+          bx = p.barIdx;
+          bp = p.price;
+        }
+        if (bx != u.x1 || u.x2 <= bx) continue;
+        keptFrozen.add(u);
+        continue;
+      }
       keptFrozen.add(u);
     }
     if (keptFrozen.isEmpty) return units;
-    final anchor = keptFrozen.last;
+    var normalizedFrozen = keptFrozen;
+    if (gapAdjusted) {
+      // 补腿后必须重排 idx，保持单元序列连续（冻结单元的原值除 idx 外不改）。
+      var seq = keptFrozen.first.idx;
+      normalizedFrozen = <K1Bar>[
+        for (final u in keptFrozen)
+          K1Bar(
+            idx: seq++,
+            dir: u.dir,
+            x1: u.x1,
+            x2: u.x2,
+            open: u.open,
+            high: u.high,
+            low: u.low,
+            close: u.close,
+            confirmX: u.confirmX,
+          ),
+      ];
+    }
+    final anchor = normalizedFrozen.last;
 
     final newer = <LevelLineEndpoint>[
       for (final p in poles)
@@ -726,8 +770,8 @@ class DisplayTrackComputer {
     ];
 
     final out = <K1Bar>[
-      if (overlapAdjusted)
-        ...keptFrozen
+      if (overlapAdjusted || gapAdjusted)
+        ...normalizedFrozen
       else
         for (final u in units)
           if (u.idx <= anchor.idx) u,
@@ -744,35 +788,39 @@ class DisplayTrackComputer {
     }
     if (anchorPole == null && anchor.idx == 0 && anchor.x2 > anchor.x1) {
       // 首框合成单元右沿是合并框边界，不一定恰好是分型极点所在根。
-      // 按锚点终点极值取首框内对应的父层盖章极点价作为下一根起价；
-      // 直接退回 anchor.close 会丢掉首框极点（如 300418 K0 idx=31 的 12@85）。
-      final extreme = anchor.dir >= 0 ? anchor.high : anchor.low;
+      // 必须按父层首框 fx 取对应极点（TOP→高点、BOTTOM→低点），不能只看
+      // anchor.dir：重算后的首单元可能 dir=-1，但父层首框仍是 TOP，
+      // 按低点匹配会漏掉高点极点并退回收盘（如 300949 idx504 K4）。
+      final headFx = fxs.isNotEmpty ? fxs.first : '';
+      bool samePrice(double a, double b) => (a - b).abs() <= 1e-9;
       for (final p in poles) {
         if (p.barIdx < anchor.x1 || p.barIdx > anchor.x2) continue;
-        if ((p.price - extreme).abs() <= 1e-9) anchorPole = p;
+        if ((headFx == 'TOP' && samePrice(p.price, anchor.high)) ||
+            (headFx == 'BOTTOM' && samePrice(p.price, anchor.low))) {
+          anchorPole = p;
+          break;
+        }
+      }
+      if (anchorPole == null) {
+        for (final p in poles) {
+          if (p.barIdx < anchor.x1 || p.barIdx > anchor.x2) continue;
+          if (samePrice(p.price, anchor.high) ||
+              samePrice(p.price, anchor.low)) {
+            anchorPole = p;
+            break;
+          }
+        }
       }
     }
     if (anchorPole != null) prevPrice = anchorPole.price;
     for (final p in newer) {
       if (p.barIdx <= prevX) continue;
-      final range = _parentRangeExtremes(unitLevel, prevX, p.barIdx);
-      var high = range?.high ?? (prevPrice > p.price ? prevPrice : p.price);
-      var low = range?.low ?? (prevPrice < p.price ? prevPrice : p.price);
-      if (prevPrice > high) high = prevPrice;
-      if (p.price > high) high = p.price;
-      if (prevPrice < low) low = prevPrice;
-      if (p.price < low) low = p.price;
-      final dir = p.price >= prevPrice ? 1 : -1;
-      out.add(K1Bar(
+      out.add(_derivedDisplayLeg(
+        unitLevel: unitLevel,
         idx: nextIdx++,
-        dir: dir,
-        x1: prevX,
-        x2: p.barIdx,
-        open: prevPrice,
-        high: high,
-        low: low,
-        close: p.price,
-        confirmX: p.barIdx,
+        prevX: prevX,
+        prevPrice: prevPrice,
+        p: p,
       ));
       prevX = p.barIdx;
       prevPrice = p.price;
@@ -851,16 +899,48 @@ class DisplayTrackComputer {
     return (high: high!, low: low!);
   }
 
+  /// 按父层盖章极点派生一条腿（正式分型阶段尾段口径）。
+  K1Bar _derivedDisplayLeg({
+    required int unitLevel,
+    required int idx,
+    required int prevX,
+    required double prevPrice,
+    required LevelLineEndpoint p,
+  }) {
+    final range = _parentRangeExtremes(unitLevel, prevX, p.barIdx);
+    var high = range?.high ?? (prevPrice > p.price ? prevPrice : p.price);
+    var low = range?.low ?? (prevPrice < p.price ? prevPrice : p.price);
+    if (prevPrice > high) high = prevPrice;
+    if (p.price > high) high = p.price;
+    if (prevPrice < low) low = prevPrice;
+    if (p.price < low) low = p.price;
+    final dir = p.price >= prevPrice ? 1 : -1;
+    return K1Bar(
+      idx: idx,
+      dir: dir,
+      x1: prevX,
+      x2: p.barIdx,
+      open: prevPrice,
+      high: high,
+      low: low,
+      close: p.price,
+      confirmX: p.barIdx,
+    );
+  }
+
   /// 前一根单元端点对应的父层极点价：优先右端精确对齐的极点，
-  /// 否则在单元框内取与端点同极值的父层极点；找不到退回收盘。
+  /// 否则在单元框内取与端点同极值的父层极点（高低两端都匹配，不依赖
+  /// 重算后可能失真的 unit.dir）；找不到退回收盘。
   double _unitPolePrice(K1Bar unit, List<LevelLineEndpoint> poles) {
     for (final p in poles) {
       if (p.barIdx == unit.x2) return p.price;
     }
-    final extreme = unit.dir >= 0 ? unit.high : unit.low;
     for (final p in poles) {
       if (p.barIdx < unit.x1 || p.barIdx > unit.x2) continue;
-      if ((p.price - extreme).abs() <= 1e-9) return p.price;
+      if ((p.price - unit.high).abs() <= 1e-9 ||
+          (p.price - unit.low).abs() <= 1e-9) {
+        return p.price;
+      }
     }
     return unit.close;
   }

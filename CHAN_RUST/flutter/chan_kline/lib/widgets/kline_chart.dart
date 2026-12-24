@@ -7498,12 +7498,20 @@ class _KlineCompositePainter extends CustomPainter {
       }
     }
 
-    final drawAllowed = levelLineDrawAllowed(
+    final structureDrawAllowed = levelLineDrawAllowed(
       levels: levels,
       barFeatures: barFeatures,
       level: kn,
       asOf: tailIdx,
     );
+    // 首分型前（首连线/二元素章已盖的首条构建虚线）只依赖展示轨首框与
+    // 右组框，不能等本层结构层先出现——否则 300949 idx467 K4 已有两框
+    // 却没有结构层 bundle，连线通道直接早退漏画（全层同构）。
+    final preFirstDisplayLineAllowed = preFirstDisplayLinesAllowed(
+      displayFrames: displayFrames,
+      earlyDynamicUnit: earlyDynamicUnit,
+    );
+    final drawAllowed = structureDrawAllowed || preFirstDisplayLineAllowed;
     // 三层通道共用一道闸门：同一对端点只画一次；冻结段另加盖章框极点判定。
     // 盖章框极点与画框、构建线同源（12-05 盖章框口径），冻结实线才与构建虚线画在同一处。
     var stampedPoles = const <int>{};
@@ -7584,6 +7592,37 @@ class _KlineCompositePainter extends CustomPainter {
         displayKn: kn,
         gate: gate,
       );
+      return;
+    }
+    if (kn > 1) {
+      // 本层结构层尚未生成（levels 里没有 bundle），但展示轨已进入首分型前
+      // 两框阶段：按展示轨直接画首条构建虚线/首连线，不能被 bundle==null 拦掉。
+      if (drawAllowed) {
+        final style = ChartLevelLineStyle.forDisplayKn(kn);
+        _drawBuildingLevelLine(
+          canvas,
+          w,
+          plotTop,
+          plotH,
+          slotW,
+          level: kn,
+          style: style,
+          tailIdx: tailIdx,
+          confirms: const [],
+          useLegacyK1Analysis: false,
+          skipSameFrame: !trackOk,
+          gate: gate,
+        );
+        _drawPreFirstFractalTipLines(
+          canvas,
+          w,
+          plotTop,
+          plotH,
+          slotW,
+          displayKn: kn,
+          gate: gate,
+        );
+      }
       return;
     }
     // 回退：仅 K1 且无 levels 时用旧 k1Analysis

@@ -285,6 +285,18 @@ bool levelLineDrawAllowed({
   return parentFrozen.isNotEmpty || parentSnap?.unitIdx != null;
 }
 
+/// 首分型前展示轨连线通道是否允许绘制（全层同构）。
+/// 首连线/二元素章已盖的首条构建虚线只依赖展示轨首框与右组框（两框及以上），
+/// 不能等本层结构层先出现；否则本层 bundle 尚未生成时画线通道会提前早退漏画。
+bool preFirstDisplayLinesAllowed({
+  required List<KlineCombineFrame> displayFrames,
+  required bool earlyDynamicUnit,
+}) {
+  return earlyDynamicUnit &&
+      displayFrames.length > 1 &&
+      displayFrames.first.beforeFirstStandardFx;
+}
+
 /// 首分型前的动态链是否允许整链替换展示轨（Kn>0 口径）。
 ///
 /// 2026-12-02 用户确认：**动态 K 作为正常 K 参与 Kn 合并判断**。
@@ -1277,6 +1289,10 @@ K1Bar? buildPreFirstSecondBar({
   var xEnd = end.idx;
   if (!rightFixed && rangeEnd > xEnd) xEnd = rangeEnd;
   final x2 = xEnd < x1 ? x1 : xEnd;
+  // 右组反向极值落在首框交界根、且首框右端已经顶到该根时，跨度为 0：
+  // 该「第二根」与首根/续接腿重合，按一条 K 线处理直接丢弃，禁止零跨度单元
+  // （如 300949 idx538 K5：父层 K4 首框 0..405 TOP、右组 405..526 BOTTOM）。
+  if (x2 <= x1) return null;
   final hi = pole.price > end.price ? pole.price : end.price;
   final lo = pole.price < end.price ? pole.price : end.price;
   final closePx = (!rightFixed && close != null)
@@ -1347,7 +1363,43 @@ List<K1Bar> buildPreFirstUnifiedUnits({
     close: headClose,
   );
   if (h0 == null) return const [];
-  if (second == null) return <K1Bar>[h0];
+  if (second == null) {
+    // 第二根因零跨度被丢弃（与首根/续接腿重合按一条 K 线处理）时，
+    // 后续续接腿接管并从 idx=1 起顺序编号，禁止留下单元空档（全层同构）。
+    final usable = <K1Bar>[
+      for (final l in legs)
+        if (l.x2 > l.x1 && l.x1 >= h0.x2) l,
+    ];
+    if (usable.isEmpty) return <K1Bar>[h0];
+    // 后面已有续接腿时首根不再是「仅一根动态」：转为已确认，避免视图层只保留末根。
+    final head0 = K1Bar(
+      idx: h0.idx,
+      dir: h0.dir,
+      x1: h0.x1,
+      x2: h0.x2,
+      open: h0.open,
+      high: h0.high,
+      low: h0.low,
+      close: h0.close,
+      confirmX: asOf,
+    );
+    final out = <K1Bar>[head0];
+    var nextIdx = 1;
+    for (final l in usable) {
+      out.add(K1Bar(
+        idx: nextIdx++,
+        dir: l.dir,
+        x1: l.x1,
+        x2: l.x2,
+        open: l.open,
+        high: l.high,
+        low: l.low,
+        close: l.close,
+        confirmX: l.confirmX,
+      ));
+    }
+    return clampUnitSpans(out);
+  }
   return <K1Bar>[h0, second, ...legs];
 }
 
