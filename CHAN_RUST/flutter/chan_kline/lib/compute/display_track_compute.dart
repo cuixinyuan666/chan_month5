@@ -1238,6 +1238,23 @@ class DisplayTrackComputer {
       headOpen ??= c.open;
       headClose = c.close;
     }
+    // 首分型前父层首框扩张后，后续旧引擎单元可能落在新首框内部（如 000563
+    // idx2153 K5 的 0..1518 与 718..1150/1150..1518）或仍按旧首框起点生成。
+    // 不能只替换 idx=0 再原样保留 rest；必须按当前父层首框、右组与续接腿
+    // 统一重建本层单元序列（全层同构，共享路径）。
+    final asOfX = asOf ?? (bars.isEmpty ? -1 : bars.last.idx);
+    if (head.beforeFirstStandardFx && asOfX >= 0) {
+      final rebuilt = buildPreFirstUnifiedUnits(
+        bars: bars,
+        parentFrames: parentFrames,
+        asOf: asOfX,
+        headOpen: headOpen,
+        headClose: headClose,
+        tailClose: _parentTailClose(unitLevel, asOfX),
+        legs: _knDynamicLegs(unitLevel, asOfX),
+      );
+      if (rebuilt.isNotEmpty) return rebuilt;
+    }
     final rest = units.skip(1).toList();
     final u = units.first;
     return <K1Bar>[
