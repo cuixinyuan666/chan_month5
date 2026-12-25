@@ -163,7 +163,7 @@
   1. 末段开口尖端终点同样按承载单元取价：`latestFrameOpenTipEndpoint` 接受 `poleUnits`，优先取**完整落在最新框 `[x1,x2]`（截到 asOf）内的单元**，没有则取左端落在框内的单元（正在形成的单元也算），一个单元都没有才退回 K0 原始 K 扫价；有单元但只剩起点同根时返回 null、不回退 K0。单元端点与 `stampedFramePoleByUnits` 同规则（升单元高点 x2/低点 x1，降单元相反，单根取本根，同价取先出现，跳过起点同根）。更新框必须是未盖章框；相邻盖章框极点落在同一根交界 K 时只保留一个顶点，但最后盖章框索引/分型/起点端点必须推进到后框。实现：`lib/compute/chart_view_compute.dart` → `latestFrameOpenTipEndpoint` / `_openTipEndpointFromUnit` / `linesFromStampedFrames`。
   2. 相邻比值 `buildRatioChildren`、连线斜率、步进节奏、`lastLevelLineSpanAtAsOf`（K{n}回归通道基准）及回测/十字回归路径统一接入展示轨 `DisplayTrackComputer` 的 `displayFrames + poleUnits`：十字查询（`BarFeatureLookup.build` 当前与回归历史）、增量查询（`IncrementalBarFeatureLookup` 两处）、回测求值（`readEvalClockSeries` 的全部调用点：`condition_eval.dart` 3 处、`cross_eval.dart` 2 处、`trade_var_diagnose.dart` 1 处，经 `CondEvalCtx.displayTrackAt` / `evalCross(displayTrackAt:)` / `diagnoseTradeVariable(displayTrackAt:)` 透传）、回测入口 `executeStrategyBacktest`、寻优 `BacktestStepHarnessResult.trackAt` 与主界面 `_displayTrackAt` 工厂全部同源；冻结仓比值/斜率/节奏缓存带版本号（`StepFreezeSessionState.currentRatioRhythmCacheVersion`），旧版本整仓失效重算。**全层同构回映**：各层承载单元的极值价若先在单元内部某根 K 出现，端点回映到该单元跨度内同价首现的 K0 根（`refineUnitEndpointToFirstBar`，K1/K2/… 全层开启，不再有 `level == 1` 特例）；**回映范围覆盖开口终点与盖章框极点/闸门极点集合**：`latestFrameOpenTipEndpoint`（开口虚线终点）、`stampedFramePoleByUnits`（经 `framePoleForLines` 作用到 `linesFromStampedFrames` 的实线顶点，以及 `stampedFramePoleIdx` 闸门极点集合），保证虚线开口端点与转实线后的顶点同价同根（例：默认数据 K1 67@1.14；000009 日线 1192 的 K2 开口端点 1182@2.57）；同价比较统一用 `_sameLinePrice`（误差 ≤ 1e-9）。实现：`lib/compute/display_track_compute.dart`（主图与各指标共用入口）、`lib/compute/chart_view_compute.dart`、`lib/compute/adjacent_ratio_compute.dart`、`lib/compute/math_classic_compute.dart` 等。
   3. **回归通道层号规则（2026-12-16 返工确认 · 硬性）**：K{n} 回归通道的基准 = 父层 K{n+1} 连线最后一段，展示框与承载单元必须取 **`displayFrames(dkn + 1)` / `poleUnitsOfLevel(dkn + 1)`（`dkn + 1`）**，禁止传本层 `dkn` 的框/单元；`computeRegressionChannelHistoryForLevel` 的旧回调已改名 `parentDisplayFramesAt` / `parentPoleUnitsAt`（调用方自己传父层框，新代码不得使用），新代码一律传 `displayTrackAt`（内部自动取 `displayKn + 1`）。验收必须走**真实入口**（十字槽位 `BarFeatureLookup`/`lookupTradeNumeric`、增量 `IncrementalBarFeatureLookup.applyStep`、回测 `executeStrategyBacktest`）取到与十字一致的 `regress_mid_0` 且基准为 `(5, 53)`，并带「故意传 K0 本层框」的反向对照；只手动取 `displayFrames(1)` 调 `computeRegressionChannelForLevel` 不算验证接线。
-  4. **Kn→Kn+1 单元派生全层同构（2026-12-22 用户明确）**：正式分型阶段（父层首框 `beforeFirstStandardFx=false`），本层已冻结历史单元保持引擎段不变；从最后一个冻结单元之后，按父层展示轨 `displayFrames(kn-1)` 的盖章框极点序列（`framePoleForLines` + 全层回映，去重同 `linesFromStampedFrames`）依次切出已确认子单元（`confirmX` = 极点 barIdx；开/收取起/终极点价，高低取区间真实极值并包住开收），末尾接一根进行中动态子单元（起点 = 最后极点，`x2 = asOf`，方向 = 最后盖章框反向，收盘 = 上一窗口最新 K 收盘并夹在高低内，`confirmX = asOf + 1`）。父层已进入正式分型后，首分型前的 `_withK2Dynamic` / 续接腿链不得再覆盖标准阶段尾段；首分型前逻辑只对 `beforeFirstStandardFx=true` 生效。蜡烛轨与合并框轨共用同一派生结果（`_syncTailUnitsWithParentDisplay`，`display_track_compute.dart`）。复现：000009 日线 K0 idx=1192——K1 展示轨底分型 1182@2.57 → K2 下行单元收在 1182 并新起 1182..1192 动态上行单元，K2 开口虚线端点同为 1182@2.57（不再是 1192@2.57）。
+  4. **Kn→Kn+1 单元派生全层同构（2026-12-22 用户明确）**：正式分型阶段（父层首框 `beforeFirstStandardFx=false`），本层已冻结历史单元保持引擎段不变；从最后一个冻结单元之后，按父层展示轨 `displayFrames(kn-1)` 的盖章框极点序列（`framePoleForLines` + 全层回映，去重同 `linesFromStampedFrames`）依次切出已确认子单元（`confirmX` = 极点 barIdx；开/收取起/终极点价，高/低取起终点价包络——路线 A，见「Kn 已确认单元 K 线 OHLC 口径」节，不扫区间真实极值），末尾接一根进行中动态子单元（起点 = 最后极点，`x2 = asOf`，方向 = 最后盖章框反向，收盘 = 上一窗口最新 K 收盘并夹在高低内，`confirmX = asOf + 1`）。父层已进入正式分型后，首分型前的 `_withK2Dynamic` / 续接腿链不得再覆盖标准阶段尾段；首分型前逻辑只对 `beforeFirstStandardFx=true` 生效。蜡烛轨与合并框轨共用同一派生结果（`_syncTailUnitsWithParentDisplay`，`display_track_compute.dart`）。复现：000009 日线 K0 idx=1192——K1 展示轨底分型 1182@2.57 → K2 下行单元收在 1182 并新起 1182..1192 动态上行单元，K2 开口虚线端点同为 1182@2.57（不再是 1192@2.57）。
 - **冻结段（实线）**：两端都必须是本层盖章框极点，否则不画（`acceptFrozen`）。端点非盖章框极点的段 = 凭空线，用户判为 bug（002003 1m K0 idx=189 的 `44→162`）。
 - 合并框只是显示单位，**不作为几何约束**：不要求两端框相邻、不把端点吸附到框沿、也不按「最后结构段终点」丢弃历史线。这三条是 12-03 加的，已被 12-05 口径推翻（12-03 曾因跨框拒掉 `44→162` 与 `587→636`，K1 在 103..180、595..642 整段无线）。
 - **框只以「顶点身份」参与约束**（端点是不是盖章框极点），**不以「框几何关系」参与**（相邻/跨框一律不算）。12-05 的「跨框」判据已废：它把**未盖章的 UNKNOWN 框**也算进框序列，误杀 `571..610`(BOTTOM，极点 587) ↔ `622..643`(TOP，极点 636) 这对**相邻盖章框**之间的连线 —— 002003 1m K0 idx=645 复现：该线刚变实线就整条消失（冻结通道被拒、构建通道又被 `_frozenCoversPoles` 跳过，两通道都不画）。
@@ -172,6 +172,25 @@
 - 重复只由「同一对端点只画一次」处理：结构段先画，构建线里同一条会被拒。
 - 开口段（最后分型 → 当前极值）起点不得早于最后一条结构段终点，防止 136→1046 这类跨连。
 - 实现：`_LevelLineGate.acceptFrozen`（盖章框极点判定 + 同一对端点只画一次）、`acceptBuilding`（只去重）、`stampedFramePoleIdx`（盖章框极点集合）、`_paintDisplayBuildingLines`（不再调 `snapBuildingLinesToAdjacentFrames`）、`_clipBuildingLinesAfterSegEnd`（只裁开口段）。
+
+### Kn 已确认单元 K 线 OHLC 口径（路线 A · 2026-12-25 用户确认 · 全层同构 · 改前必须先问）
+
+**Kn 已确认单元（含引擎确认段与展示轨按父层极点派生的已确认子单元）的 K 线只取起终点两个极点价，不扫区间真实极值。**
+
+- 口径（Rust 引擎与 Dart 展示轨同源）：
+  - `open` = 起点极点价（上升段取起点底分型 `low`、下降段取起点顶分型 `high`，与 `kn_segment_open` / 连线起点同口径）；
+  - `close` = 终点极点价（上升段取终点顶分型 `high`、下降段取终点底分型 `low`）；
+  - `high` = `max(open, close)`，`low` = `min(open, close)`；
+  - 相邻两段共享同一极点价 → 相邻已确认 K 线至少一端（`high` 或 `low`）相等，不再出现前一根收 11.81、后一根从 11.68 起这类错位；
+- 落点：
+  - Rust：`CHAN_RUST/rust/chan_data/src/pipeline.rs` → `kn_confirmed_unit_ohlcv`，用于 `Action::First`、`Action::Pair` 与 `snapshot` 的刚冻结首段；
+  - Dart：`lib/compute/display_track_compute.dart` → `_derivedDisplayLeg`（正式分型阶段的每个已确认子单元）与 `_reclipOverlappedFrozenUnit`（首框重算后重叠裁剪段的重算四价）；
+- 不适用范围（保持各自既定口径）：
+  - 进行中动态单元（Rust `active_unit_now` / Dart 动态尾段）：仍取区间真实极值、收盘夹在高低内；
+  - 预锚动态单元（`pre_anchor_unit_ohlcv`）与首分型前动态链 / 续接腿（`_knDynamicLegs` 等，见「首分型前动态 K」节）；
+  - 首框合成 / 首框重算（Rust `head_composite`、Dart `_rebaseHeadOnParentFrame` / `buildPreFirst*`）：仍取首框内真实极值（见「首框口径」节）；K0 原始 K 不受影响；
+- 连带影响（2026-12-25 用户确认接受）：引擎层级段 high/low 也是上一层的合并/分型输入，改成包络后上层结构随之变化（601098 K3 确认链、000009 K2 单元数 69→71、601098 K5 帧数/单元数、300949 K4 在 end=503 提前生成等），相关回归预期已按新口径刷新；
+- 验收：601098 日线全量末态，相邻已确认 K 线「一端相等」违规 K1/K2/K3 由 67/5/2 变为 0/0/0；Rust 单测 `confirmed_unit_ohlcv_uses_pole_envelope_and_shares_poles`、`confirmed_units_share_pole_price_across_levels`（全层）；展示轨回归 6 文件全绿。
 
 ### 连线两端同框禁止规则（2026-11-18 · 全层同构）
 
