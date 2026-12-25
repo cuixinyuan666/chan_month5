@@ -139,7 +139,7 @@ void main() {
                   reason: '$tag K4 idx4 close');
             }
             if (end == 539) {
-              expect(units[2].close, closeTo(38.68, 1e-9),
+              expect(units[2].close, closeTo(44.0, 1e-9),
                   reason: '$tag K4 idx2 close');
               expect(units[2].confirmX, 539,
                   reason: '$tag K4 idx2 confirmX');
@@ -170,11 +170,20 @@ void main() {
               displayFrames: frames,
               earlyDynamicUnit: true,
             );
-            if (end == 467 || end == 503) {
+            if (end == 467) {
               expect(bundleAtStructureLevel(bundle.levels, 4), isNull,
                   reason: '$tag K4 bundle 尚未生成');
               expect(structureAllowed, isFalse,
                   reason: '$tag structure gate false');
+            }
+            if (end == 503) {
+              // 路线 A 包络口径（2026-12-25）：K4 bundle 在 end=503 已生成。
+              expect(bundleAtStructureLevel(bundle.levels, 4), isNotNull,
+                  reason: '$tag 包络口径后 K4 bundle 已生成');
+              expect(structureAllowed, isTrue,
+                  reason: '$tag structure gate true');
+            }
+            if (end == 467 || end == 503) {
               expect(preFirstAllowed, isTrue,
                   reason: '$tag preFirst display gate true');
             }

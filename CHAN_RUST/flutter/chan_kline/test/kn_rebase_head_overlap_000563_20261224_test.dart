@@ -120,7 +120,8 @@ void main() {
             expect(k5[0].open, closeTo(10.8, 1e-9), reason: '$tag K5 idx0 open');
             expect(k5[0].high, closeTo(19.55, 1e-9), reason: '$tag K5 idx0 high');
             expect(k5[0].low, closeTo(2.63, 1e-9), reason: '$tag K5 idx0 low');
-            expect(k5[0].close, closeTo(14.43, 1e-9), reason: '$tag K5 idx0 close');
+            // 路线 A 包络口径（2026-12-25）：K5 idx0 close 跟随 K4 已确认段终点极点价（14.43 → 15.29）。
+            expect(k5[0].close, closeTo(15.29, 1e-9), reason: '$tag K5 idx0 close');
             expect(k5[0].confirmX, end, reason: '$tag K5 idx0 confirmX');
             expect(k5[1].dir, -1, reason: '$tag K5 idx1 dir');
             expect(k5[1].open, closeTo(19.55, 1e-9), reason: '$tag K5 idx1 open');

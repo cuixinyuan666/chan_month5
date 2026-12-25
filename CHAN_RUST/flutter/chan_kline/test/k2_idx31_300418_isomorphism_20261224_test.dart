@@ -81,7 +81,9 @@ void main() {
           expect(second.high, closeTo(85.0, 1e-9),
               reason: '$tag K2 idx1 high');
           expect(second.low, closeTo(61.5, 1e-9), reason: '$tag K2 idx1 low');
-          expect(second.close, closeTo(barsEnd == 31 ? 61.5 : 63.3, 1e-9),
+          // 路线 A 包络口径（2026-12-25）：K1 已确认段收盘=终点极点价，
+          // K2 idx1 跟随的上一层最新收盘随之定在 61.5（原 barsEnd=32 时为 63.3）。
+          expect(second.close, closeTo(61.5, 1e-9),
               reason: '$tag K2 idx1 close');
           expect(second.confirmX, barsEnd == 31 ? 28 : 32,
               reason: '$tag K2 idx1 confirmX');

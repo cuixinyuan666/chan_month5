@@ -98,95 +98,52 @@ void main() {
         );
         _expectFourCombos(bars, bundle, end, (track, tag) {
           final frames = track.displayFrames(5);
-          expect(frames.length, 1, reason: 'end=$end $tag K5 frame count');
-          final f = frames.single;
+          // 路线 A 包络口径（2026-12-25）：K4 结构输入随包络变化后，K5 首框 0..2251 TOP + 尾框
+          // 2251..end UNKNOWN，派生单元由 3 根变 5 根。
+          expect(frames.length, 2, reason: 'end=$end $tag K5 frame count');
           expect(
-            '${f.x1}..${f.x2}',
-            '0..$end',
-            reason: 'end=$end $tag K5 frame span',
-          );
-          expect(f.fx, 'UNKNOWN', reason: 'end=$end $tag K5 frame fx');
-          expect(
-            f.high,
-            closeTo(33.15, 1e-9),
-            reason: 'end=$end $tag K5 frame high',
-          );
-          expect(
-            f.low,
-            closeTo(8.08, 1e-9),
-            reason: 'end=$end $tag K5 frame low',
-          );
-          expect(f.count, 3, reason: 'end=$end $tag K5 frame count');
-          expect(
-            f.beforeFirstStandardFx,
-            isTrue,
-            reason: 'end=$end $tag K5 frame pre',
+            frames
+                .map((f) =>
+                    '${f.x1}..${f.x2}:${f.fx}:${f.high}:${f.low}:${f.count}:${f.beforeFirstStandardFx}')
+                .toList(),
+            [
+              '0..2251:TOP:33.15:10.06:3:true',
+              '2251..$end:UNKNOWN:13.57:8.08:2:true',
+            ],
+            reason: 'end=$end $tag K5 frames',
           );
 
           final units = track.poleUnitsOfLevel(5);
           expect(
             units.map((u) => '${u.x1}..${u.x2}').toList(),
-            ['0..1618', '1618..2617', '2617..$end'],
+            ['0..1618', '1618..1932', '1932..2251', '2251..2617', '2617..$end'],
             reason: 'end=$end $tag K5 units',
           );
           _expectNoOverlap(units, 'end=$end $tag K5');
-          expect(
-            units[0].open,
-            closeTo(14.03, 1e-9),
-            reason: 'end=$end $tag K5 idx0 open',
-          );
-          expect(
-            units[0].high,
-            closeTo(33.15, 1e-9),
-            reason: 'end=$end $tag K5 idx0 high',
-          );
-          expect(
-            units[0].low,
-            closeTo(7.75, 1e-9),
-            reason: 'end=$end $tag K5 idx0 low',
-          );
-          expect(
-            units[0].close,
-            closeTo(18.57, 1e-9),
-            reason: 'end=$end $tag K5 idx0 close',
-          );
+          expect(units[0].dir, 1, reason: 'end=$end $tag K5 idx0 dir');
+          expect(units[0].open, closeTo(14.03, 1e-9), reason: 'end=$end $tag K5 idx0 open');
+          expect(units[0].high, closeTo(33.15, 1e-9), reason: 'end=$end $tag K5 idx0 high');
+          expect(units[0].low, closeTo(7.75, 1e-9), reason: 'end=$end $tag K5 idx0 low');
+          expect(units[0].close, closeTo(18.84, 1e-9), reason: 'end=$end $tag K5 idx0 close');
           expect(units[1].dir, -1, reason: 'end=$end $tag K5 idx1 dir');
-          expect(
-            units[1].open,
-            closeTo(33.15, 1e-9),
-            reason: 'end=$end $tag K5 idx1 open',
-          );
-          expect(
-            units[1].high,
-            closeTo(33.15, 1e-9),
-            reason: 'end=$end $tag K5 idx1 high',
-          );
-          expect(
-            units[1].low,
-            closeTo(8.08, 1e-9),
-            reason: 'end=$end $tag K5 idx1 low',
-          );
-          expect(
-            units[1].close,
-            closeTo(8.08, 1e-9),
-            reason: 'end=$end $tag K5 idx1 close',
-          );
+          expect(units[1].open, closeTo(33.15, 1e-9), reason: 'end=$end $tag K5 idx1 open');
+          expect(units[1].high, closeTo(33.15, 1e-9), reason: 'end=$end $tag K5 idx1 high');
+          expect(units[1].low, closeTo(10.06, 1e-9), reason: 'end=$end $tag K5 idx1 low');
+          expect(units[1].close, closeTo(10.06, 1e-9), reason: 'end=$end $tag K5 idx1 close');
           expect(units[2].dir, 1, reason: 'end=$end $tag K5 idx2 dir');
-          expect(
-            units[2].open,
-            closeTo(8.08, 1e-9),
-            reason: 'end=$end $tag K5 idx2 open',
-          );
-          expect(
-            units[2].high,
-            closeTo(16.27, 1e-9),
-            reason: 'end=$end $tag K5 idx2 high',
-          );
-          expect(
-            units[2].low,
-            closeTo(8.08, 1e-9),
-            reason: 'end=$end $tag K5 idx2 low',
-          );
+          expect(units[2].open, closeTo(10.06, 1e-9), reason: 'end=$end $tag K5 idx2 open');
+          expect(units[2].high, closeTo(13.57, 1e-9), reason: 'end=$end $tag K5 idx2 high');
+          expect(units[2].low, closeTo(10.06, 1e-9), reason: 'end=$end $tag K5 idx2 low');
+          expect(units[2].close, closeTo(13.57, 1e-9), reason: 'end=$end $tag K5 idx2 close');
+          expect(units[3].dir, -1, reason: 'end=$end $tag K5 idx3 dir');
+          expect(units[3].open, closeTo(13.57, 1e-9), reason: 'end=$end $tag K5 idx3 open');
+          expect(units[3].high, closeTo(13.57, 1e-9), reason: 'end=$end $tag K5 idx3 high');
+          expect(units[3].low, closeTo(8.08, 1e-9), reason: 'end=$end $tag K5 idx3 low');
+          expect(units[3].close, closeTo(8.08, 1e-9), reason: 'end=$end $tag K5 idx3 close');
+          expect(units[4].dir, 1, reason: 'end=$end $tag K5 idx4 dir');
+          expect(units[4].open, closeTo(8.08, 1e-9), reason: 'end=$end $tag K5 idx4 open');
+          expect(units[4].high, closeTo(16.27, 1e-9), reason: 'end=$end $tag K5 idx4 high');
+          expect(units[4].low, closeTo(8.08, 1e-9), reason: 'end=$end $tag K5 idx4 low');
         });
       }
     },
@@ -308,13 +265,13 @@ void main() {
         );
         expect(
           '${k5Units[1].x1}..${k5Units[1].x2}',
-          '1182..3445',
+          '1182..2224',
           reason: '$tag K5 idx1',
         );
         final k5Frames = track.displayFrames(5);
         expect(
           '${k5Frames.first.x1}..${k5Frames.first.x2}',
-          '0..3445',
+          '0..2224',
           reason: '$tag K5 first frame span',
         );
         expect(k5Frames.first.fx, 'TOP', reason: '$tag K5 first frame fx');

@@ -492,6 +492,37 @@ fn kn_unit_ohlcv(
     )
 }
 
+/// Kn 已确认单元 OHLCV（全层同构 · 2026-12-25 路线 A 用户确认）：
+/// 开盘 = 起点极点价、收盘 = 终点极点价、高/低 = 起终点价包络（max/min），不扫区间真实极值。
+/// 相邻两段共享同一极点价 → 相邻 K 线必有一端（H 或 L）相等。
+/// 仅用于已确认段（Action::First / Pair 与 snapshot 的刚冻结段）；进行中单元
+/// （active_unit_now）仍走 [kn_unit_ohlcv]，预锚动态单元仍走 [pre_anchor_unit_ohlcv]，
+/// 首框合成 [head_composite] 保持框内真实极值口径。
+fn kn_confirmed_unit_ohlcv(
+    bars: &[KlineBar],
+    dir: i32,
+    begin_pole: i32,
+    end_x: i32,
+    begin_fx_high: f64,
+    begin_fx_low: f64,
+    end_fx_high: f64,
+    end_fx_low: f64,
+) -> (f64, f64, f64, f64, f64) {
+    let open = kn_segment_open(dir, begin_fx_high, begin_fx_low);
+    let close = if dir > 0 { end_fx_high } else { end_fx_low };
+    let high = open.max(close);
+    let low = open.min(close);
+    let begin_i = (begin_pole.max(0) as usize).min(bars.len().saturating_sub(1));
+    let (bh, _bl, _body_close, body_vol) = range_body_hlcv(bars, begin_pole, end_x);
+    let begin_vol = bars.get(begin_i).map(|b| b.volume).unwrap_or(0.0);
+    let volume = if bh.is_finite() {
+        begin_vol + body_vol
+    } else {
+        begin_vol
+    };
+    (open, high, low, close, volume)
+}
+
 /// 预锚动态单元 OHLCV（全层同构）：
 /// 区间 [begin_pole, end_x] 内 high 取最高 high，low 取最低 low。
 /// 「高高 / 低低」只属于合并框，不得套到动态 K 线。
@@ -537,9 +568,19 @@ fn make_unit_bar(
     confirm_x: i32,
     begin_fx_high: f64,
     begin_fx_low: f64,
+    end_fx_high: f64,
+    end_fx_low: f64,
 ) -> LevelUnitBar {
-    let (open, high, low, close, volume) =
-        kn_unit_ohlcv(bars, dir, x1, x2, begin_fx_high, begin_fx_low);
+    let (open, high, low, close, volume) = kn_confirmed_unit_ohlcv(
+        bars,
+        dir,
+        x1,
+        x2,
+        begin_fx_high,
+        begin_fx_low,
+        end_fx_high,
+        end_fx_low,
+    );
     LevelUnitBar {
         idx,
         dir,
@@ -1278,8 +1319,9 @@ impl LevelState {
                 };
                 let begin_pole = fx_pole_x(bars, g0.x1, g0.x2, seed_fx);
                 let dir = if fx == FxKind::Top { 1 } else { -1 };
-                let (o, h, l, c, v) =
-                    kn_unit_ohlcv(bars, dir, begin_pole, pole_x, g0.high, g0.low);
+                let (o, h, l, c, v) = kn_confirmed_unit_ohlcv(
+                    bars, dir, begin_pole, pole_x, g0.high, g0.low, ev_high, ev_low,
+                );
                 self.segments.push(LevelSegment {
                     idx: 0,
                     dir,
@@ -1312,7 +1354,9 @@ impl LevelState {
                 self.seed_b_x = pole_x;
                 self.seed_confirmed = true;
                 self.freshly_first_seg = true;
-                let ub = make_unit_bar(bars, 0, dir, begin_pole, pole_x, bar_x, g0.high, g0.low);
+                let ub = make_unit_bar(
+                    bars, 0, dir, begin_pole, pole_x, bar_x, g0.high, g0.low, ev_high, ev_low,
+                );
                 self.unit_bars.push(ub.clone());
                 outs.push(ub);
                 self.set_anchor(fx, ev_x1, ev_x2, ev_high, ev_low, pole_x, bar_x);
@@ -1339,8 +1383,9 @@ impl LevelState {
                     let idx = self.segments.len() as i64;
                     let dir = if a.fx == FxKind::Bottom { 1 } else { -1 };
                     // 开盘=锚点分型极值；高低收取极点后段身
-                    let (o, h, l, c, v) =
-                        kn_unit_ohlcv(bars, dir, a.unit_x1, pole_x, a.high, a.low);
+                    let (o, h, l, c, v) = kn_confirmed_unit_ohlcv(
+                        bars, dir, a.unit_x1, pole_x, a.high, a.low, ev_high, ev_low,
+                    );
                     self.segments.push(LevelSegment {
                         idx,
                         dir,
@@ -1367,8 +1412,9 @@ impl LevelState {
                     // 增量中枢：新段永久冻结后 feed
                     let seg_idx = self.segments.len() - 1;
                     self.zs_inc.on_new_seg(&self.segments, seg_idx);
-                    let ub =
-                        make_unit_bar(bars, idx, dir, a.unit_x1, pole_x, bar_x, a.high, a.low);
+                    let ub = make_unit_bar(
+                        bars, idx, dir, a.unit_x1, pole_x, bar_x, a.high, a.low, ev_high, ev_low,
+                    );
                     self.unit_bars.push(ub.clone());
                     outs.push(ub);
                     // 种子框次分型：首个配对即 B→C 的 C 点
@@ -1471,6 +1517,8 @@ impl LevelState {
                     seg.end_confirm_x,
                     seg.begin_fractal_high,
                     seg.begin_fractal_low,
+                    seg.end_fractal_high,
+                    seg.end_fractal_low,
                 );
                 let merge = upper.and_then(|e| e.snapshot_for(seg.idx));
                 let mut snap = LevelSnap::empty(self.level);
@@ -3180,6 +3228,92 @@ mod tests {
             );
             assert_eq!(w[0].end_confirm_x, w[1].begin_confirm_x);
         }
+    }
+
+    /// 路线 A（2026-12-25）：Kn 已确认单元取起终点极点包络，不扫区间真实极值；
+    /// 相邻两段共享同一极点价（上段 close == 下段 open）。
+    #[test]
+    fn confirmed_unit_ohlcv_uses_pole_envelope_and_shares_poles() {
+        let mut bars = vec![
+            bar(0, 11.0, 8.0),
+            bar(1, 15.0, 7.0), // 区间内真实极值远高于/低于端点，不得污染已确认段
+            bar(2, 14.5, 12.0),
+        ];
+        bars[0].low = 9.0;
+
+        // 上升段：底 9.0 → 顶 14.0，高/低只取起终点包络（不是区间真实极值 15 / 7）
+        let up = kn_confirmed_unit_ohlcv(&bars, 1, 0, 2, 10.0, 9.0, 14.0, 12.0);
+        assert_eq!((up.0, up.1, up.2, up.3), (9.0, 14.0, 9.0, 14.0));
+        // 下降段：顶 14.0 → 底 12.0，开盘取起点顶分型最高价
+        let down = kn_confirmed_unit_ohlcv(&bars, -1, 2, 2, 14.0, 12.0, 13.0, 12.0);
+        assert_eq!((down.0, down.1, down.2, down.3), (14.0, 14.0, 12.0, 12.0));
+        assert_eq!(up.3, down.0, "相邻两段共享极点价");
+    }
+
+    /// 路线 A：全层已确认段满足「起终点包络」，相邻确认单元至少共享一端（high 或 low 相等）。
+    #[test]
+    fn confirmed_units_share_pole_price_across_levels() {
+        let bars = zigzag(300);
+        let pr = run_pipeline(&bars, &PipelineOptions::default());
+        let mut checked = 0usize;
+        for level in &pr.levels {
+            for seg in &level.segments {
+                // 首框合成段（head_composite）保持框内真实极值口径，不是包络口径
+                let head_composite = seg.begin_fractal_high == seg.end_fractal_high
+                    && seg.begin_fractal_low == seg.end_fractal_low;
+                if head_composite {
+                    continue;
+                }
+                let expected_open =
+                    kn_segment_open(seg.dir, seg.begin_fractal_high, seg.begin_fractal_low);
+                let expected_close = if seg.dir > 0 {
+                    seg.end_fractal_high
+                } else {
+                    seg.end_fractal_low
+                };
+                assert!(
+                    (seg.open - expected_open).abs() < 1e-9,
+                    "K{} seg{} open 应为起点极点价: {:?}",
+                    level.level,
+                    seg.idx,
+                    seg
+                );
+                assert!(
+                    (seg.close - expected_close).abs() < 1e-9,
+                    "K{} seg{} close 应为终点极点价: {:?}",
+                    level.level,
+                    seg.idx,
+                    seg
+                );
+                assert!(
+                    (seg.high - expected_open.max(expected_close)).abs() < 1e-9,
+                    "K{} seg{} high 应为包络上沿: {:?}",
+                    level.level,
+                    seg.idx,
+                    seg
+                );
+                assert!(
+                    (seg.low - expected_open.min(expected_close)).abs() < 1e-9,
+                    "K{} seg{} low 应为包络下沿: {:?}",
+                    level.level,
+                    seg.idx,
+                    seg
+                );
+                checked += 1;
+            }
+            for w in level.unit_bars.windows(2) {
+                let share = (w[0].high - w[1].high).abs() < 1e-9
+                    || (w[0].low - w[1].low).abs() < 1e-9;
+                assert!(
+                    share,
+                    "K{} 相邻单元未共享端点: {:?} -> {:?}",
+                    level.level,
+                    w[0],
+                    w[1]
+                );
+            }
+        }
+        assert!(checked >= 4, "应至少检查 4 段已确认单元（实际 {checked}）");
     }
 
     #[test]

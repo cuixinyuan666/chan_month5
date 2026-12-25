@@ -59,8 +59,9 @@ void main() {
     expect(k1Pole?.price, 2.57);
 
     // K2 尾段：下行单元在 1182 收盘，另起 1182..1192 动态上行单元
+    // 路线 A 包络口径（2026-12-25）：K1 结构输入随包络变化，K2 单元总数 69 → 71。
     final k2Units = on.poleUnitsOfLevel(2);
-    expect(k2Units.length, 69);
+    expect(k2Units.length, 71);
     final down = k2Units[k2Units.length - 2];
     final up = k2Units.last;
     expect(down.x1, 1108);

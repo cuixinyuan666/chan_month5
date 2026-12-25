@@ -91,9 +91,15 @@ void main() {
     expect(used, isNotEmpty);
     final firstUsed = used.first;
     expect(firstUsed.fx, 'BOTTOM');
-    expect(firstUsed.fractalX2, lessThan(head.x2),
-        reason: '确认链结构区间不在首框右端，两者不能混用');
-    expect(firstUsed.fractalX1, isNot(0));
+    // 路线 A 包络口径（2026-12-25）：确认链结构区间右端与首框同到 139，
+    // 但左端/极值仍不同（确认链 BOTTOM 8..139 极值 11.85/11.59 vs 首框 TOP 0..139 极值 11.87/11.69），
+    // 不能用确认链极值替代展示轨首框极值。
+    expect(firstUsed.fractalX2, head.x2,
+        reason: '包络口径后确认链右端与首框同到 139');
+    expect(firstUsed.fractalX1, 8);
+    expect(firstUsed.fractalHigh, lessThan(head.high),
+        reason: '确认链极值 11.85 不同于首框极值 11.87，两者不能混用');
+    expect(firstUsed.fractalLow, lessThan(head.low));
   });
 
   test('固定样本：K3 asOf=47 首框仍未盖章，进不了展示轨极点相位', () {
