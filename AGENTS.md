@@ -185,12 +185,13 @@
 - 落点：
   - Rust：`CHAN_RUST/rust/chan_data/src/pipeline.rs` → `kn_confirmed_unit_ohlcv`，用于 `Action::First`、`Action::Pair` 与 `snapshot` 的刚冻结首段；
   - Dart：`lib/compute/display_track_compute.dart` → `_derivedDisplayLeg`（正式分型阶段的每个已确认子单元）与 `_reclipOverlappedFrozenUnit`（首框重算后重叠裁剪段的重算四价）；
+- **相邻确认链补链（2026-12-25 补充 · 全层同构）**：首框 idx=0 无影线包络或边界零跨度极点被吸收后，相邻已确认单元可能出现同向或跨侧共享，旧锚点仍按被吸收极点取开盘，导致相邻 K 线不共享同侧极值（000735 日线 K2 idx0/idx1、600157 日线 K2 idx208/idx209、sh603535 日线 K5 idx1/idx2、sz300085 日线 K2 idx186/idx187）。展示轨在最终输出前经 `repairConfirmedChainLinkSharing`（`lib/compute/display_track_compute.dart`）顺序修复：后一根收盘价不变，只改开盘/起点极值——`close > a.high` 时只能贴 `a.low`（共享 low），`close < a.low` 时只能贴 `a.high`（共享 high），`close` 落在 `[a.low, a.high]` 内则保持原方向（按实际开收判断，`close < open` 为下行，动态尾段的 `dir` 字段可能尚未同步，不能只看 `dir`），向上贴 `a.low`、向下贴 `a.high`；修完后一根即作为下一根的 `a` 继续传递，保证整条链逐对满足 `a.high==b.high || a.low==b.low`；`confirmX > asOf` 的未确认动态单元不参与。覆盖所有最终展示出口：asOf / subWindow / 单图步进三条正式分支、`preFirstUnits` 统一取轨早退、以及 `_withK2Dynamic` 两个重建出口（appendLegs 后、second+legs 链）；禁止按层特判；验收 `test/kn_confirmed_chain_share_20261225_test.dart`（含 000735、600157、向下同向、sh603535 动态尾段方向与 sz300085 越界顺延案例）；
 - 不适用范围（保持各自既定口径）：
   - 进行中动态单元（Rust `active_unit_now` / Dart 动态尾段）：仍取区间真实极值、收盘夹在高低内（不含 Kn idx=0，见「Kn 首根 idx=0 无影线包络口径」节）；
-  - 首分型前动态链 / 续接腿的 idx≥1 单元（`_knDynamicLegs` 等，见「首分型前动态 K」节）；
+  - 首分型前动态链 / 续接腿中 `confirmX > asOf` 的进行中动态单元不参与补链；其中 `confirmX <= asOf` 的段（如 sh603535 日线 K5 idx1/idx2）在最终展示出口同样经过相邻确认链补链；
   - 首框合成 / 首框重算 / 预锚动态单元的 idx=0（Rust `head_composite`、`pre_anchor_unit_ohlcv`，Dart `_rebaseHeadOnParentFrame` / `buildPreFirst*`）：已改走「Kn 首根 idx=0 无影线包络口径」（高/低=区间真实极值、开/收=两端极值）；K0 原始 K 不受影响；
 - 连带影响（2026-12-25 用户确认接受）：引擎层级段 high/low 也是上一层的合并/分型输入，改成包络后上层结构随之变化（601098 K3 确认链、000009 K2 单元数 69→71、601098 K5 帧数/单元数、300949 K4 在 end=503 提前生成等），相关回归预期已按新口径刷新；
-- 验收：601098 日线全量末态，相邻已确认 K 线「一端相等」违规 K1/K2/K3 由 67/5/2 变为 0/0/0；Rust 单测 `confirmed_unit_ohlcv_uses_pole_envelope_and_shares_poles`、`confirmed_units_share_pole_price_across_levels`（全层）；展示轨回归 6 文件全绿。
+- 验收：601098 日线全量末态，相邻已确认 K 线「一端相等」违规 K1/K2/K3 由 67/5/2 变为 0/0/0；Rust 单测 `confirmed_unit_ohlcv_uses_pole_envelope_and_shares_poles`、`confirmed_units_share_pole_price_across_levels`（全层）；展示轨回归 6 文件全绿；`test/kn_confirmed_chain_share_20261225_test.dart` 覆盖 idx0→idx1 与普通边界零跨度吸收后的相邻补链。
 
 ### Kn 首根 idx=0 无影线包络口径（2026-12-25 用户确认 · 全层同构 · 改前必须先问）
 
