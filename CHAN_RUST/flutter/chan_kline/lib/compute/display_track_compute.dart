@@ -640,7 +640,8 @@ class DisplayTrackComputer {
   ///
   /// 只改「最后一个已冻结单元之后」的尾段：已冻结的历史单元保持原样；
   /// 从最后一个冻结单元收盘（上一层已盖章极点）起，按上一层展示轨的盖章极点顺序
-  /// 依次切出已确认子单元，最后接一根进行中的动态子单元（到 asOf）。
+  /// 依次切出已确认子单元（路线 A：开/收取起/终极点价、高/低取起终点包络），
+  /// 最后接一根进行中的动态子单元（到 asOf，仍取区间真实极值、收盘夹在高低内）。
   List<K1Bar> _syncTailUnitsWithParentDisplay(
     int unitLevel,
     int asOf,
@@ -708,7 +709,6 @@ class DisplayTrackComputer {
       if (u.x1 < prev.x2) {
         overlapAdjusted = true;
         final rebuilt = _reclipOverlappedFrozenUnit(
-          unitLevel: unitLevel,
           unit: u,
           prev: prev,
           poles: poles,
@@ -727,7 +727,6 @@ class DisplayTrackComputer {
         for (final p in poles) {
           if (p.barIdx <= bx || p.barIdx > u.x1) continue;
           keptFrozen.add(_derivedDisplayLeg(
-            unitLevel: unitLevel,
             idx: -1,
             prevX: bx,
             prevPrice: bp,
@@ -816,7 +815,6 @@ class DisplayTrackComputer {
     for (final p in newer) {
       if (p.barIdx <= prevX) continue;
       out.add(_derivedDisplayLeg(
-        unitLevel: unitLevel,
         idx: nextIdx++,
         prevX: prevX,
         prevPrice: prevPrice,
@@ -900,20 +898,18 @@ class DisplayTrackComputer {
   }
 
   /// 按父层盖章极点派生一条腿（正式分型阶段尾段口径）。
+  ///
+  /// 路线 A（2026-12-25 用户确认 · 与引擎 `kn_confirmed_unit_ohlcv` 同口径）：
+  /// 已确认子单元开/收取起/终极点价，高/低取起终点价包络，不扫区间真实极值；
+  /// 相邻已确认单元共享同一极点价 → 相邻 K 线必有一端（H 或 L）相等。
   K1Bar _derivedDisplayLeg({
-    required int unitLevel,
     required int idx,
     required int prevX,
     required double prevPrice,
     required LevelLineEndpoint p,
   }) {
-    final range = _parentRangeExtremes(unitLevel, prevX, p.barIdx);
-    var high = range?.high ?? (prevPrice > p.price ? prevPrice : p.price);
-    var low = range?.low ?? (prevPrice < p.price ? prevPrice : p.price);
-    if (prevPrice > high) high = prevPrice;
-    if (p.price > high) high = p.price;
-    if (prevPrice < low) low = prevPrice;
-    if (p.price < low) low = p.price;
+    final high = prevPrice > p.price ? prevPrice : p.price;
+    final low = prevPrice < p.price ? prevPrice : p.price;
     final dir = p.price >= prevPrice ? 1 : -1;
     return K1Bar(
       idx: idx,
@@ -946,9 +942,9 @@ class DisplayTrackComputer {
   }
 
   /// 引擎冻结单元左端与重算后的前一根单元重叠：保留右端与 idx/确认步，
-  /// 左端裁到前一根右沿，按前一根端点极点价 + 父层区间极值重算四价。
+  /// 左端裁到前一根右沿，按前一根端点极点价 + 单元终点极点价重算四价。
+  /// 路线 A（2026-12-25）：低/高取起终点价包络，不扫区间真实极值。
   K1Bar? _reclipOverlappedFrozenUnit({
-    required int unitLevel,
     required K1Bar unit,
     required K1Bar prev,
     required List<LevelLineEndpoint> poles,
@@ -964,13 +960,8 @@ class DisplayTrackComputer {
         break;
       }
     }
-    final range = _parentRangeExtremes(unitLevel, nx1, nx2);
-    var high = range?.high ?? (startPrice > endPrice ? startPrice : endPrice);
-    var low = range?.low ?? (startPrice < endPrice ? startPrice : endPrice);
-    if (startPrice > high) high = startPrice;
-    if (endPrice > high) high = endPrice;
-    if (startPrice < low) low = startPrice;
-    if (endPrice < low) low = endPrice;
+    final high = startPrice > endPrice ? startPrice : endPrice;
+    final low = startPrice < endPrice ? startPrice : endPrice;
     final dir = endPrice >= startPrice ? 1 : -1;
     return K1Bar(
       idx: unit.idx,
