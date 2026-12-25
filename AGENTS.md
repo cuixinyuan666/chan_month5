@@ -85,17 +85,17 @@
 2. **Kn>0 的 idx=0（及 idx=1）生成方式不同于后面的 K**（2026-11-22 用户明确）：
    - 全层同构：K1 看 K0，K2 看 K1，Kn 看 Kn-1；单图与层级分窗必须算出同一根（不能一边实线一边虚线，也不能一边取首框、一边取别的区间）。
    - 只看 **Kn-1 展示层首框（去重后）里有几根 K**，按当步重算；框沿变了按同一条重算，不另起一根。这一层再往后的 K 仍走本层自己的包含与分型。
-   - **首框多于 1 根**：idx=0 时间取首框左端到右端，高、低取首框的 high/low，开盘取框内第一根的开盘、收盘取框内最后一根的收盘，并夹在框沿内。
+   - **首框多于 1 根**：idx=0 时间取首框左端到右端；高、低取首框框内原始 K 的真实最高/最低；**开、收取两端真实极值，实体覆盖高低、无上下影线**（2026-12-25 用户确认 · 全层同构，详见「Kn 首根 idx=0 无影线包络口径」节：首分型前未盖章按最高/最低谁先出现定方向——先高后低为阴 `open=high, close=low`，先低后高为阳 `open=low, close=high`，同根兜底阳；已盖章按章方向 TOP→阳、BOTTOM→阴）。
      - **高/低的「首框的 high/low」= 首框框内原始 K 的真实最高/最低**（不是并框后的框沿值）：框沿（高高/低低合并后的沿）会吸收框内更深的低点，用框沿会把首根 K 的下沿抬高、丢掉真实极值。002003 1m K0 idx=104：父层 K1 首框 `0..104` 框沿 l=12.13，而框内真实最低 11.66 → K2 首根 K 的低必须是 11.66。实现见 `buildPreFirstHeadComposite`。
      - **引擎冻结旧段的重算（2026-12-06 用户明确 · 全层同构）**：父层首框**当前已盖章**，但本层引擎确认记录的**分型框跨度**与该首框跨度**不一致**时，说明本层引擎首单元是更早那次确认冻结下来的旧段、与父层首框当前形态已脱节 —— 此时 idx=0 的跨度与高/低必须按**当前首框**重算，不得沿用旧段（否则本层首根 K 的最高价停在旧段高点）。
        - 判据：父层展示轨首框 `fx ∈ {TOP, BOTTOM}` 且 `beforeFirstStandardFx=true`，且 `used` 确认的 `fractalX1/fractalX2` ≠ 首框 `x1/x2`。
-       - 重算 idx=0 的跨度、高/开/低/收；idx=1 同样按当前父层首框重算（2026-12-07 用户明确 · 全层同构）；idx=2 及以后由续接腿链接管（见第 4 条「续接腿接管 idx≥2」）。idx=0 的开/收取首框内上一窗口单元的第一根开、最后一根收（与 `_preFirstUnits` 同口径）。实现：`lib/widgets/kline_chart.dart` → `_rebaseHeadOnParentFrame`。
+       - 重算 idx=0 的跨度、高/开/低/收；idx=1 同样按当前父层首框重算（2026-12-07 用户明确 · 全层同构）；idx=2 及以后由续接腿链接管（见第 4 条「续接腿接管 idx≥2」）。idx=0 的开/收按「Kn 首根 idx=0 无影线包络口径」取两端真实极值（2026-12-25 用户确认，不再取上一窗口首尾开收）。实现：`lib/widgets/kline_chart.dart` → `_rebaseHeadOnParentFrame`。
        - 实现：`lib/widgets/kline_chart.dart` → `_rebaseHeadOnParentFrame` / `_usedConfirmOfLevel`。
        - **所有视图模式一律应用（2026-12-06 用户明确 · 全层同构）**：asOf（十字线回看）与**步进**（末态、无十字线）是两条不同的取价分支，单图与层级分窗又各一条 —— 共三条分支。父层首框重算必须在**三条分支上都调用**，否则同一根 K 在 asOf 下正确、在步进下仍错（用户 2026-12-06 报「asOf 正常、步进仍是旧错版」）。
          - 判定「哪条分支」看 `segAsOf`：十字线开启 → asOf 分支；否则单图走 plain 分支、层级分窗/画板走 subWindow 分支。
          - 验收要比对**四种组合**（asOf/步进 × 单图/分窗）同一步的 K2 首根 K：必须完全一致。
        - 复现：002003 1m K0 idx=105——父层 K1 首框已并成 `0..104`（h=12.33）并盖 TOP 章，但 K2 引擎首单元仍是 idx=58 时冻结的 `0..44`（h=11.97）→ K2 首根 K 最高价应为 12.33（低价仍 11.66）。
-   - **首框只有 1 根**：idx=0 取 Kn-1 **第一根构建中虚线**的两个端点（按时间取该层最先成立的那条，含二元素之后的第一根连线）；时间从虚线起点 K 到终点 K，开盘取起点价，高/低取两端价中的高与低；**收盘取上一层最新一根 K 的收盘价**（K1 取 K0 当前那根，Kn 取 Kn-1 画面上最后一根、含动态，夹在高低内；2026-11-27 用户确认，例：默认 test4 K0 idx=1 时 K1 收 9.55 而非终点价 9.37）。该虚线还没出现时 idx=0 先不生成。
+   - **首框只有 1 根**：idx=0 取 Kn-1 **第一根构建中虚线**的两个端点（按时间取该层最先成立的那条，含二元素之后的第一根连线）；时间从虚线起点 K 到终点 K，开盘取起点价、收盘取终点价（两端极点价，实体覆盖高低、无上下影线；2026-12-25 用户确认，不再取上一层最新收盘——例：test4 K0 idx=1 时 K1 收 9.37 而非 9.55）。该虚线还没出现时 idx=0 先不生成。
      - **首框单根自身宽度为零**：idx=0 只能用开口射线（终点随 asOf 右移），**定住的唯一条件是右组盖章**，不是首框盖章（2026-12-14 用户明确 · 全层同构）。
      - **右组 = 首框右侧下一只盖章框**（中间的 UNKNOWN 框不算段）。右组未盖章前**不生成 idx=1**（否则端点会被反复改写）；右组盖上顶/底章后改切两段：idx=0 定住为「首框极点 → 右组极值」（confirmX=asOf，实线），另生成 idx=1「右组极值 → 当前方向极值」（confirmX=asOf+1，动态；x2 跟到 asOf，收盘取上一层最新一根收盘、夹在高低内）。之后本层引擎攒到 3 个及以上单元时交回引擎单元。实现：`chart_view_compute.dart` → `buildPreFirstSingleHeadSplit`。
    - **首框多于 1 根且已出二元素分型**：额外生成 idx=1——顶分型=分型高点所在 K/价 → 右组最低价所在 K/价；底分型=分型低点 → 右组最高价。右组是紧挨首框右侧、把二元素盖章完成的那只合并框。
@@ -186,11 +186,28 @@
   - Rust：`CHAN_RUST/rust/chan_data/src/pipeline.rs` → `kn_confirmed_unit_ohlcv`，用于 `Action::First`、`Action::Pair` 与 `snapshot` 的刚冻结首段；
   - Dart：`lib/compute/display_track_compute.dart` → `_derivedDisplayLeg`（正式分型阶段的每个已确认子单元）与 `_reclipOverlappedFrozenUnit`（首框重算后重叠裁剪段的重算四价）；
 - 不适用范围（保持各自既定口径）：
-  - 进行中动态单元（Rust `active_unit_now` / Dart 动态尾段）：仍取区间真实极值、收盘夹在高低内；
-  - 预锚动态单元（`pre_anchor_unit_ohlcv`）与首分型前动态链 / 续接腿（`_knDynamicLegs` 等，见「首分型前动态 K」节）；
-  - 首框合成 / 首框重算（Rust `head_composite`、Dart `_rebaseHeadOnParentFrame` / `buildPreFirst*`）：仍取首框内真实极值（见「首框口径」节）；K0 原始 K 不受影响；
+  - 进行中动态单元（Rust `active_unit_now` / Dart 动态尾段）：仍取区间真实极值、收盘夹在高低内（不含 Kn idx=0，见「Kn 首根 idx=0 无影线包络口径」节）；
+  - 首分型前动态链 / 续接腿的 idx≥1 单元（`_knDynamicLegs` 等，见「首分型前动态 K」节）；
+  - 首框合成 / 首框重算 / 预锚动态单元的 idx=0（Rust `head_composite`、`pre_anchor_unit_ohlcv`，Dart `_rebaseHeadOnParentFrame` / `buildPreFirst*`）：已改走「Kn 首根 idx=0 无影线包络口径」（高/低=区间真实极值、开/收=两端极值）；K0 原始 K 不受影响；
 - 连带影响（2026-12-25 用户确认接受）：引擎层级段 high/low 也是上一层的合并/分型输入，改成包络后上层结构随之变化（601098 K3 确认链、000009 K2 单元数 69→71、601098 K5 帧数/单元数、300949 K4 在 end=503 提前生成等），相关回归预期已按新口径刷新；
 - 验收：601098 日线全量末态，相邻已确认 K 线「一端相等」违规 K1/K2/K3 由 67/5/2 变为 0/0/0；Rust 单测 `confirmed_unit_ohlcv_uses_pole_envelope_and_shares_poles`、`confirmed_units_share_pole_price_across_levels`（全层）；展示轨回归 6 文件全绿。
+
+### Kn 首根 idx=0 无影线包络口径（2026-12-25 用户确认 · 全层同构 · 改前必须先问）
+
+**Kn>0 的全部层级、所有 idx=0 K 线统一同一口径：光头光脚无上下影线，实体覆盖区间最高/最低。**
+
+- 范围：`n > 0` 全部层级的 idx=0 —— 含首分型前动态首根（未盖章动态 K、二元素/盖章首框、首框单根开口射线、K2+ 父层全轨合成动态首根）与正式确认首根（首框合成 / 首框重算 / 预锚动态首根）。K0 原始 K 不动；Kn 的 idx≥1 保持各自原口径。
+- 四价口径（Rust 引擎与 Dart 展示轨同源）：
+  - `high` / `low` = 首框/区间内**原始 K 的真实最高/最低**，不取高高/低低合并后的框沿值（601098 日线 K5 首框框沿 low=10.06，框内真实最低 7.75、最高 33.15 → idx=0 为 `open=7.75, high=33.15, low=7.75, close=33.15`）；
+  - `open` / `close` = 上述两端真实极值（按方向取 `low→high` 或 `high→low`），`high/low` 与起终点重合，无上下影线；
+  - 方向规则：
+    - 首分型前且未盖章（无分型方向）：按区间内真实最高价与最低价谁先出现定方向——最低先出现 = 阳（`open=low, close=high`），最高先出现 = 阴（`open=high, close=low`）；最高最低同根时兜底阳线；
+    - 已盖章 / 正式确认阶段：按方向（TOP→阳 `open=low, close=high`，BOTTOM→阴 `open=high, close=low`）；
+  - 例（默认数据）：K0 idx=0 步进至 K0 idx=1，K1 生成 idx=0 动态 K，取 K0 首个合并框内最低 13.49、最高 15.18，则 idx=0 为无影线 K 线，开收即 13.49 / 15.18（按上述方向规则）。
+- 落点：
+  - Rust：`CHAN_RUST/rust/chan_data/src/pipeline.rs` → `head_composite`、`pre_anchor_unit_ohlcv`、`pre_first_extreme_order_dir`、`pre_anchor_unit` 方向；`PIPELINE_STATE_CACHE_VERSION` 3→4；
+  - Dart：`lib/compute/chart_view_compute.dart` → `preFirstExtremeOrderDir`、`buildPreFirstHeadComposite`、`buildPreFirstSingleHeadBar`、`buildPreFirstDynamicK1Bars`、`boxedFirstFractalCandleBars`、`preConfirmDefaultK1Bar`；`lib/compute/display_track_compute.dart` → `_openingSpanOfParent`、`_rebaseHeadOnParentFrame`（正式分支）；`buildPreFirstSingleHeadSplit` 的 idx=0 原即两端极点无需改；
+- 验收：`cargo test -p chan_data` 新增 `idx0_no_wick_envelope_head_composite_and_pre_anchor`；Dart 新增 `test/kn_idx0_no_wick_20261225_test.dart`；601098 K5 / 000563 K5 / 默认首框回归预期同步为无影线口径。
 
 ### 连线两端同框禁止规则（2026-11-18 · 全层同构）
 
