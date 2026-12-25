@@ -20,6 +20,59 @@ List<K1Bar> _dropDegenerateSeed(List<K1Bar> units) {
   return kept.isEmpty ? units : kept;
 }
 
+/// Kn>0 全层同构：相邻已确认单元必须共享同侧极值（a.high==b.high 或
+/// a.low==b.low）。首框 idx=0 无影线包络或边界零跨度极点被吸收后，相邻两
+/// 单元可能出现同向（如 000735 日线 K2 idx0/idx1、600157 日线 K2
+/// idx208/idx209），旧锚点仍按被吸收极点取开盘，导致不共享极值。
+/// 保持 b 收盘价不变，只改 b 的开盘/起点极值，使 b 与 a 共享同侧极值：
+/// - close 已高于 a.high：只能贴 a.low（共享 low）；
+/// - close 已低于 a.low：只能贴 a.high（共享 high）；
+/// - close 落在 [a.low, a.high] 内：保持 b 原方向（按实际开收判断，动态尾段
+///   dir 可能尚未同步），向上贴 a.low，向下贴 a.high；b 收盘不变，下一根继续
+///   共享该收盘极点。
+List<K1Bar> repairConfirmedChainLinkSharing(List<K1Bar> units, int asOf) {
+  if (units.length < 2) return units;
+  var changed = false;
+  final out = List<K1Bar>.from(units);
+  const eps = 1e-9;
+  for (var i = 1; i < out.length; i++) {
+    final a = out[i - 1];
+    final b = out[i];
+    if (a.confirmX > asOf || b.confirmX > asOf) continue;
+    if ((a.high - b.high).abs() <= eps || (a.low - b.low).abs() <= eps) {
+      continue;
+    }
+    final up = b.close > b.open
+        ? true
+        : (b.close < b.open ? false : b.dir >= 0);
+    final double open;
+    if (b.close > a.high + eps) {
+      open = a.low;
+    } else if (b.close < a.low - eps) {
+      open = a.high;
+    } else {
+      open = up ? a.low : a.high;
+    }
+    final close = b.close;
+    final high = open > close ? open : close;
+    final low = open < close ? open : close;
+    final dir = close > open ? 1 : (close < open ? -1 : (up ? 1 : -1));
+    out[i] = K1Bar(
+      idx: b.idx,
+      dir: dir,
+      x1: b.x1,
+      x2: b.x2,
+      open: open,
+      high: high,
+      low: low,
+      close: close,
+      confirmX: b.confirmX,
+    );
+    changed = true;
+  }
+  return changed ? out : units;
+}
+
 /// 按 asOf 构造统一展示轨的工厂：回测求值 / 十字 / 诊断共用同一入口，
 /// 内部固定取父层 K{n+1} 的展示框与承载单元（禁止调用方自传本层框）。
 typedef DisplayTrackAt = DisplayTrackComputer Function(int asOf);
@@ -265,9 +318,10 @@ class DisplayTrackComputer {
     final unified = preFirstUnits(unitLevel + 1, asOfU, virtualUnits);
     if (unified != null) {
       if (unified.isEmpty) return const [];
+      final unifiedFixed = repairConfirmedChainLinkSharing(unified, asOfU);
       return levelUnitViewsFromVirtualK1Bars(
-        unified,
-        frozenIdx: confirmedUnitIdx(unified, asOfU),
+        unifiedFixed,
+        frozenIdx: confirmedUnitIdx(unifiedFixed, asOfU),
       );
     }
     // 首分型前「父层首框 → 本层动态 K」（2026-11-19 全层同构）：
@@ -430,9 +484,12 @@ class DisplayTrackComputer {
       return _withK2Dynamic(
         unitLevel,
         levelUnitViewsFromVirtualK1Bars(
-          _rebaseHeadOnParentFrame(
-            _boxedCandleUnits(virtualUnits, bundle, asOf),
-            unitLevel: unitLevel,
+          repairConfirmedChainLinkSharing(
+            _rebaseHeadOnParentFrame(
+              _boxedCandleUnits(virtualUnits, bundle, asOf),
+              unitLevel: unitLevel,
+            ),
+            asOf,
           ),
           frozenIdx: frozenIdx,
         ),
@@ -460,13 +517,16 @@ class DisplayTrackComputer {
       return _withK2Dynamic(
         unitLevel,
         levelUnitViewsFromVirtualK1Bars(
-          _rebaseHeadOnParentFrame(
-            _boxedCandleUnits(
-              virtualUnits,
-              bundle,
-              tail,
+          repairConfirmedChainLinkSharing(
+            _rebaseHeadOnParentFrame(
+              _boxedCandleUnits(
+                virtualUnits,
+                bundle,
+                tail,
+              ),
+              unitLevel: unitLevel,
             ),
-            unitLevel: unitLevel,
+            tail,
           ),
           frozenIdx: frozenIdx,
         ),
@@ -478,9 +538,12 @@ class DisplayTrackComputer {
       final baseUnits = virtualUnits.isNotEmpty
           ? virtualUnits
           : levelBundleVirtualK1Bars(bundle);
-      final boxedUnits = _rebaseHeadOnParentFrame(
-        _boxedCandleUnits(baseUnits, bundle, tail),
-        unitLevel: unitLevel,
+      final boxedUnits = repairConfirmedChainLinkSharing(
+        _rebaseHeadOnParentFrame(
+          _boxedCandleUnits(baseUnits, bundle, tail),
+          unitLevel: unitLevel,
+        ),
+        tail,
       );
       return _withK2Dynamic(
         unitLevel,
@@ -547,10 +610,13 @@ class DisplayTrackComputer {
       ];
       final appended = appendDynamicLegs(units: units, legs: extraLegs);
       if (identical(appended, units)) return views;
-      final extended = followTailCloseOnLastLeg(
-        appended,
-        asOf: asOf,
-        tailClose: _parentTailClose(unitLevel, asOf),
+      final extended = repairConfirmedChainLinkSharing(
+        followTailCloseOnLastLeg(
+          appended,
+          asOf: asOf,
+          tailClose: _parentTailClose(unitLevel, asOf),
+        ),
+        asOf,
       );
       final last = extended.length - 1;
       final frozenIdx = <int>{
@@ -581,12 +647,16 @@ class DisplayTrackComputer {
       close: head.close,
       confirmX: head.confirmX,
     );
-    final frozenIdx = <int>{head.idx};
-    for (final u in chain) {
+    final fixedChain = repairConfirmedChainLinkSharing(
+      <K1Bar>[headBar, ...chain],
+      asOf,
+    );
+    final frozenIdx = <int>{fixedChain.first.idx};
+    for (final u in fixedChain.skip(1)) {
       if (u.confirmX <= asOf) frozenIdx.add(u.idx);
     }
     return levelUnitViewsFromVirtualK1Bars(
-      <K1Bar>[headBar, ...chain],
+      fixedChain,
       frozenIdx: frozenIdx,
     );
   }
