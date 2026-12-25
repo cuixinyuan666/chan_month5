@@ -1248,16 +1248,20 @@ class DisplayTrackComputer {
     }
     final rest = units.skip(1).toList();
     final u = units.first;
+    // 2026-12-25 首根 idx=0 无影线包络口径：父层首框已盖 TOP/BOTTOM 章，
+    // 开/收贴两端真实极值（TOP 阳 open=low/close=high，BOTTOM 阴镜像），高/低不变。
+    final top = head.fx == 'TOP';
+    final dir = top ? 1 : -1;
     return <K1Bar>[
       K1Bar(
         idx: u.idx,
-        dir: u.dir,
+        dir: dir,
         x1: x1,
         x2: x2,
-        open: (headOpen ?? u.open).clamp(low, high).toDouble(),
+        open: top ? low : high,
         high: high,
         low: low,
-        close: (headClose ?? u.close).clamp(low, high).toDouble(),
+        close: top ? high : low,
         confirmX: u.confirmX,
       ),
       ...rest,
@@ -1314,13 +1318,23 @@ class DisplayTrackComputer {
       if (u.high > high) high = u.high;
       if (u.low < low) low = u.low;
     }
-    final open = shown.first.open.clamp(low, high).toDouble();
-    final close = shown.last.close.clamp(low, high).toDouble();
+    // 2026-12-25 首根 idx=0 无影线包络口径：高/低仍取合成区间真实极值；
+    // 开/收改为两端极值，方向按最高/最低谁先出现（同根兜底阳线）。
+    var firstHi = -1;
+    var firstLo = -1;
+    for (var i = 0; i < shown.length; i++) {
+      final u = shown[i];
+      if (firstHi < 0 && (u.high - high).abs() < 1e-9) firstHi = i;
+      if (firstLo < 0 && (u.low - low).abs() < 1e-9) firstLo = i;
+    }
+    final dir = firstHi >= 0 && firstLo >= 0 && firstHi < firstLo ? -1 : 1;
+    final open = (dir > 0 ? low : high).clamp(low, high).toDouble();
+    final close = (dir > 0 ? high : low).clamp(low, high).toDouble();
     final confirmed = _k2SecondDynamicBar(parentKn, asOf) != null;
     return <K1Bar>[
       K1Bar(
         idx: 0,
-        dir: 1,
+        dir: dir,
         x1: x1,
         x2: x2,
         open: open,

@@ -163,6 +163,7 @@ void main() {
     expect(out.first.x1, 0);
     expect(out.first.x2, 13, reason: '极值在 12，但末根进行中 K 右端必须到 asOf=13');
     expect(out.first.low, closeTo(3.2, 1e-9));
-    expect(out.first.close, closeTo(3.3, 1e-9));
+    // 首根 idx=0 无影线包络口径（2026-12-25）：单根首框开口射线收盘取反向极值 3.2，不取最新收盘 3.3。
+    expect(out.first.close, closeTo(3.2, 1e-9));
   });
 }

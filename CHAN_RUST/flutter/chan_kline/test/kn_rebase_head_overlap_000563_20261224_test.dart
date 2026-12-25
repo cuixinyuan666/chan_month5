@@ -117,11 +117,11 @@ void main() {
             final k5 = track.poleUnitsOfLevel(5);
             expect(_spans(k5), expectedK5[end], reason: '$tag K5 units');
             _expectContiguousNoZero(k5, '$tag K5');
-            expect(k5[0].open, closeTo(10.8, 1e-9), reason: '$tag K5 idx0 open');
+            // 首根 idx=0 无影线包络口径（2026-12-25）：高/低=区间真实极值，开/收=两端极值。
+            expect(k5[0].open, closeTo(2.63, 1e-9), reason: '$tag K5 idx0 open');
             expect(k5[0].high, closeTo(19.55, 1e-9), reason: '$tag K5 idx0 high');
             expect(k5[0].low, closeTo(2.63, 1e-9), reason: '$tag K5 idx0 low');
-            // 路线 A 包络口径（2026-12-25）：K5 idx0 close 跟随 K4 已确认段终点极点价（14.43 → 15.29）。
-            expect(k5[0].close, closeTo(15.29, 1e-9), reason: '$tag K5 idx0 close');
+            expect(k5[0].close, closeTo(19.55, 1e-9), reason: '$tag K5 idx0 close');
             expect(k5[0].confirmX, end, reason: '$tag K5 idx0 confirmX');
             expect(k5[1].dir, -1, reason: '$tag K5 idx1 dir');
             expect(k5[1].open, closeTo(19.55, 1e-9), reason: '$tag K5 idx1 open');

@@ -39,7 +39,7 @@ void main() {
         count: 1,
       );
 
-  test('首根 = 父层首框固定映射：open=框内首根 open、close=框内末根 close、high/low=框沿', () {
+  test('首根 = 父层首框无影线包络：高/低=区间真实极值、开=最低、收=最高（同根出高低按阳线）', () {
     final b = bars([
       [10.22, 10.22, 9.98, 10.10],
       [10.10, 10.15, 10.02, 10.13],
@@ -52,10 +52,10 @@ void main() {
       asOf: 3,
     );
     expect(out.length, 1, reason: '无两元素章时只生首根');
-    expect(out.first.open, closeTo(10.22, 1e-9));
-    expect(out.first.close, closeTo(10.18, 1e-9));
+    expect(out.first.open, closeTo(9.98, 1e-9));
+    expect(out.first.close, closeTo(10.22, 1e-9));
     expect(out.first.high, closeTo(10.22, 1e-9));
-    expect(out.first.low, closeTo(10.17, 1e-9));
+    expect(out.first.low, closeTo(9.98, 1e-9));
     expect(out.first.confirmX, 3);
   });
 
@@ -135,7 +135,7 @@ void main() {
     expect(out.first.confirmX, greaterThan(1), reason: '保持动态');
   });
 
-  test('首框只有 1 根：收盘取 K0 最新一根收盘（test4：9.55，不是终点价 9.37）', () {
+  test('首框只有 1 根：收盘取反向极值（9.37），不取 K0 最新一根收盘（9.55）', () {
     final b = bars([
       [10.12, 10.12, 9.85, 9.85],
       [9.37, 9.55, 9.37, 9.55],
@@ -147,7 +147,7 @@ void main() {
     );
     expect(out.length, 1);
     expect([out.first.open, out.first.high, out.first.low, out.first.close],
-        [10.12, 10.12, 9.37, 9.55]);
+        [10.12, 10.12, 9.37, 9.37]);
   });
 
   test('首框只有 1 根且虚线未出现：不生成', () {

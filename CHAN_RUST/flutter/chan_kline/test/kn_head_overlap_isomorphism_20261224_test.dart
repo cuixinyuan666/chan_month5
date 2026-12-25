@@ -121,10 +121,11 @@ void main() {
           );
           _expectNoOverlap(units, 'end=$end $tag K5');
           expect(units[0].dir, 1, reason: 'end=$end $tag K5 idx0 dir');
-          expect(units[0].open, closeTo(14.03, 1e-9), reason: 'end=$end $tag K5 idx0 open');
+          // 首根 idx=0 无影线包络口径（2026-12-25）：高/低=区间真实极值，开/收=两端极值。
+          expect(units[0].open, closeTo(7.75, 1e-9), reason: 'end=$end $tag K5 idx0 open');
           expect(units[0].high, closeTo(33.15, 1e-9), reason: 'end=$end $tag K5 idx0 high');
           expect(units[0].low, closeTo(7.75, 1e-9), reason: 'end=$end $tag K5 idx0 low');
-          expect(units[0].close, closeTo(18.84, 1e-9), reason: 'end=$end $tag K5 idx0 close');
+          expect(units[0].close, closeTo(33.15, 1e-9), reason: 'end=$end $tag K5 idx0 close');
           expect(units[1].dir, -1, reason: 'end=$end $tag K5 idx1 dir');
           expect(units[1].open, closeTo(33.15, 1e-9), reason: 'end=$end $tag K5 idx1 open');
           expect(units[1].high, closeTo(33.15, 1e-9), reason: 'end=$end $tag K5 idx1 high');

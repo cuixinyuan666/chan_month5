@@ -553,6 +553,8 @@ int buildingLevelDirAt({
 }
 
 /// K0连线确认前展示用默认 K1 bar：首根 K → asOf 末 K（仅 pending 策略；纯展示）。
+/// 2026-12-25 首根 idx=0 无影线包络口径：高/低=区间真实极值，开/收=两端极值，
+/// 方向按最低/最高谁先出现（同根兜底阳线）。
 K1Bar? preConfirmDefaultK1Bar(List<KlineBar> bars, int endBarX) {
   if (bars.isEmpty || endBarX < 0 || endBarX >= bars.length) return null;
   var hi = double.negativeInfinity;
@@ -561,15 +563,16 @@ K1Bar? preConfirmDefaultK1Bar(List<KlineBar> bars, int endBarX) {
     if (bars[i].high > hi) hi = bars[i].high;
     if (bars[i].low < lo) lo = bars[i].low;
   }
+  final dir = preFirstExtremeOrderDir(bars, 0, endBarX);
   return K1Bar(
     idx: 0,
-    dir: bars[endBarX].close >= bars[0].open ? 1 : -1,
+    dir: dir,
     x1: 0,
     x2: endBarX,
-    open: bars[0].open,
+    open: dir > 0 ? lo : hi,
     high: hi,
     low: lo,
-    close: bars[endBarX].close,
+    close: dir > 0 ? hi : lo,
     confirmX: endBarX,
   );
 }
@@ -747,14 +750,29 @@ List<K1Bar> boxedFirstFractalCandleBars({
   if (head.x2 < firstFractalX1 || head.x2 > firstFractalX2) return units;
 
   final out = <K1Bar>[];
-  final box = _rangeK1Bar(
+  final boxRaw = _rangeK1Bar(
     bars,
     x1: firstFractalX1,
     x2: firstFractalX2,
     idx: head.idx,
     dir: head.dir,
   );
-  if (box == null) return units;
+  if (boxRaw == null) return units;
+  // 2026-12-25 首根 idx=0 无影线包络口径：高/低=首分型框内真实极值，开/收=两端极值。
+  final boxDir = head.dir == 0
+      ? preFirstExtremeOrderDir(bars, firstFractalX1, firstFractalX2)
+      : head.dir;
+  final box = K1Bar(
+    idx: boxRaw.idx,
+    dir: boxDir,
+    x1: boxRaw.x1,
+    x2: boxRaw.x2,
+    open: boxDir > 0 ? boxRaw.low : boxRaw.high,
+    high: boxRaw.high,
+    low: boxRaw.low,
+    close: boxDir > 0 ? boxRaw.high : boxRaw.low,
+    confirmX: boxRaw.confirmX,
+  );
   out.add(box);
   for (final u in units.skip(1)) {
     // 与首分型框完全重合/落在框内的后续单元已由首框覆盖，直接丢弃；
@@ -811,9 +829,10 @@ List<K1Bar> boxedFirstFractalCandleBars({
     );
     if (tail != null) {
       if (tailX1 == firstFractalX2) {
-        // 紧接首分型框之后的第一根动态 K：开价取框的极值（下降框取最高、上升框取最低），
-        // 不能取 tailX1 那根 K 的开价 —— 否则 10.22 的顶被 10.19 顶掉。
-        final startPrice = box.close >= box.open ? box.low : box.high;
+        // 紧接首分型框之后的第一根动态 K：开价取首分型框收尾极值（= box.close，
+        // 与 idx=0 无影线包络口径同源），不能取 tailX1 那根 K 的开价 ——
+        // 否则 10.22 的顶被 10.19 顶掉。
+        final startPrice = box.close;
         final hi = tail.high > startPrice ? tail.high : startPrice;
         final lo = tail.low < startPrice ? tail.low : startPrice;
         out.add(K1Bar(
@@ -950,7 +969,9 @@ List<K1Bar> asOfLevelVirtualK1Bars({
 ///
 /// 规则：
 /// - 父层首框存在 → 子层首根动态 K = 首框固定映射：
-///   `open=框内首根 open`、`close=框内末根 close`、`high/low=框沿`；
+///   2026-12-25 起统一无影线包络口径：高/低=首框内真实极值（不取框沿），
+///   开/收=两端真实极值；首分型前方向按最低/最高谁先出现（同根兜底阳线），
+///   已盖 TOP/BOTTOM 章时按章方向（TOP 阳 / BOTTOM 阴）；
 /// - 父层首框 `fx` 为 `TOP` / `BOTTOM`（两元素章）→ 子层再生成第二根：
 ///   顶「首框最高 → 当前最低」/ 底「首框最低 → 当前最高」；
 /// - 第二根只给当前区间，极值端点每步按 `asOf` 更新（不回写历史）。
@@ -973,8 +994,7 @@ List<K1Bar> buildPreFirstDynamicK1Bars({
   // 首框里只有 1 根 K（真单根，或并框时标记 firstBoxWasSingle）且已出二元素章时，
   // 只生成 idx=0 且保持动态，不生成 idx=1；价格取第一条构建虚线的两个端点：
   // 顶 = 首根最高 → 其后到 asOf 的最低；底 = 首根最低 → 其后到 asOf 的最高。
-  // 开=起点价、高/低=两端价的高与低；收=上一层最新一根 K 的收盘（2026-11-27 用户确认，
-  // 夹在高低内）。虚线还没出现时先不生成。
+  // 2026-12-25 无影线口径：开=起点价、收=终点（反向极值），高/低=两端价包络。
   final singleFx = first.fx == 'TOP' || first.fx == 'BOTTOM';
   if (singleFx && (x1 == x2 || first.firstBoxWasSingle)) {
     final top = first.fx == 'TOP';
@@ -992,37 +1012,47 @@ List<K1Bar> buildPreFirstDynamicK1Bars({
     final beginPrice = top ? bars[x1].high : bars[x1].low;
     final hi = beginPrice > endPrice ? beginPrice : endPrice;
     final lo = beginPrice < endPrice ? beginPrice : endPrice;
-    final tail = bars[asOf < bars.length ? asOf : bars.length - 1].close;
     // 末根进行中 K 的右端必须跟到当前根（全层同构；与下方两根分支、单根首框统一）。
     final endX = endIdx > asOf ? endIdx : asOf;
     return [
       K1Bar(
         idx: 0,
-        dir: top ? -1 : 1,
+        dir: endPrice > beginPrice ? 1 : (endPrice < beginPrice ? -1 : (top ? -1 : 1)),
         x1: x1,
         x2: endX,
         open: beginPrice,
         high: hi,
         low: lo,
-        close: tail.clamp(lo, hi).toDouble(),
+        close: endPrice,
         confirmX: asOf + 1,
       ),
     ];
   }
 
-  // 首根开收仍取框内首/末根，但必须夹进框沿：低低档首框 high 可能低于首根开盘，
-  // 不夹会让蜡烛实体冒出框外（方案 A 展示口径，2026-11-19 用户确认）。
-  final headOpen = bars[x1].open;
-  final headClose = bars[x2].close;
+  // 2026-12-25 首根 idx=0 无影线包络口径：
+  // 高/低 = 首框内原始 K 真实极值（不取高高/低低框沿）；
+  // 开/收 = 两端真实极值；已盖章按章方向，未盖章按最低/最高谁先出现（同根兜底阳线）。
+  var hi = double.negativeInfinity;
+  var lo = double.infinity;
+  for (var i = x1; i <= x2; i++) {
+    if (bars[i].high > hi) hi = bars[i].high;
+    if (bars[i].low < lo) lo = bars[i].low;
+  }
+  final int headDir;
+  if (singleFx) {
+    headDir = first.fx == 'TOP' ? 1 : -1;
+  } else {
+    headDir = preFirstExtremeOrderDir(bars, x1, x2);
+  }
   final head = K1Bar(
     idx: 0,
-    dir: 1,
+    dir: headDir,
     x1: x1,
     x2: x2,
-    open: headOpen.clamp(first.low, first.high).toDouble(),
-    high: first.high,
-    low: first.low,
-    close: headClose.clamp(first.low, first.high).toDouble(),
+    open: headDir > 0 ? lo : hi,
+    high: hi,
+    low: lo,
+    close: headDir > 0 ? hi : lo,
     confirmX: asOf,
   );
 
@@ -1097,15 +1127,39 @@ List<K1Bar> buildPreFirstDynamicK1Bars({
 
 bool _preFirstFxStamped(String fx) => fx == 'TOP' || fx == 'BOTTOM';
 
+/// 首分型前「按区间真实最高/最低谁先出现」定开收方向：
+/// 先低后高 → 阳（dir=1）；先高后低 → 阴（dir=-1）；同根兜底阳线。
+int preFirstExtremeOrderDir(List<KlineBar> bars, int x1, int x2) {
+  if (bars.isEmpty || x2 < x1) return 1;
+  final a = x1 < 0 ? 0 : x1;
+  final b = x2 >= bars.length ? bars.length - 1 : x2;
+  if (a > b || a >= bars.length) return 1;
+  var hi = double.negativeInfinity;
+  var lo = double.infinity;
+  for (var i = a; i <= b; i++) {
+    if (bars[i].high > hi) hi = bars[i].high;
+    if (bars[i].low < lo) lo = bars[i].low;
+  }
+  var firstHi = -1;
+  var firstLo = -1;
+  for (var i = a; i <= b; i++) {
+    if (firstHi < 0 && (bars[i].high - hi).abs() < 1e-9) firstHi = i;
+    if (firstLo < 0 && (bars[i].low - lo).abs() < 1e-9) firstLo = i;
+  }
+  if (firstHi >= 0 && firstLo >= 0 && firstHi < firstLo) return -1;
+  return 1;
+}
+
 /// 上一层首框是否「只有 1 根」：按首框里的**单元数**算（K1 看 K0 原始 K 根数，
 /// K2 看 K1 根数……），不按 K0 跨度；并框时被并进来的首框只有 1 根也算。
 bool preFirstHeadIsSingle(KlineCombineFrame head) =>
     head.count <= 1 || head.firstBoxWasSingle;
 
-/// 上一层首框内 K 合成一根（全层同构 · 2026-11-26 用户确认）。
+/// 上一层首框内 K 合成一根（全层同构 · 2026-11-26 用户确认；2026-12-25 首根 idx=0 无影线口径）。
 ///
 /// 高/低 = 框内原始 K 的**真实**最高/最低（不取高高/低低框沿）；
-/// 开/收 = [open]/[close]（上一层框内第一根 K 的开、最后一根 K 的收），不传则取框内首根开、末根收。
+/// 开/收 = 两端真实极值：已盖 TOP/BOTTOM 章按章方向（TOP → 开=低、收=高；BOTTOM 镜像），
+/// 未盖章按最低/最高谁先出现定（同根兜底阳线）；[open]/[close] 形参仅为兼容旧调用保留、已不参与取价。
 /// [confirmed] 为假 → 动态（confirmX=asOf+1，外框虚线）；为真 → 确认（实线）。
 /// 首框跨度只有 1 根 K0 时返回 null。
 K1Bar? buildPreFirstHeadComposite({
@@ -1127,23 +1181,31 @@ K1Bar? buildPreFirstHeadComposite({
     if (bars[i].high > high) high = bars[i].high;
     if (bars[i].low < low) low = bars[i].low;
   }
+  final int dir;
+  if (parentHead.fx == 'TOP') {
+    dir = 1;
+  } else if (parentHead.fx == 'BOTTOM') {
+    dir = -1;
+  } else {
+    dir = preFirstExtremeOrderDir(bars, x1, x2);
+  }
   return K1Bar(
     idx: 0,
-    dir: 1,
+    dir: dir,
     x1: x1,
     x2: x2,
-    open: (open ?? bars[x1].open).clamp(low, high).toDouble(),
+    open: dir > 0 ? low : high,
     high: high,
     low: low,
-    close: (close ?? bars[x2].close).clamp(low, high).toDouble(),
+    close: dir > 0 ? high : low,
     confirmX: confirmed ? asOf : asOf + 1,
   );
 }
 
 /// 首框只有 1 根且已盖二元素章：idx=0 = 第一条构建中虚线（首连线）的两端——
 /// 首框内分型极点 → 其后到 asOf 的反向极值（首次）。虚线还没出现返回 null。
-/// 开 = 起点价，高/低 = 两端价的高与低；收 = 上一层最新一根 K 的收盘 [close]
-/// （2026-11-27 用户确认 · 全层同构；不传则取 K0 第 asOf 根收盘，夹在高低内）。
+/// 2026-12-25 无影线口径：开=起点价（首框极点）、收=终点价（反向极值），高/低=两端价包络；
+/// [close] 形参仅为兼容旧调用保留、已不参与取价。
 K1Bar? buildPreFirstSingleHeadBar({
   required List<KlineBar> bars,
   required KlineCombineFrame head,
@@ -1157,18 +1219,19 @@ K1Bar? buildPreFirstSingleHeadBar({
   if (begin == null || end == null) return null;
   final hi = begin.price > end.price ? begin.price : end.price;
   final lo = begin.price < end.price ? begin.price : end.price;
-  final tail = close ?? bars[asOf < bars.length ? asOf : bars.length - 1].close;
   // 末根进行中 K 的右端必须跟到当前根（2026-12-11 用户确认），不能停在极值那根。
   final endX = end.idx > asOf ? end.idx : asOf;
   return K1Bar(
     idx: 0,
-    dir: top ? -1 : 1,
+    dir: end.price > begin.price
+        ? 1
+        : (end.price < begin.price ? -1 : (top ? -1 : 1)),
     x1: begin.idx,
     x2: endX,
     open: begin.price,
     high: hi,
     low: lo,
-    close: tail.clamp(lo, hi).toDouble(),
+    close: end.price,
     confirmX: asOf + 1,
   );
 }

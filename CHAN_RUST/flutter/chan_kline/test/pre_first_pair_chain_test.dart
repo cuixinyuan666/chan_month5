@@ -55,7 +55,7 @@ void main() {
     expect(out, isEmpty);
   });
 
-  test('K0 idx=1：首框 0..1 未盖章 → idx=0 = 框内合成（真实高低），动态', () {
+  test('K0 idx=1：首框 0..1 未盖章 → idx=0 = 无影线包络（真实高低、同根出高低按阳线），动态', () {
     final out = buildPreFirstUnifiedUnits(
       bars: bars.sublist(0, 2),
       parentFrames: [f(0, 1, 9.88, 9.78, count: 2)],
@@ -64,7 +64,7 @@ void main() {
     expect(out.length, 1);
     final h = out.single;
     expect([h.idx, h.x1, h.x2], [0, 0, 1]);
-    expect([h.open, h.high, h.low, h.close], [9.88, 9.88, 9.69, 9.78]);
+    expect([h.open, h.high, h.low, h.close], [9.69, 9.88, 9.69, 9.88]);
     expect(h.confirmX > 1, isTrue, reason: '未盖章 → 动态虚线');
   });
 
@@ -80,8 +80,8 @@ void main() {
     expect(out.length, 2);
     final h = out[0];
     expect([h.idx, h.x1, h.x2], [0, 0, 1], reason: '首根不压缩');
-    expect([h.open, h.high, h.low, h.close], [9.88, 9.88, 9.69, 9.78],
-        reason: '与 idx=1 那步价位相同，不跳');
+    expect([h.open, h.high, h.low, h.close], [9.69, 9.88, 9.69, 9.88],
+        reason: 'TOP→阳线无影线包络，与 idx=1 那步价位相同，不跳');
     expect(h.confirmX <= 2, isTrue, reason: '已盖章 → 确认实线');
     final s = out[1];
     expect([s.idx, s.x1, s.x2, s.dir], [1, 1, 2, -1]);
@@ -139,7 +139,7 @@ void main() {
     expect(out.single.confirmX > 2, isTrue);
   });
 
-  test('默认数据 test4 K0 idx=1：首框单根已盖顶章 → 收盘取 K0 最新一根收盘 9.55（2026-11-27）', () {
+  test('默认数据 test4 K0 idx=1：首框单根已盖顶章 → 收盘取终点反向极值 9.37，不取最新收盘 9.55（2026-12-25）', () {
     final b = mk([
       [10.12, 10.12, 9.85, 9.85],
       [9.37, 9.55, 9.37, 9.55],
@@ -152,11 +152,11 @@ void main() {
     expect(out.length, 1);
     final u = out.single;
     expect([u.idx, u.x1, u.x2], [0, 0, 1]);
-    expect([u.open, u.high, u.low, u.close], [10.12, 10.12, 9.37, 9.55]);
+    expect([u.open, u.high, u.low, u.close], [10.12, 10.12, 9.37, 9.37]);
     expect(u.confirmX > 1, isTrue, reason: '动态虚线');
   });
 
-  test('Kn≥2：首框单根时收盘取调用方传入的上一层最新一根 K 收盘，并夹在高低内', () {
+  test('Kn≥2：首框单根无影线包络，tailClose 不参与 idx=0 取价（收盘固定为终点反向极值 9.37）', () {
     final b = mk([
       [10.12, 10.12, 9.85, 9.85],
       [9.37, 9.55, 9.37, 9.55],
@@ -164,9 +164,11 @@ void main() {
     final head = [f(0, 0, 10.12, 9.85, fx: 'TOP'), f(1, 1, 9.55, 9.37)];
     final a = buildPreFirstUnifiedUnits(
         bars: b, parentFrames: head, asOf: 1, tailClose: 9.60);
-    expect(a.single.close, 9.60);
+    expect([a.single.open, a.single.high, a.single.low, a.single.close],
+        [10.12, 10.12, 9.37, 9.37]);
     final c = buildPreFirstUnifiedUnits(
         bars: b, parentFrames: head, asOf: 1, tailClose: 11.0);
-    expect(c.single.close, 10.12, reason: '夹在高低内');
+    expect([c.single.open, c.single.high, c.single.low, c.single.close],
+        [10.12, 10.12, 9.37, 9.37]);
   });
 }
