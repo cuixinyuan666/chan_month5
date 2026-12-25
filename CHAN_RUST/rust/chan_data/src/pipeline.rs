@@ -495,9 +495,9 @@ fn kn_unit_ohlcv(
 /// Kn 已确认单元 OHLCV（全层同构 · 2026-12-25 路线 A 用户确认）：
 /// 开盘 = 起点极点价、收盘 = 终点极点价、高/低 = 起终点价包络（max/min），不扫区间真实极值。
 /// 相邻两段共享同一极点价 → 相邻 K 线必有一端（H 或 L）相等。
-/// 仅用于已确认段（Action::First / Pair 与 snapshot 的刚冻结段）；进行中单元
-/// （active_unit_now）仍走 [kn_unit_ohlcv]，预锚动态单元仍走 [pre_anchor_unit_ohlcv]，
-/// 首框合成 [head_composite] 保持框内真实极值口径。
+/// 仅用于已确认段（Action::First / Pair 与 snapshot 的刚冻结段）；idx≥1 的进行中动态尾段
+/// （active_unit_now）仍走 [kn_unit_ohlcv]；Kn>0 的首根 idx=0（含预锚动态首根与首框合成
+/// [head_composite]）按 2026-12-25 无影线包络口径：高/低仍取框内真实极值，开/收取两端真实极值。
 fn kn_confirmed_unit_ohlcv(
     bars: &[KlineBar],
     dir: i32,
@@ -523,10 +523,10 @@ fn kn_confirmed_unit_ohlcv(
     (open, high, low, close, volume)
 }
 
-/// 预锚动态单元 OHLCV（全层同构）：
-/// 区间 [begin_pole, end_x] 内 high 取最高 high，low 取最低 low。
-/// 「高高 / 低低」只属于合并框，不得套到动态 K 线。
-/// open/close/volume 与经典单元同口径；确认后由 on_confirm(First) 的 kn_unit_ohlcv 接管。
+/// 预锚动态单元 OHLCV（全层同构 · 2026-12-25 首根 idx=0 无影线包络口径）：
+/// 区间 [begin_pole, end_x] 内 high 取最高 high，low 取最低 low（真实极值，不套高高/低低框沿）；
+/// 开/收取两端真实极值：dir>0 → open=low、close=high；dir<0 镜像 → 无上下影线。
+/// 确认后由 on_confirm(First) 的 kn_unit_ohlcv 接管。
 fn pre_anchor_unit_ohlcv(
     bars: &[KlineBar],
     dir: i32,
@@ -535,14 +535,11 @@ fn pre_anchor_unit_ohlcv(
     begin_fx_high: f64,
     begin_fx_low: f64,
 ) -> (f64, f64, f64, f64, f64) {
-    let open = kn_segment_open(dir, begin_fx_high, begin_fx_low);
-    if bars.is_empty() {
-        return (open, open, open, open, 0.0);
-    }
-    let start = (begin_pole.max(0) as usize).min(bars.len() - 1);
-    let end = (end_x.max(0) as usize).min(bars.len() - 1);
-    if start > end {
-        return (open, open, open, open, 0.0);
+    let fallback = kn_segment_open(dir, begin_fx_high, begin_fx_low);
+    let start = (begin_pole.max(0) as usize).min(bars.len().saturating_sub(1));
+    let end = (end_x.max(0) as usize).min(bars.len().saturating_sub(1));
+    if bars.is_empty() || start > end {
+        return (fallback, fallback, fallback, fallback, 0.0);
     }
     let mut hi = f64::NEG_INFINITY;
     let mut lo = f64::INFINITY;
@@ -553,10 +550,42 @@ fn pre_anchor_unit_ohlcv(
         vol += b.volume;
     }
     if !hi.is_finite() || !lo.is_finite() {
-        return (open, open, open, open, vol);
+        return (fallback, fallback, fallback, fallback, vol);
     }
-    let close = bars[end].close;
-    (open, hi.max(open), lo.min(open), close, vol)
+    let (open, close) = if dir > 0 { (lo, hi) } else { (hi, lo) };
+    (open, hi, lo, close, vol)
+}
+
+/// 首分型前「按真实最高/最低谁先出现」定方向（同根兜底阳线 dir=1）。
+fn pre_first_extreme_order_dir(bars: &[KlineBar], x1: i32, x2: i32) -> i32 {
+    if bars.is_empty() || x2 < x1 {
+        return 1;
+    }
+    let a = (x1.max(0) as usize).min(bars.len() - 1);
+    let b = (x2.max(0) as usize).min(bars.len() - 1);
+    if a > b {
+        return 1;
+    }
+    let mut hi = f64::NEG_INFINITY;
+    let mut lo = f64::INFINITY;
+    for bar in &bars[a..=b] {
+        hi = hi.max(bar.high);
+        lo = lo.min(bar.low);
+    }
+    let mut first_hi = None;
+    let mut first_lo = None;
+    for (i, bar) in bars[a..=b].iter().enumerate() {
+        if first_hi.is_none() && (bar.high - hi).abs() < 1e-9 {
+            first_hi = Some(i);
+        }
+        if first_lo.is_none() && (bar.low - lo).abs() < 1e-9 {
+            first_lo = Some(i);
+        }
+    }
+    match (first_hi, first_lo) {
+        (Some(h), Some(l)) if h < l => -1,
+        _ => 1,
+    }
 }
 
 fn make_unit_bar(
@@ -745,8 +774,10 @@ impl LevelState {
         }
     }
 
-    /// 本层合并框 idx=0 合成一根（2026-11-28 用户确认 · 全层同构，与展示侧 buildPreFirstHeadComposite 同口径）：
-    /// 时间 = 框左端到右端；高/低 = 框内 K0 真实极值；开 = 框内第一个输入单元的开、收 = 最后一个的收（夹在高低内）。
+    /// 本层合并框 idx=0 合成一根（2026-11-28 用户确认 · 全层同构，与展示侧 buildPreFirstHeadComposite 同口径；
+    /// 2026-12-25 用户确认 · 首根 idx=0 无影线包络口径）：
+    /// 时间 = 框左端到右端；高/低 = 框内真实极值；开/收 = 两端真实极值（dir>0 → open=low、close=high，dir<0 镜像），
+    /// 不取输入单元首尾开收，保证无上下影线。
     fn head_composite(
         &self,
         bars: &[KlineBar],
@@ -771,20 +802,19 @@ impl LevelState {
             lo = lo.min(x.low);
             vol += x.volume;
         }
-        let mut ins = self.inputs.iter().filter(|u| u.x1 >= hx1 && u.x2 <= hx2);
-        let first = ins.next();
-        let last = ins.last().or(first);
-        let open = first.map(|u| u.open).unwrap_or(bars[a].open);
-        let close = last.map(|u| u.close).unwrap_or(bars[b].close);
+        if !hi.is_finite() || !lo.is_finite() {
+            return None;
+        }
+        let (open, close) = if dir > 0 { (lo, hi) } else { (hi, lo) };
         Some(LevelUnitBar {
             idx: 0,
             dir,
             x1: hx1,
             x2: hx2,
-            open: open.clamp(lo, hi),
+            open,
             high: hi,
             low: lo,
-            close: close.clamp(lo, hi),
+            close,
             volume: vol,
             confirm_x,
         })
@@ -826,7 +856,9 @@ impl LevelState {
             }
         };
         // 合并框 idx=0 多于 1 个单元、未盖章（2026-11-28 用户确认）：上一层单元 idx=0 = 首框合成，动态。
+        // 2026-12-25 首根 idx=0 无影线口径：首分型前方向按真实最高/最低谁先出现定（同根兜底阳线）。
         if self.early_dynamic_unit && g0.fx == FxKind::Unknown && g0.unit_count > 1 {
+            let dir = pre_first_extreme_order_dir(bars, g0.x1, g0.x2);
             return self.head_composite(bars, g0.x1, g0.x2, dir, end_x);
         }
         let seed_fx = if dir > 0 { FxKind::Bottom } else { FxKind::Top };
@@ -2420,7 +2452,7 @@ pub struct PipelineState {
 
 /// Persistent state format. Bump when a structural rule, cached state layout, or
 /// option interpretation changes so older logical results can never be restored.
-pub const PIPELINE_STATE_CACHE_VERSION: u32 = 3;
+pub const PIPELINE_STATE_CACHE_VERSION: u32 = 4;
 
 #[derive(Serialize, Deserialize)]
 struct PipelineStateCacheEnvelope {
@@ -3080,13 +3112,14 @@ mod tests {
         assert!(p2.levels[0].segments.is_empty());
         let a = p2.levels[0].active_unit.as_ref().expect("K1 单元 idx=0 动态");
         assert_eq!(a.idx, 0);
-        assert_eq!(ohlc(a), (0, 1, 10.0, 10.0, 9.97, 9.97));
+        assert_eq!(ohlc(a), (0, 1, 9.97, 10.0, 9.97, 10.0));
 
         let p3 = run_pipeline(&bars[..3], &opt);
         let l0 = &p3.levels[0];
         assert_eq!(l0.segments.len(), 1, "K0 连线 idx=0 = 首框合成");
         assert_eq!(l0.unit_bars.len(), 1);
-        assert_eq!(ohlc(&l0.unit_bars[0]), (0, 1, 10.0, 10.0, 9.97, 9.97));
+        // 2026-12-25 首根 idx=0 无影线包络口径：同根出高低 → 兜底阳线（开=低 9.97、收=高 10.0）
+        assert_eq!(ohlc(&l0.unit_bars[0]), (0, 1, 9.97, 10.0, 9.97, 10.0));
         let a = l0.active_unit.as_ref().expect("K1 单元 idx=1 动态");
         assert_eq!((a.idx, a.x1, a.x2), (1, 1, 2), "idx=1 从首框右端起");
         assert_eq!(a.open, 10.0, "开 = 首框内真实最高");
@@ -3250,6 +3283,54 @@ mod tests {
         assert_eq!(up.3, down.0, "相邻两段共享极点价");
     }
 
+    /// 2026-12-25：Kn>0 首根 idx=0（首框合成 / 预锚动态）统一无影线包络口径。
+    #[test]
+    fn idx0_no_wick_envelope_head_composite_and_pre_anchor() {
+        let mut bars = vec![
+            bar(0, 11.0, 8.0),
+            bar(1, 15.0, 9.0),
+            bar(2, 12.0, 10.0),
+        ];
+        // 首/尾原始 K 的开收不在极值上：新口径不得沿用它们（否则会带影线）
+        bars[0].open = 10.0;
+        bars[0].close = 9.5;
+        bars[2].close = 11.0;
+        let ls = LevelState::new(0, &PipelineOptions::default());
+        let up = ls.head_composite(&bars, 0, 2, 1, 2).unwrap();
+        assert_eq!(
+            (up.open, up.high, up.low, up.close),
+            (8.0, 15.0, 8.0, 15.0),
+            "首框合成 up 应为无影线包络"
+        );
+        let dn = ls.head_composite(&bars, 0, 2, -1, 2).unwrap();
+        assert_eq!(
+            (dn.open, dn.high, dn.low, dn.close),
+            (15.0, 15.0, 8.0, 8.0),
+            "首框合成 down 镜像"
+        );
+        let pre_up = pre_anchor_unit_ohlcv(&bars, 1, 0, 2, 11.0, 8.0);
+        assert_eq!(
+            (pre_up.0, pre_up.1, pre_up.2, pre_up.3),
+            (8.0, 15.0, 8.0, 15.0),
+            "预锚动态 idx=0 up 无影线"
+        );
+        let pre_dn = pre_anchor_unit_ohlcv(&bars, -1, 0, 2, 11.0, 8.0);
+        assert_eq!(
+            (pre_dn.0, pre_dn.1, pre_dn.2, pre_dn.3),
+            (15.0, 15.0, 8.0, 8.0),
+            "预锚动态 idx=0 down 镜像"
+        );
+        // 出现先后定方向：先低后高 → 阳；先高后低 → 阴；同根兜底阳
+        assert_eq!(pre_first_extreme_order_dir(&bars, 0, 2), 1);
+        let mut high_first = bars.clone();
+        high_first[0] = bar(0, 15.0, 10.0);
+        high_first[1] = bar(1, 11.0, 8.0);
+        high_first[2] = bar(2, 12.0, 9.0);
+        assert_eq!(pre_first_extreme_order_dir(&high_first, 0, 2), -1);
+        let same_bar = vec![bar(0, 15.0, 8.0)];
+        assert_eq!(pre_first_extreme_order_dir(&same_bar, 0, 0), 1);
+    }
+
     /// 路线 A：全层已确认段满足「起终点包络」，相邻确认单元至少共享一端（high 或 low 相等）。
     #[test]
     fn confirmed_units_share_pole_price_across_levels() {
@@ -3258,12 +3339,6 @@ mod tests {
         let mut checked = 0usize;
         for level in &pr.levels {
             for seg in &level.segments {
-                // 首框合成段（head_composite）保持框内真实极值口径，不是包络口径
-                let head_composite = seg.begin_fractal_high == seg.end_fractal_high
-                    && seg.begin_fractal_low == seg.end_fractal_low;
-                if head_composite {
-                    continue;
-                }
                 let expected_open =
                     kn_segment_open(seg.dir, seg.begin_fractal_high, seg.begin_fractal_low);
                 let expected_close = if seg.dir > 0 {
