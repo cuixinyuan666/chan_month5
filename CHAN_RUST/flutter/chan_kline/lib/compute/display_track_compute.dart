@@ -641,7 +641,7 @@ class DisplayTrackComputer {
   /// 只改「最后一个已冻结单元之后」的尾段：已冻结的历史单元保持原样；
   /// 从最后一个冻结单元收盘（上一层已盖章极点）起，按上一层展示轨的盖章极点顺序
   /// 依次切出已确认子单元（路线 A：开/收取起/终极点价、高/低取起终点包络），
-  /// 最后接一根进行中的动态子单元（到 asOf，仍取区间真实极值、收盘夹在高低内）。
+  /// 最后接一根进行中的动态子单元（到 asOf，2026-12-26 A1：无上下影线包络 + 共享同侧极值）。
   List<K1Bar> _syncTailUnitsWithParentDisplay(
     int unitLevel,
     int asOf,
@@ -668,6 +668,7 @@ class DisplayTrackComputer {
         unitLevel >= 1 ? poleUnitsOfLevel(unitLevel) : const <K1Bar>[];
     final poles = <LevelLineEndpoint>[];
     final fxs = <String>[];
+    final poleFrameX2 = <int>[];
     for (final f in parentFrames) {
       if (f.fx != 'TOP' && f.fx != 'BOTTOM') continue;
       final ep = framePoleForLines(
@@ -681,10 +682,12 @@ class DisplayTrackComputer {
       if (poles.isNotEmpty && poles.last.barIdx == ep.barIdx) {
         poles[poles.length - 1] = ep;
         fxs[fxs.length - 1] = f.fx;
+        poleFrameX2[poleFrameX2.length - 1] = f.x2;
         continue;
       }
       poles.add(ep);
       fxs.add(f.fx);
+      poleFrameX2.add(f.x2);
     }
     if (poles.isEmpty) return units;
 
@@ -763,9 +766,29 @@ class DisplayTrackComputer {
     }
     final anchor = normalizedFrozen.last;
 
-    final newer = <LevelLineEndpoint>[
-      for (final p in poles)
-        if (p.barIdx > anchor.x2) p,
+    // 2026-12-26 选项 A 用户确认（全层同构 · 修复 394522de 漏接交界根反向极点）：
+    // 父层已盖章的反向极点若恰落在 anchor.x2 上（如 000735 K0 idx=20：K1 框 1
+    // [17..19] 盖 BOTTOM 章且 pole=17@10.41，恰等于 K2 idx=0 右沿 17），
+    // 不能被 `p.barIdx > anchor.x2` 过滤掉；按方案 1 把该腿右端延到分型框右沿
+    // （不超过 asOf），立即派生为已确认 K2 idx=1 并继续生出动态 K2 idx=2。
+    final anchorEndTop = (anchor.idx == 0 && fxs.isNotEmpty)
+        ? fxs.first == 'TOP'
+        : anchor.dir >= 0;
+    final anchorEndPrice = (anchor.idx == 0 && fxs.isNotEmpty)
+        ? (anchorEndTop ? anchor.high : anchor.low)
+        : anchor.close;
+    bool isBoundaryReversePole(int i) {
+      final p = poles[i];
+      if (p.barIdx != anchor.x2) return false;
+      final isReverseFx = anchorEndTop ? fxs[i] == 'BOTTOM' : fxs[i] == 'TOP';
+      if (!isReverseFx) return false;
+      if ((p.price - anchorEndPrice).abs() <= 1e-9) return false;
+      return poleFrameX2[i] > anchor.x2 || asOf > anchor.x2;
+    }
+
+    final newerIdx = <int>[
+      for (var i = 0; i < poles.length; i++)
+        if (poles[i].barIdx > anchor.x2 || isBoundaryReversePole(i)) i,
     ];
 
     final out = <K1Bar>[
@@ -779,9 +802,9 @@ class DisplayTrackComputer {
     var prevX = anchor.x2;
     var prevPrice = anchor.close;
     LevelLineEndpoint? anchorPole;
-    for (final p in poles) {
-      if (p.barIdx == anchor.x2) {
-        anchorPole = p;
+    for (var i = 0; i < poles.length; i++) {
+      if (poles[i].barIdx == anchor.x2 && !isBoundaryReversePole(i)) {
+        anchorPole = poles[i];
         break;
       }
     }
@@ -792,7 +815,9 @@ class DisplayTrackComputer {
       // 按低点匹配会漏掉高点极点并退回收盘（如 300949 idx504 K4）。
       final headFx = fxs.isNotEmpty ? fxs.first : '';
       bool samePrice(double a, double b) => (a - b).abs() <= 1e-9;
-      for (final p in poles) {
+      for (var i = 0; i < poles.length; i++) {
+        if (isBoundaryReversePole(i)) continue;
+        final p = poles[i];
         if (p.barIdx < anchor.x1 || p.barIdx > anchor.x2) continue;
         if ((headFx == 'TOP' && samePrice(p.price, anchor.high)) ||
             (headFx == 'BOTTOM' && samePrice(p.price, anchor.low))) {
@@ -801,7 +826,9 @@ class DisplayTrackComputer {
         }
       }
       if (anchorPole == null) {
-        for (final p in poles) {
+        for (var i = 0; i < poles.length; i++) {
+          if (isBoundaryReversePole(i)) continue;
+          final p = poles[i];
           if (p.barIdx < anchor.x1 || p.barIdx > anchor.x2) continue;
           if (samePrice(p.price, anchor.high) ||
               samePrice(p.price, anchor.low)) {
@@ -812,15 +839,30 @@ class DisplayTrackComputer {
       }
     }
     if (anchorPole != null) prevPrice = anchorPole.price;
-    for (final p in newer) {
-      if (p.barIdx <= prevX) continue;
-      out.add(_derivedDisplayLeg(
-        idx: nextIdx++,
-        prevX: prevX,
-        prevPrice: prevPrice,
-        p: p,
-      ));
-      prevX = p.barIdx;
+    for (final i in newerIdx) {
+      final p = poles[i];
+      int? x2Override;
+      if (p.barIdx <= prevX) {
+        if (!isBoundaryReversePole(i)) continue;
+        final maxEnd = asOf < bars.length ? asOf : bars.length - 1;
+        var ext = poleFrameX2[i];
+        if (ext > maxEnd) ext = maxEnd;
+        if (ext <= prevX) ext = maxEnd;
+        if (ext <= prevX) continue;
+        x2Override = ext;
+      }
+      final leg = _alignSameSideWithPrev(
+        out.isEmpty ? null : out.last,
+        _derivedDisplayLeg(
+          idx: nextIdx++,
+          prevX: prevX,
+          prevPrice: prevPrice,
+          p: p,
+          x2Override: x2Override,
+        ),
+      );
+      out.add(leg);
+      prevX = x2Override ?? p.barIdx;
       prevPrice = p.price;
     }
 
@@ -828,21 +870,38 @@ class DisplayTrackComputer {
     // 真实极值重建/校准进行中尾段。不能直接 return units 沿用引擎活动单元——
     // 否则单图步进会保留引擎 active 的旧 open/high/low（如 300949 idx71 K3
     // 的 open/high=143、low=52.65，漏掉边界 K 47 的 52.58）。
+    // 2026-12-26 A1 用户确认：动态尾段统一无上下影线包络 + 与前一根共享同侧极值。
     if (prevX < asOf) {
       final openDir = fxs.last == 'BOTTOM' ? 1 : -1;
       final range = _parentRangeExtremes(unitLevel, prevX, asOf);
-      var high = range?.high ?? prevPrice;
-      var low = range?.low ?? prevPrice;
-      if (prevPrice > high) high = prevPrice;
-      if (prevPrice < low) low = prevPrice;
-      final tailClose = _parentTailClose(unitLevel, asOf) ?? prevPrice;
-      final close = tailClose.clamp(low, high).toDouble();
+      var open = prevPrice;
+      if (out.isNotEmpty) {
+        final prev = out.last;
+        const eps = 1e-9;
+        if ((prev.high - open).abs() > eps && (prev.low - open).abs() > eps) {
+          open = openDir >= 0 ? prev.low : prev.high;
+        }
+      }
+      final double high;
+      final double low;
+      final double close;
+      if (openDir >= 0) {
+        final rHi = range?.high ?? open;
+        high = rHi > open ? rHi : open;
+        low = open;
+        close = high;
+      } else {
+        final rLo = range?.low ?? open;
+        high = open;
+        low = rLo < open ? rLo : open;
+        close = low;
+      }
       out.add(K1Bar(
         idx: nextIdx,
         dir: openDir,
         x1: prevX,
         x2: asOf,
-        open: prevPrice,
+        open: open,
         high: high,
         low: low,
         close: close,
@@ -850,6 +909,42 @@ class DisplayTrackComputer {
       ));
     }
     return out;
+  }
+
+  /// 相邻单元同侧极值衔接（与 Rust `kn_align_same_side_open` 同源 · 2026-12-26 方案 A）。
+  K1Bar _alignSameSideWithPrev(K1Bar? prev, K1Bar cur) {
+    if (prev == null) return cur;
+    const eps = 1e-9;
+    if ((prev.high - cur.high).abs() <= eps ||
+        (prev.low - cur.low).abs() <= eps) {
+      return cur;
+    }
+    final up = cur.close > cur.open
+        ? true
+        : (cur.close < cur.open ? false : cur.dir >= 0);
+    final double open;
+    if (cur.close > prev.high + eps) {
+      open = prev.low;
+    } else if (cur.close < prev.low - eps) {
+      open = prev.high;
+    } else {
+      open = up ? prev.low : prev.high;
+    }
+    final close = cur.close;
+    final high = open > close ? open : close;
+    final low = open < close ? open : close;
+    final dir = close > open ? 1 : (close < open ? -1 : (up ? 1 : -1));
+    return K1Bar(
+      idx: cur.idx,
+      dir: dir,
+      x1: cur.x1,
+      x2: cur.x2,
+      open: open,
+      high: high,
+      low: low,
+      close: close,
+      confirmX: cur.confirmX,
+    );
   }
 
   ({double high, double low})? _parentRangeExtremes(
@@ -907,6 +1002,7 @@ class DisplayTrackComputer {
     required int prevX,
     required double prevPrice,
     required LevelLineEndpoint p,
+    int? x2Override,
   }) {
     final high = prevPrice > p.price ? prevPrice : p.price;
     final low = prevPrice < p.price ? prevPrice : p.price;
@@ -915,7 +1011,7 @@ class DisplayTrackComputer {
       idx: idx,
       dir: dir,
       x1: prevX,
-      x2: p.barIdx,
+      x2: x2Override ?? p.barIdx,
       open: prevPrice,
       high: high,
       low: low,

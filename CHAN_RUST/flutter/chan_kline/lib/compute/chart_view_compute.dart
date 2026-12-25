@@ -830,11 +830,16 @@ List<K1Bar> boxedFirstFractalCandleBars({
     if (tail != null) {
       if (tailX1 == firstFractalX2) {
         // 紧接首分型框之后的第一根动态 K：开价取首分型框收尾极值（= box.close，
-        // 与 idx=0 无影线包络口径同源），不能取 tailX1 那根 K 的开价 ——
-        // 否则 10.22 的顶被 10.19 顶掉。
+        // 与 idx=0 无影线包络口径同源），2026-12-26 A1 起同样保持无上下影线包络。
         final startPrice = box.close;
-        final hi = tail.high > startPrice ? tail.high : startPrice;
-        final lo = tail.low < startPrice ? tail.low : startPrice;
+        final up = tail.dir >= 0;
+        final hi = up
+            ? (tail.high > startPrice ? tail.high : startPrice)
+            : startPrice;
+        final lo = up
+            ? startPrice
+            : (tail.low < startPrice ? tail.low : startPrice);
+        final close = up ? hi : lo;
         out.add(K1Bar(
           idx: tail.idx,
           dir: tail.dir,
@@ -843,7 +848,7 @@ List<K1Bar> boxedFirstFractalCandleBars({
           open: startPrice,
           high: hi,
           low: lo,
-          close: tail.close,
+          close: close,
           confirmX: tail.confirmX,
         ));
       } else {
@@ -1288,11 +1293,8 @@ List<K1Bar>? buildPreFirstSingleHeadSplit({
     if (tail != null && tail.idx > end.idx) {
       final hi1 = end.price > tail.price ? end.price : tail.price;
       final lo1 = end.price < tail.price ? end.price : tail.price;
-      // 收盘与各层同口径：上一窗口最新一根 K 的收盘（2026-11-27 用户确认 · 全层同构）。
-      // K1 的上一层是 K0 原始 K（调用方不传 close，取第 asOf 根）；Kn≥2 传 Kn-1 最新一根。
-      final closeRaw = close ??
-          bars[asOf < bars.length ? asOf : bars.length - 1].close;
-      final closePx = closeRaw.clamp(lo1, hi1).toDouble();
+      // 2026-12-26 A1 用户确认：Kn>0 动态尾段统一无上下影线包络，
+      // 开=起点极值、收=当前方向极值；[close] 形参仅为兼容旧调用保留。
       out.add(
         K1Bar(
           idx: 1,
@@ -1302,7 +1304,7 @@ List<K1Bar>? buildPreFirstSingleHeadSplit({
           open: end.price,
           high: hi1,
           low: lo1,
-          close: closePx,
+          close: tail.price,
           confirmX: asOf + 1,
         ),
       );
@@ -1351,16 +1353,24 @@ K1Bar? buildPreFirstSecondBar({
   if (pole == null || end == null) return null;
   var xEnd = end.idx;
   if (!rightFixed && rangeEnd > xEnd) xEnd = rangeEnd;
-  final x2 = xEnd < x1 ? x1 : xEnd;
-  // 右组反向极值落在首框交界根、且首框右端已经顶到该根时，跨度为 0：
-  // 该「第二根」与首根/续接腿重合，按一条 K 线处理直接丢弃，禁止零跨度单元
-  // （如 300949 idx538 K5：父层 K4 首框 0..405 TOP、右组 405..526 BOTTOM）。
+  // 2026-12-26 方案 1 用户确认（与 Rust pipeline.rs 同源，全层同构）：
+  // 右组反向极值落在首框交界根（xEnd <= x1）时不再丢弃 idx=1（否则会吞掉上一层
+  // 第一条连线），而是依次把右端延到右组框右沿 right.x2 / asOf，保证非零跨度。
+  var x2 = xEnd;
+  if (x2 <= x1) {
+    if (right.x2 > x1) {
+      x2 = right.x2 >= bars.length ? bars.length - 1 : right.x2;
+    }
+    if (x2 <= x1) {
+      final safeAsOf = asOf >= bars.length ? bars.length - 1 : asOf;
+      if (safeAsOf > x1) x2 = safeAsOf;
+    }
+  }
   if (x2 <= x1) return null;
   final hi = pole.price > end.price ? pole.price : end.price;
   final lo = pole.price < end.price ? pole.price : end.price;
-  final closePx = (!rightFixed && close != null)
-      ? close.clamp(lo, hi).toDouble()
-      : end.price;
+  // 2026-12-26 A1 用户确认：Kn>0 动态尾段统一无上下影线包络，
+  // 开=起点极值、收=当前方向极值；[close] 形参仅为兼容旧调用保留。
   return K1Bar(
     idx: 1,
     dir: top ? -1 : 1,
@@ -1369,7 +1379,7 @@ K1Bar? buildPreFirstSecondBar({
     open: pole.price,
     high: hi,
     low: lo,
-    close: closePx,
+    close: end.price,
     confirmX: rightFixed ? end.idx : asOf + 1,
   );
 }
@@ -1535,33 +1545,15 @@ List<K1Bar> clampUnitSpans(List<K1Bar> units) {
   return changed ? out : units;
 }
 
-/// 末根动态腿（idx≥2 且 confirmX > asOf）的收盘随上一窗口最新一根 K 的收盘变
-/// （与 idx=1 同口径，夹在该腿高低内；2026-12-07 用户明确 · 全层同构）。
-/// 已定住的腿、idx<2 的单元、[tailClose] 为空时原样返回 [chain]。
+/// 末根动态腿（idx≥2 且 confirmX > asOf）：2026-12-26 A1 用户确认，
+/// Kn>0 动态尾段统一无上下影线包络（开=起点极值、收=当前方向极值），
+/// 不再用上一窗口最新收盘覆盖 close，避免产生上下影线；原样返回 [chain]。
 List<K1Bar> followTailCloseOnLastLeg(
   List<K1Bar> chain, {
   required int asOf,
   double? tailClose,
-}) {
-  if (chain.isEmpty || tailClose == null) return chain;
-  final last = chain.last;
-  if (last.idx < 2 || last.confirmX <= asOf) return chain;
-  final c = tailClose.clamp(last.low, last.high).toDouble();
-  return <K1Bar>[
-    ...chain.take(chain.length - 1),
-    K1Bar(
-      idx: last.idx,
-      dir: last.dir,
-      x1: last.x1,
-      x2: last.x2,
-      open: last.open,
-      high: last.high,
-      low: last.low,
-      close: c,
-      confirmX: last.confirmX,
-    ),
-  ];
-}
+}) =>
+    chain;
 
 /// 首分型前二元素章的预告线（构建中虚线通道，2026-11-19 全层同构）。
 ///
