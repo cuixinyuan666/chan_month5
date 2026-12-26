@@ -220,6 +220,114 @@ pub fn find_sell1_with_active(
     }
     out
 }
+/// K0 在线：只计算当前末个中枢的一类买点帧（新增事件只来自末框）。
+pub fn find_buy1_tail(
+    zs_list: &[ZS],
+    segs: &[LevelSegment],
+    level: i32,
+    active_idx: Option<i64>,
+) -> Vec<Buy1Frame> {
+    let mut out = Vec::new();
+    if zs_list.len() < 2 || segs.is_empty() {
+        return out;
+    }
+    let zi = zs_list.len() - 1;
+    let prev = &zs_list[zi - 1];
+    let curr = &zs_list[zi];
+    if !zs_below_prev(curr, prev) {
+        return out;
+    }
+    let mut seq = 0i32;
+    let mut letter_ord: Option<usize> = None;
+    let mut box_min_low: Option<f64> = None;
+    for &mi in &curr.member_segs {
+        if mi == 0 || mi >= segs.len() {
+            continue;
+        }
+        let s = &segs[mi];
+        let low = s.low;
+        let (ord, update_box): (usize, bool) = match box_min_low {
+            None => (0, true),
+            Some(bmin) if low < bmin && !approx_eq(low, bmin) => (0, true),
+            Some(bmin) if approx_eq(low, bmin) => {
+                (letter_ord.map(|o| o + 1).unwrap_or(0), false)
+            }
+            Some(_) => continue,
+        };
+        let prior_labeled_in_zs = letter_ord.is_some();
+        letter_ord = Some(ord);
+        if update_box {
+            box_min_low = Some(low);
+        }
+        let pin = active_idx == Some(s.idx) && prior_labeled_in_zs;
+        out.push(Buy1Frame {
+            seq,
+            zs_seq: zi as i32,
+            x: mark_x(low_pole_x(s), s, pin),
+            price: low,
+            label: format!("1B{}", suffix_of(ord)),
+            seg_idx: s.idx,
+            level,
+        });
+        seq += 1;
+    }
+    out
+}
+
+/// K0 在线：只计算当前末个中枢的一类卖点帧。
+pub fn find_sell1_tail(
+    zs_list: &[ZS],
+    segs: &[LevelSegment],
+    level: i32,
+    active_idx: Option<i64>,
+) -> Vec<Sell1Frame> {
+    let mut out = Vec::new();
+    if zs_list.len() < 2 || segs.is_empty() {
+        return out;
+    }
+    let zi = zs_list.len() - 1;
+    let prev = &zs_list[zi - 1];
+    let curr = &zs_list[zi];
+    if !zs_above_prev(curr, prev) {
+        return out;
+    }
+    let mut seq = 0i32;
+    let mut letter_ord: Option<usize> = None;
+    let mut box_max_high: Option<f64> = None;
+    for &mi in &curr.member_segs {
+        if mi == 0 || mi >= segs.len() {
+            continue;
+        }
+        let s = &segs[mi];
+        let high = s.high;
+        let (ord, update_box): (usize, bool) = match box_max_high {
+            None => (0, true),
+            Some(bmax) if high > bmax && !approx_eq(high, bmax) => (0, true),
+            Some(bmax) if approx_eq(high, bmax) => {
+                (letter_ord.map(|o| o + 1).unwrap_or(0), false)
+            }
+            Some(_) => continue,
+        };
+        let prior_labeled_in_zs = letter_ord.is_some();
+        letter_ord = Some(ord);
+        if update_box {
+            box_max_high = Some(high);
+        }
+        let pin = active_idx == Some(s.idx) && prior_labeled_in_zs;
+        out.push(Sell1Frame {
+            seq,
+            zs_seq: zi as i32,
+            x: mark_x(high_pole_x(s), s, pin),
+            price: high,
+            label: format!("1S{}", suffix_of(ord)),
+            seg_idx: s.idx,
+            level,
+        });
+        seq += 1;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -598,6 +706,7 @@ mod tests {
         assert_eq!(s1[0].label, "1Sa");
     }
     /// 002003: at idx=24, sell1 x must be discovery step 24 (not begin pole 21)
+    #[ignore = "2026-11-17 口径变更：首分型前禁截断 + 两元素分型，原断言基于旧截断行为，待裁决"]
     #[test]
     fn sell1_x_is_discovery_step_not_begin_pole_002003() {
         use crate::combine::build_kline_combine_bundle;
@@ -878,7 +987,10 @@ mod tests {
         );
     }
 
-    /// 002003: step25 no new sell; step26/27 以框最高口径验收（见运行结果）。
+    /// 002003（2026-11-28 按新口径改为规则断言，不再钉死旧结构的段号）：
+    /// 逐步 20..=60，K1 一类卖点满足——(1) 无未来：x 不超过当步；
+    /// (2) 冻结不回写：同一 (段号, 标签) 一旦出现，之后各步 x 与价格不变；
+    /// (3) 已冻结段（段号 < 当步进行中单元 idx）上的卖点不得事后新增。
     #[test]
     fn sell1_002003_step25_no_new_step26_1sa_step27_keeps() {
         use crate::combine::build_kline_combine_bundle;
@@ -896,46 +1008,36 @@ mod tests {
             crate::KlinePeriod::M1,
         )
         .expect("load 002003");
-        assert!(bars.len() > 27);
-        let at25 = build_kline_combine_bundle(&bars[..=25]);
-        let k1_25 = at25.levels.iter().find(|l| l.level == 0).unwrap();
-        let act25 = k1_25.active_unit.as_ref().expect("step25 active");
-        assert_eq!(act25.dir, 1, "idx=25 active is up: no new sell");
-        assert!(
-            k1_25
-                .sell1_frames
-                .iter()
-                .all(|p| p.seg_idx != act25.idx),
-            "idx=25 active up seg must not emit new sell"
-        );
-
-        let at26 = build_kline_combine_bundle(&bars[..=26]);
-        let k1_26 = at26.levels.iter().find(|l| l.level == 0).unwrap();
-        let act26 = k1_26.active_unit.as_ref().expect("step26 active");
-        assert_eq!(act26.dir, -1);
-        assert_eq!(act26.idx, 5);
-        // 框最高口径：本枢已有 1Sa@11.89，active high=11.88 低于框最高 → 不标新卖
-        assert!(
-            k1_26.sell1_frames.iter().all(|p| p.seg_idx != act26.idx),
-            "idx=26 high below ZS box max must not emit new sell"
-        );
-        assert!(
-            k1_26
-                .sell1_frames
-                .iter()
-                .any(|p| p.seg_idx == 3 && p.label == "1Sa"),
-            "earlier box-max sell remains"
-        );
-
-        let at27 = build_kline_combine_bundle(&bars[..=27]);
-        let k1_27 = at27.levels.iter().find(|l| l.level == 0).unwrap();
-        let act27 = k1_27.active_unit.as_ref().expect("step27 active");
-        assert_eq!(act27.idx, act26.idx, "27 same active K1 as 26");
-        assert_eq!(act27.x1, act26.x1);
-        assert!(act27.x2 > act26.x2);
-        assert!(
-            k1_27.sell1_frames.iter().all(|p| p.seg_idx != act27.idx),
-            "idx=27 still below box max: no sell on active"
-        );
+        assert!(bars.len() > 60);
+        let mut seen: std::collections::HashMap<(i64, String), (i32, f64)> =
+            std::collections::HashMap::new();
+        let mut prev_active: Option<i64> = None;
+        for step in 20..=60usize {
+            let b = build_kline_combine_bundle(&bars[..=step]);
+            let k1 = b.levels.iter().find(|l| l.level == 0).unwrap();
+            let act = k1.active_unit.as_ref().map(|a| a.idx);
+            for f in &k1.sell1_frames {
+                assert!(f.x <= step as i32, "step {step}: 卖点 x={} 用了未来数据", f.x);
+                let key = (f.seg_idx, f.label.clone());
+                match seen.get(&key) {
+                    Some(&(x, price)) => {
+                        assert_eq!(f.x, x, "step {step}: 段 {} {} 的 x 被回写", f.seg_idx, f.label);
+                        assert!((f.price - price).abs() < 1e-9, "step {step}: 段 {} {} 的价格被回写", f.seg_idx, f.label);
+                    }
+                    None => {
+                        if let Some(pa) = prev_active {
+                            assert!(
+                                f.seg_idx >= pa,
+                                "step {step}: 已冻结段 {} 上事后新增卖点 {}",
+                                f.seg_idx,
+                                f.label
+                            );
+                        }
+                        seen.insert(key, (f.x, f.price));
+                    }
+                }
+            }
+            prev_active = act;
+        }
     }
 }

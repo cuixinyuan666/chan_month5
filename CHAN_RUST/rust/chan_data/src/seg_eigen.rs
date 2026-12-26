@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 /// 特征序列线框（已弃用，保留序列化兼容）。
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct EigenFrame {
     pub slot: i32,
     pub x1: i32,
@@ -17,7 +17,7 @@ pub struct EigenFrame {
 }
 
 /// K1连线确认（合并 K1 bar 顶/底分型，副图「K1连线确认」）。
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct K1ConfirmSignal {
     /// 分型确认当步 1 分钟 K 索引
     pub x: i32,
@@ -41,7 +41,7 @@ pub struct K1ConfirmSignal {
 }
 
 /// 首段方向锁定信号。
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct FirstSegDirSignal {
     pub x: i32,
     /// 首段为上涨=1，下跌=-1
@@ -49,7 +49,7 @@ pub struct FirstSegDirSignal {
 }
 
 /// 已确认 K1连线（主图展示用）。
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct K1Line {
     pub idx: i32,
     pub dir: i32,
@@ -69,7 +69,7 @@ pub struct K1Line {
 }
 
 /// 逐 K 副图/十字线快照（当下冻结）。
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct BarSubSnapshot {
     pub idx: i32,
     /// 0=未定，1=构建上涨段，-1=构建下跌段
@@ -87,7 +87,7 @@ pub struct BarSubSnapshot {
 }
 
 /// K1连线分析整包（K2 兼容；旧称2段/线段）。
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct K1AnalysisBundle {
     /// 已弃用（特征序列），恒为空
     #[serde(default)]

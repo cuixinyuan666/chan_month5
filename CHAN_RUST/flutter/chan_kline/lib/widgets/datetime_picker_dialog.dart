@@ -1,5 +1,10 @@
 import 'package:flutter/material.dart';
 
+import 'package:chan_kline/settings/interaction_mode_store.dart';
+import 'package:chan_kline/ui/mobile/tech_controls.dart';
+import 'package:chan_kline/ui/settings_panel_widgets.dart'
+    show SettingsPanelTheme;
+
 /// 日期时间选择弹窗，最小粒度到秒。
 Future<DateTime?> showDateTimePickerDialog({
   required BuildContext context,
@@ -8,6 +13,17 @@ Future<DateTime?> showDateTimePickerDialog({
   required DateTime lastDate,
   required String title,
 }) {
+  // 安卓交互模式：滚轮年月日时分秒底部抽屉；桌面保持原日历对话框。
+  if (SettingsPanelTheme.androidNative ||
+      InteractionModeStore.resolveUseAndroidLogic()) {
+    return showTechDateTimeSheet(
+      context: context,
+      initial: initial,
+      firstDate: firstDate,
+      lastDate: lastDate,
+      title: title,
+    );
+  }
   return showDialog<DateTime>(
     context: context,
     builder: (ctx) => _DateTimePickerDialog(

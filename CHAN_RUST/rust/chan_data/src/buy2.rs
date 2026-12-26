@@ -227,6 +227,126 @@ pub fn find_sell2_with_active(
     out
 }
 
+/// K0 在线：只计算当前末个中枢的二类买点帧。
+pub fn find_buy2_tail(
+    zs_list: &[ZS],
+    segs: &[LevelSegment],
+    level: i32,
+    active_idx: Option<i64>,
+) -> Vec<Buy2Frame> {
+    let mut out = Vec::new();
+    if zs_list.len() < 2 || segs.is_empty() {
+        return out;
+    }
+    let zi = zs_list.len() - 1;
+    let prev = &zs_list[zi - 1];
+    let curr = &zs_list[zi];
+    if !zs_below_prev(curr, prev) {
+        return out;
+    }
+    let mut seq = 0i32;
+    let mut letter_ord: Option<usize> = None;
+    let mut box_min_low: Option<f64> = None;
+    for &mi in &curr.member_segs {
+        if mi == 0 || mi >= segs.len() {
+            continue;
+        }
+        let s = &segs[mi];
+        let low = s.low;
+        match box_min_low {
+            None => {
+                box_min_low = Some(low);
+                letter_ord = None;
+            }
+            Some(bmin) if low < bmin && !approx_eq(low, bmin) => {
+                box_min_low = Some(low);
+                letter_ord = None;
+            }
+            Some(bmin) if approx_eq(low, bmin) => {
+                let _ = bmin;
+            }
+            Some(bmin) => {
+                let _ = bmin;
+                let prior_labeled_in_zs = letter_ord.is_some();
+                let ord = letter_ord.map(|o| o + 1).unwrap_or(0);
+                letter_ord = Some(ord);
+                let pin = active_idx == Some(s.idx) && prior_labeled_in_zs;
+                out.push(Buy2Frame {
+                    seq,
+                    zs_seq: zi as i32,
+                    x: mark_x(low_pole_x(s), s, pin),
+                    price: low,
+                    label: format!("2B{}", suffix_of(ord)),
+                    seg_idx: s.idx,
+                    level,
+                });
+                seq += 1;
+            }
+        }
+    }
+    out
+}
+
+/// K0 在线：只计算当前末个中枢的二类卖点帧。
+pub fn find_sell2_tail(
+    zs_list: &[ZS],
+    segs: &[LevelSegment],
+    level: i32,
+    active_idx: Option<i64>,
+) -> Vec<Sell2Frame> {
+    let mut out = Vec::new();
+    if zs_list.len() < 2 || segs.is_empty() {
+        return out;
+    }
+    let zi = zs_list.len() - 1;
+    let prev = &zs_list[zi - 1];
+    let curr = &zs_list[zi];
+    if !zs_above_prev(curr, prev) {
+        return out;
+    }
+    let mut seq = 0i32;
+    let mut letter_ord: Option<usize> = None;
+    let mut box_max_high: Option<f64> = None;
+    for &mi in &curr.member_segs {
+        if mi == 0 || mi >= segs.len() {
+            continue;
+        }
+        let s = &segs[mi];
+        let high = s.high;
+        match box_max_high {
+            None => {
+                box_max_high = Some(high);
+                letter_ord = None;
+            }
+            Some(bmax) if high > bmax && !approx_eq(high, bmax) => {
+                box_max_high = Some(high);
+                letter_ord = None;
+            }
+            Some(bmax) if approx_eq(high, bmax) => {
+                let _ = bmax;
+            }
+            Some(bmax) => {
+                let _ = bmax;
+                let prior_labeled_in_zs = letter_ord.is_some();
+                let ord = letter_ord.map(|o| o + 1).unwrap_or(0);
+                letter_ord = Some(ord);
+                let pin = active_idx == Some(s.idx) && prior_labeled_in_zs;
+                out.push(Sell2Frame {
+                    seq,
+                    zs_seq: zi as i32,
+                    x: mark_x(high_pole_x(s), s, pin),
+                    price: high,
+                    label: format!("2S{}", suffix_of(ord)),
+                    seg_idx: s.idx,
+                    level,
+                });
+                seq += 1;
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

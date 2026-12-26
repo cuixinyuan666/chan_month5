@@ -1,7 +1,10 @@
 import '../models/bar_crosshair_feature.dart';
+import '../models/k1_bar.dart';
 import '../models/kline_bar.dart';
+import '../models/kline_combine_frame.dart';
 import '../models/level_models.dart';
 import 'adjacent_ratio_compute.dart';
+import 'display_track_compute.dart';
 
 /// Kn连线斜率：末根子线 (endVal-beginVal)/(endX-beginX)。
 ///
@@ -33,6 +36,8 @@ LineSlopePoint? calcLineSlopeForStep({
   List<KlineBar> bars = const [],
   List<BarCrosshairFeature> barFeatures = const [],
   bool truncationCheck = true,
+  List<KlineCombineFrame> displayFrames = const [],
+  List<K1Bar> poleUnits = const [],
 }) {
   final children = buildRatioChildren(
     levels: levels,
@@ -41,6 +46,8 @@ LineSlopePoint? calcLineSlopeForStep({
     barFeatures: barFeatures,
     truncationCheck: truncationCheck,
     displayX: displayX,
+    displayFrames: displayFrames,
+    poleUnits: poleUnits,
   );
   if (children.isEmpty) return null;
 
@@ -79,6 +86,7 @@ void mergeLineSlopeForStep({
   List<KlineBar> bars = const [],
   List<BarCrosshairFeature> barFeatures = const [],
   bool truncationCheck = true,
+  DisplayTrackComputer? displayTrack,
 }) {
   for (var kn = 0; kn <= maxDisplayKn; kn++) {
     final log = historyByKn.putIfAbsent(kn, () => <LineSlopePoint>[]);
@@ -91,6 +99,8 @@ void mergeLineSlopeForStep({
         bars: bars,
         barFeatures: barFeatures,
         truncationCheck: truncationCheck,
+        displayFrames: displayTrack?.displayFrames(kn) ?? const [],
+        poleUnits: displayTrack?.poleUnitsOfLevel(kn) ?? const [],
       ),
     );
   }

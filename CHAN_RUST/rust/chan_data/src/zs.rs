@@ -424,7 +424,133 @@ pub fn build_zs_for_levels(levels: &[LevelBundleOut], cfg: &ZSConfig) -> Vec<Vec
         .collect()
 }
 
+/// 原生前缀增量中枢流：只追加新段，末个中枢随新段延伸/离开；
+/// 价格 tick 变小或段序列跳变时整段重建，保证与 `find_zs_with_confirmed` 前缀同构。
+#[derive(Debug, Clone)]
+pub struct ZsStream {
+    level: i32,
+    cfg: ZSConfig,
+    tick: f64,
+    next_seg: usize,
+    zs_list: Vec<ZS>,
+    generation: u64,
+}
+
+impl ZsStream {
+    pub fn new(level: i32, cfg: ZSConfig) -> Self {
+        Self {
+            level,
+            cfg,
+            tick: 0.01,
+            next_seg: 0,
+            zs_list: Vec::new(),
+            generation: 0,
+        }
+    }
+
+    pub fn from_segs(segs: &[LevelSegment], level: i32, cfg: ZSConfig) -> Self {
+        let mut out = Self::new(level, cfg);
+        out.rebuild(segs);
+        out
+    }
+
+    pub fn rebuild(&mut self, segs: &[LevelSegment]) {
+        self.tick = price_tick(segs);
+        self.zs_list = find_zs_with_confirmed(segs, self.level, &self.cfg, segs.len());
+        self.next_seg = segs.len();
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    /// 把段序列同步到当前前缀（通常只多一段；异常缺口整段重建）。
+    pub fn sync(&mut self, segs: &[LevelSegment]) {
+        if self.next_seg == segs.len() {
+            return;
+        }
+        if self.next_seg > segs.len() || self.next_seg + 1 != segs.len() {
+            self.rebuild(segs);
+            return;
+        }
+        let pos = self.next_seg;
+        let d = (segs[pos].high - segs[pos].low).abs();
+        if d > 1e-12 && d < self.tick {
+            self.rebuild(segs);
+            return;
+        }
+        if let Some(last) = self.zs_list.last_mut() {
+            let (ozg, ozd) = zs_overlap_range(last, segs, self.tick);
+            if seg_overlaps(ozg, ozd, &segs[pos]) {
+                extend_zs(last, segs, pos, self.tick);
+                last.is_sure = false;
+                last.out_seg_idx = None;
+            } else {
+                last.is_sure = true;
+                last.out_seg_idx = Some(segs[pos].idx);
+                let z = make_zs(self.level, &[pos], segs, false);
+                self.zs_list.push(z);
+            }
+        } else {
+            let z = make_zs(self.level, &[pos], segs, false);
+            self.zs_list.push(z);
+        }
+        self.next_seg = segs.len();
+    }
+
+    pub fn zs_list(&self) -> &[ZS] {
+        &self.zs_list
+    }
+
+    pub fn len(&self) -> usize {
+        self.next_seg
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    pub fn tick(&self) -> f64 {
+        self.tick
+    }
+}
+
+/// 由已确认中枢尾 + 当步 active 伪段生成展示尾（至多 3 个中枢 + 基下标）。
+/// 仅用于增量命中：早于尾部的已定型中枢不可能与 active 合并/改写。
+pub(crate) fn display_tail_with_active(
+    confirmed_zs: &[ZS],
+    segs: &[LevelSegment],
+    n_confirmed: usize,
+    level: i32,
+    cfg: &ZSConfig,
+    tick: f64,
+) -> (Vec<ZS>, usize) {
+    let base = confirmed_zs.len().saturating_sub(2);
+    let mut tail: Vec<ZS> = confirmed_zs[base..].to_vec();
+    if segs.len() > n_confirmed {
+        let active_pos = n_confirmed;
+        if let Some(last) = tail.last_mut() {
+            let (ozg, ozd) = zs_overlap_range(last, segs, tick);
+            if seg_overlaps(ozg, ozd, &segs[active_pos]) {
+                extend_zs(last, segs, active_pos, tick);
+                last.is_sure = false;
+                last.out_seg_idx = None;
+            } else {
+                last.is_sure = false;
+                last.out_seg_idx = Some(segs[active_pos].idx);
+                let z = make_zs(level, &[active_pos], segs, false);
+                tail.push(z);
+                if cfg.need_combine {
+                    try_combine(&mut tail, segs, cfg.zs_combine_mode);
+                }
+            }
+        } else {
+            let z = make_zs(level, &[active_pos], segs, false);
+            tail.push(z);
+        }
+    }
+    (tail, base)
+}
+
 /// 增量引擎占位：batch `find_zs` 与 export 对齐
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ZSIncEngine {
     level: i32,
     cfg: ZSConfig,

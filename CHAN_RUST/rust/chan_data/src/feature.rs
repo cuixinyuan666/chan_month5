@@ -114,7 +114,7 @@ fn default_unknown() -> String {
 }
 
 /// K0连线确认后包装成的 K1 bar（区间内最高/最低 + 起止开收，主图展示）。
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct K1Bar {
     pub idx: i32,
     /// 向上K0连线=1，向下K0连线=-1
@@ -146,7 +146,7 @@ pub struct K1BarView {
 }
 
 /// K0连线：锚定配对（最近已用端点分型）产物，链条无缝，带前后关联索引。
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct K0Line {
     pub idx: i32,
     /// 向上K0连线=1，向下K0连线=-1
