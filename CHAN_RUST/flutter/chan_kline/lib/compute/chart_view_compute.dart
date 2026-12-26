@@ -1187,10 +1187,24 @@ K1Bar? buildPreFirstHeadComposite({
     if (bars[i].low < low) low = bars[i].low;
   }
   final int dir;
+  int spanX2 = x2;
   if (parentHead.fx == 'TOP') {
     dir = 1;
+    final pole = preFirstTrueExtreme(bars, x1, x2, high: true);
+    if (pole != null) {
+      // 2026-12-26 用户确认（全层同构）：
+      // 二元素分型成立时，若构建线起点位于首框首 K（pole.idx == x1），取消首框合成；
+      // 否则 H/L 仍扫 [x1..x2] 全框真实极值，但时间跨度右沿调节到 pole.idx。
+      if (pole.idx == x1) return null;
+      spanX2 = pole.idx;
+    }
   } else if (parentHead.fx == 'BOTTOM') {
     dir = -1;
+    final pole = preFirstTrueExtreme(bars, x1, x2, high: false);
+    if (pole != null) {
+      if (pole.idx == x1) return null;
+      spanX2 = pole.idx;
+    }
   } else {
     dir = preFirstExtremeOrderDir(bars, x1, x2);
   }
@@ -1198,7 +1212,7 @@ K1Bar? buildPreFirstHeadComposite({
     idx: 0,
     dir: dir,
     x1: x1,
-    x2: x2,
+    x2: spanX2,
     open: dir > 0 ? low : high,
     high: high,
     low: low,
@@ -1334,19 +1348,12 @@ K1Bar? buildPreFirstSecondBar({
   }
   final top = first.fx == 'TOP';
   final pole = preFirstTrueExtreme(bars, first.x1, first.x2, high: top);
-  final x1 = first.x2 >= bars.length ? bars.length - 1 : first.x2;
+  // 2026-12-26 用户确认（全层同构）：
+  // 二元素分型成立时，起点从首框极点 pole.idx 起（不再从首框右端 first.x2 起）；
+  // 终点扫描从 pole.idx 起至 rightFixed ? right.x2 : asOf。
+  final x1 = pole?.idx ?? (first.x2 >= bars.length ? bars.length - 1 : first.x2);
   final rightFixed = _preFirstFxStamped(right.fx);
-  // 右组与首框可能共用交界那根 K：交界 K 同时属于右组（2026-12-07 用户明确 · 全层同构）。
-  // 终点取右组框全段 [x1, x2]（含交界 K）内的真实反向极值，与上一层第一条虚线
-  // 构建线的首尾同口径（002003 1m K0 idx=105：K1 线 93@12.33 → 104@12.08，
-  // 右组框 104..105；原先从 105 起扫得 12.12，漏掉交界根 104 的 12.08）。
-  final rStart = right.x1 > first.x2 ? right.x1 : first.x2;
-  // 时间跨度（2026-12-07 用户明确 · 方案 A；2026-12-21 补全动态右端 · 全层同构）：
-  // 右组未盖章（动态）时，idx=1 从首框右端一直盖到**当前步进位置 asOf**，价位按
-  // 首框右侧到 asOf 的整段动态区间重算；右组盖章后沿用原口径（终点落在右组极值所在 K）。
-  // 不能只看 parentFrames[1].x2：父层（尤其 K0）在首框右侧可能是一串未盖章小框
-  // （000009 日线：0..5 TOP 后是 6..6、7..8、9..9…），第二框右端恒为 6，
-  // 会把 idx=1 的右端钉死在 6，而实际步进已经走到 12。
+  final rStart = x1;
   var rangeEnd = rightFixed ? right.x2 : asOf;
   if (rangeEnd >= bars.length) rangeEnd = bars.length - 1;
   final end = preFirstTrueExtreme(bars, rStart, rangeEnd, high: !top);
@@ -1435,7 +1442,28 @@ List<K1Bar> buildPreFirstUnifiedUnits({
     open: headOpen,
     close: headClose,
   );
-  if (h0 == null) return const [];
+  if (h0 == null) {
+    // 2026-12-26 用户确认（全层同构）：首框二元素成立且构建线起点位于首框首 K（pole.idx == x1），
+    // 已取消首框合成，直接用首构建线（second）及后续腿从 idx=0 起编号生成本层 K 线。
+    if (second == null) return const [];
+    final raw = <K1Bar>[second, ...legs];
+    final out = <K1Bar>[];
+    var nextIdx = 0;
+    for (final l in raw) {
+      out.add(K1Bar(
+        idx: nextIdx++,
+        dir: l.dir,
+        x1: l.x1,
+        x2: l.x2,
+        open: l.open,
+        high: l.high,
+        low: l.low,
+        close: l.close,
+        confirmX: l.confirmX,
+      ));
+    }
+    return clampUnitSpans(out);
+  }
   if (second == null) {
     // 第二根因零跨度被丢弃（与首根/续接腿重合按一条 K 线处理）时，
     // 后续续接腿接管并从 idx=1 起顺序编号，禁止留下单元空档（全层同构）。

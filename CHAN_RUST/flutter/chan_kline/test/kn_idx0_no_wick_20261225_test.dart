@@ -79,21 +79,32 @@ void main() {
     expect((top.open, top.high, top.low, top.close), (8.0, 15.0, 8.0, 15.0));
     expect(top.dir, 1);
 
+    // 2026-12-26 用户确认：bars 最低 8.0 在首根 x=0（tpole == hx1），
+    // BOTTOM 二元素成立时取消首框合成，返回 null；用 low 在 x=1 的 highFirst 测 BOTTOM 包络。
+    expect(
+      buildPreFirstHeadComposite(
+        bars: bars,
+        parentHead: _frame(0, 2, fx: 'BOTTOM'),
+        asOf: 2,
+        confirmed: true,
+      ),
+      isNull,
+    );
+
+    final highFirst = [
+      _bar(0, 15, 10),
+      _bar(1, 13, 8),
+    ];
     final bottom = buildPreFirstHeadComposite(
-      bars: bars,
-      parentHead: _frame(0, 2, fx: 'BOTTOM'),
-      asOf: 2,
+      bars: highFirst,
+      parentHead: _frame(0, 1, fx: 'BOTTOM'),
+      asOf: 1,
       confirmed: true,
     )!;
     expect((bottom.open, bottom.high, bottom.low, bottom.close),
         (15.0, 15.0, 8.0, 8.0));
     expect(bottom.dir, -1);
     expect(_noShadow(bottom), isTrue);
-
-    final highFirst = [
-      _bar(0, 15, 10),
-      _bar(1, 13, 8),
-    ];
     final down = buildPreFirstHeadComposite(
       bars: highFirst,
       parentHead: _frame(0, 1),

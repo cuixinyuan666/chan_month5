@@ -61,14 +61,16 @@ void main() {
           final u0 = k2Views[0].bar;
           final u1 = k2Views[1].bar;
           final u2 = k2Views[2].bar;
-          expect([u0.x1, u0.x2], [0, 17], reason: tag);
-          expect([u1.x1, u1.x2], [17, 19], reason: tag);
+          // 2026-12-26 tpole 调节口径：K1 首框 [0..17] 极点在 9（tpole > hx1），
+          // idx=0 缩回 [0..9]、idx=1 为 [9..17] (13.75→10.41)、idx=2 为 [17..end]。
+          expect([u0.x1, u0.x2], [0, 9], reason: tag);
+          expect([u1.x1, u1.x2], [9, 17], reason: tag);
           expect(u1.open, closeTo(13.75, 1e-9), reason: tag);
           expect(u1.high, closeTo(13.75, 1e-9), reason: tag);
           expect(u1.low, closeTo(10.41, 1e-9), reason: tag);
           expect(u1.close, closeTo(10.41, 1e-9), reason: tag);
 
-          expect([u2.x1, u2.x2], [19, end], reason: tag);
+          expect([u2.x1, u2.x2], [17, end], reason: tag);
           expect(u2.open, closeTo(10.41, 1e-9), reason: tag);
           expect(u2.low, closeTo(10.41, 1e-9), reason: tag);
           expect(u2.high, closeTo(end == 20 ? 11.89 : 12.46, 1e-9), reason: tag);

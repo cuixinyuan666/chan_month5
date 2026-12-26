@@ -10814,7 +10814,7 @@ class _KlineCompositePainter extends CustomPainter {
   /// - K1/Kn：[confirmX] 为确认当步 idx；当前步 idx < confirmX 时仍在构建。
   /// - K0 无 confirm 时：用 [barIdx] 与当步 idx 比。
   double _wickWidthMultForConfirmStep({int? confirmX, required int barIdx}) {
-    final cap = _stepAsOfBarIdx;
+    final cap = segAsOf ?? _stepAsOfBarIdx;
     if (cap == null) return 1.15;
     final cx = confirmX;
     if (cx == null || cx < 0) {
@@ -10863,7 +10863,7 @@ class _KlineCompositePainter extends CustomPainter {
     int? barX2,
     int? unitLevelForActive,
   }) {
-    final cap = _stepAsOfBarIdx;
+    final cap = segAsOf ?? _stepAsOfBarIdx;
     final active = barIdx != null &&
         barX1 != null &&
         barX2 != null &&

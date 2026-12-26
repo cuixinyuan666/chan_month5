@@ -766,24 +766,21 @@ class DisplayTrackComputer {
     }
     final anchor = normalizedFrozen.last;
 
-    // 2026-12-26 选项 A 用户确认（全层同构 · 修复 394522de 漏接交界根反向极点）：
+    // 2026-12-26 选项 A 用户确认（全层同构 · 修复 300418 K0 idx=13 误判）：
     // 父层已盖章的反向极点若恰落在 anchor.x2 上（如 000735 K0 idx=20：K1 框 1
-    // [17..19] 盖 BOTTOM 章且 pole=17@10.41，恰等于 K2 idx=0 右沿 17），
-    // 不能被 `p.barIdx > anchor.x2` 过滤掉；按方案 1 把该腿右端延到分型框右沿
-    // （不超过 asOf），立即派生为已确认 K2 idx=1 并继续生出动态 K2 idx=2。
-    final anchorEndTop = (anchor.idx == 0 && fxs.isNotEmpty)
-        ? fxs.first == 'TOP'
-        : anchor.dir >= 0;
-    final anchorEndPrice = (anchor.idx == 0 && fxs.isNotEmpty)
-        ? (anchorEndTop ? anchor.high : anchor.low)
-        : anchor.close;
+    // [17..19] 盖 BOTTOM 章且 pole=17@10.41），不能被 `p.barIdx > anchor.x2` 过滤掉；
+    // 判定「本柱末端方向」用 anchor.dir（而非 fxs.first：普通 Action::First 的 fxs.first
+    // 是起点而非终点！），且严格要求 poleFrameX2[i] > anchor.x2（防止把本柱自身右沿
+    // 的极点如 300418 K1 TOP@12 [11..12] 误判为反向新极点）。
+    final anchorEndTop = anchor.dir >= 0;
+    final anchorEndPrice = anchor.close;
     bool isBoundaryReversePole(int i) {
       final p = poles[i];
       if (p.barIdx != anchor.x2) return false;
+      if (poleFrameX2[i] <= anchor.x2) return false;
       final isReverseFx = anchorEndTop ? fxs[i] == 'BOTTOM' : fxs[i] == 'TOP';
       if (!isReverseFx) return false;
-      if ((p.price - anchorEndPrice).abs() <= 1e-9) return false;
-      return poleFrameX2[i] > anchor.x2 || asOf > anchor.x2;
+      return (p.price - anchorEndPrice).abs() > 1e-9;
     }
 
     final newerIdx = <int>[
@@ -1344,16 +1341,19 @@ class DisplayTrackComputer {
     }
     final rest = units.skip(1).toList();
     final u = units.first;
-    // 2026-12-25 首根 idx=0 无影线包络口径：父层首框已盖 TOP/BOTTOM 章，
-    // 开/收贴两端真实极值（TOP 阳 open=low/close=high，BOTTOM 阴镜像），高/低不变。
+    // 2026-12-25 首根 idx=0 无影线包络口径；2026-12-26 用户确认（全层同构）：
+    // H/L 仍扫完整 [x1..x2]（首框内全部 K），时间跨度右沿调节到极点根 pole.idx
+    // （当 pole.idx > x1）。
     final top = head.fx == 'TOP';
     final dir = top ? 1 : -1;
+    final pole = preFirstTrueExtreme(bars, x1, x2, high: top);
+    final spanX2 = (pole != null && pole.idx > x1) ? pole.idx : x2;
     return <K1Bar>[
       K1Bar(
         idx: u.idx,
         dir: dir,
         x1: x1,
-        x2: x2,
+        x2: spanX2,
         open: top ? low : high,
         high: high,
         low: low,

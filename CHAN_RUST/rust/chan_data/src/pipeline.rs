@@ -827,10 +827,9 @@ impl LevelState {
         }
     }
 
-    /// 本层合并框 idx=0 合成一根（2026-11-28 用户确认 · 全层同构，与展示侧 buildPreFirstHeadComposite 同口径；
-    /// 2026-12-25 用户确认 · 首根 idx=0 无影线包络口径）：
-    /// 时间 = 框左端到右端；高/低 = 框内真实极值；开/收 = 两端真实极值（dir>0 → open=low、close=high，dir<0 镜像），
-    /// 不取输入单元首尾开收，保证无上下影线。
+    /// 本层合并框 idx=0 合成一根（2026-11-28/2026-12-26 用户确认 · 全层同构）：
+    /// - 价位（高/低/量/无影线开收）始终扫描完整 [price_x1..price_x2]（即 [hx1..hx2]）；
+    /// - 时间跨度由 [span_x1..span_x2] 指定（未盖章动态态为 [hx1..hx2]；已盖章且 tpole > hx1 时右沿调节到 tpole）。
     fn head_composite(
         &self,
         bars: &[KlineBar],
@@ -839,11 +838,24 @@ impl LevelState {
         dir: i32,
         confirm_x: i32,
     ) -> Option<LevelUnitBar> {
+        self.head_composite_with_span(bars, hx1, hx2, hx1, hx2, dir, confirm_x)
+    }
+
+    fn head_composite_with_span(
+        &self,
+        bars: &[KlineBar],
+        price_x1: i32,
+        price_x2: i32,
+        span_x1: i32,
+        span_x2: i32,
+        dir: i32,
+        confirm_x: i32,
+    ) -> Option<LevelUnitBar> {
         if bars.is_empty() {
             return None;
         }
-        let a = (hx1.max(0) as usize).min(bars.len() - 1);
-        let b = (hx2.max(0) as usize).min(bars.len() - 1);
+        let a = (price_x1.max(0) as usize).min(bars.len() - 1);
+        let b = (price_x2.max(0) as usize).min(bars.len() - 1);
         if a > b {
             return None;
         }
@@ -862,8 +874,8 @@ impl LevelState {
         Some(LevelUnitBar {
             idx: 0,
             dir,
-            x1: hx1,
-            x2: hx2,
+            x1: span_x1,
+            x2: span_x2,
             open,
             high: hi,
             low: lo,
@@ -875,21 +887,31 @@ impl LevelState {
 
     /// 预锚动态单元：本层尚无锚点/确认段时，首个自然段的演化中形态。
     /// `bar_x` = 当步 K0 序号（禁止用 `bars.len()-1`，run_pipeline 传入的是全量切片）。
-    /// 只读：不写 unit_bars / anchor / engine；确认当根由 on_confirm(First) 自然接管。
-    fn pre_anchor_unit(&self, bars: &[KlineBar], bar_x: i32) -> Option<LevelUnitBar> {
+    /// `pending_input` = 下层尚未永久喂入的进行中动态单元（只读探测出生门槛，不写 unit_bars / anchor / engine）。
+    fn pre_anchor_unit(
+        &self,
+        bars: &[KlineBar],
+        bar_x: i32,
+        pending_input: Option<&MergeUnit>,
+    ) -> Option<LevelUnitBar> {
         if !self.early_dynamic_unit || self.anchor.is_some() || !self.segments.is_empty() {
             return None;
         }
         let g0 = self.engine.groups().first()?;
-        // 出生门槛（2026-11-27/28 用户确认 · 全层同构，与展示侧「上一层首框只有 1 根且未盖章 → 本层不出生」同一条）：
-        // 本层合并框 idx=0 只有 1 个单元、尚未盖二元素章 → 上一层不出动态单元。
-        if g0.unit_count <= 1 && g0.fx == FxKind::Unknown {
+        // 出生门槛（2026-12-26 用户确认 · 全层同构）：
+        // 计入下层进行中动态单元 pending_input（如 300418 K0 idx=13：K1 确认 1 根 + 动态 1 根 = 2）。
+        let effective_count = g0.unit_count + if pending_input.is_some() { 1 } else { 0 };
+        if effective_count <= 1 && g0.fx == FxKind::Unknown {
             return None;
         }
         let end_x = bar_x.min(bars.len().checked_sub(1)? as i32);
         if end_x < 0 {
             return None;
         }
+        let span_end = match pending_input {
+            Some(p) => p.x2.max(g0.x2).min(end_x),
+            None => g0.x2,
+        };
         // 方向：结构层>=1 用首个输入单元方向；结构层 0 用种子离开方向/首根K兜底。
         // 注意 engine.rs 首组 dir 固定写 MergeDir::Up 占位，不能当方向用。
         let dir = if self.first_input_dir != 0 {
@@ -908,11 +930,11 @@ impl LevelState {
                 if b.close >= b.open { 1 } else { -1 }
             }
         };
-        // 合并框 idx=0 多于 1 个单元、未盖章（2026-11-28 用户确认）：上一层单元 idx=0 = 首框合成，动态。
+        // 合并框 idx=0 多于 1 个单元（含下层动态单元）、未盖章：上一层单元 idx=0 = 首框合成，动态。
         // 2026-12-25 首根 idx=0 无影线口径：首分型前方向按真实最高/最低谁先出现定（同根兜底阳线）。
-        if self.early_dynamic_unit && g0.fx == FxKind::Unknown && g0.unit_count > 1 {
-            let dir = pre_first_extreme_order_dir(bars, g0.x1, g0.x2);
-            return self.head_composite(bars, g0.x1, g0.x2, dir, end_x);
+        if self.early_dynamic_unit && g0.fx == FxKind::Unknown && effective_count > 1 {
+            let dir = pre_first_extreme_order_dir(bars, g0.x1, span_end);
+            return self.head_composite(bars, g0.x1, span_end, dir, end_x);
         }
         let seed_fx = if dir > 0 { FxKind::Bottom } else { FxKind::Top };
         let begin_pole = fx_pole_x(bars, g0.x1, g0.x2, seed_fx);
@@ -968,7 +990,7 @@ impl LevelState {
                     confirm_x: c.last_x as i32,
                 })
             }
-            _ => self.pre_anchor_unit(bars, bar_x),
+            _ => self.pre_anchor_unit(bars, bar_x, None),
         }
     }
 
@@ -1352,18 +1374,19 @@ impl LevelState {
                     (g0.x1, g0.x2, g0.unit_count)
                 };
                 let dir = if fx == FxKind::Top { 1 } else { -1 };
-                // 合并框 idx=0 多于 1 个单元（2026-11-28 用户确认 · 全层同构）：
-                // 上一层单元 idx=0 = 首框合成，转确认并上传；锚点改到框右端、价位取框内真实极值，
-                // 之后与下一枚反向分型正常配对（= 展示侧 idx=1 从首框右端起）。
-                let head = if hcount > 1 {
-                    self.head_composite(bars, hx1, hx2, dir, bar_x)
+                let tpole = fx_pole_x(bars, hx1, hx2, fx);
+                // 2026-12-26 用户确认（全层同构）：
+                // - 上一层构建连线的起点（tpole）位于上一层首 K（tpole == hx1）且已出二元素分型时，
+                //   取消「首合并框合成」，直接使用首构建线生成本层 K 线；
+                // - tpole > hx1 时保留首框合成，H/L 仍扫 [hx1..hx2] 全框真实极值，
+                //   但时间跨度右沿调节为 tpole，且下一根（idx=1）从 tpole 起笔（不再取 hx2）。
+                let head = if hcount > 1 && tpole > hx1 {
+                    self.head_composite_with_span(bars, hx1, hx2, hx1, tpole, dir, bar_x)
                 } else {
                     None
                 };
                 if let Some(ub0) = head {
                     let (thi, tlo) = (ub0.high, ub0.low);
-                    // 连线端点 = 首框内分型真实极值所在根（同价取首次）；单元时间从首框右端起。
-                    let tpole = fx_pole_x(bars, hx1, hx2, fx);
                     self.segments.push(LevelSegment {
                         idx: 0,
                         dir,
@@ -1391,12 +1414,10 @@ impl LevelState {
                     self.zs_inc.on_new_seg(&self.segments, seg_idx);
                     self.unit_bars.push(ub0.clone());
                     outs.push(ub0);
+                    // anchor.unit_x1 默认即 tpole（不再覆写为 hx2）
                     self.set_anchor(fx, ev_x1, ev_x2, thi, tlo, tpole, bar_x);
-                    if let Some(a) = self.anchor.as_mut() {
-                        a.unit_x1 = hx2;
-                    }
                 } else {
-                    self.set_anchor(fx, ev_x1, ev_x2, ev_high, ev_low, pole_x, bar_x);
+                    self.set_anchor(fx, ev_x1, ev_x2, ev_high, ev_low, tpole, bar_x);
                 }
             }
             Action::First => {
@@ -1685,7 +1706,7 @@ impl LevelState {
         if self.anchor.is_none() {
             let mut snap = LevelSnap::empty(self.level);
             // 预锚动态单元：该层首个自然段的演化中形态（不进 unit_bars）
-            if let Some(ub) = self.pre_anchor_unit(bars, bar_x) {
+            if let Some(ub) = self.pre_anchor_unit(bars, bar_x, pending_input) {
                 snap.unit_idx = Some(ub.idx);
                 snap.unit_dir = ub.dir;
                 snap.unit_x1 = ub.x1;
@@ -2551,7 +2572,7 @@ pub struct PipelineState {
 
 /// Persistent state format. Bump when a structural rule, cached state layout, or
 /// option interpretation changes so older logical results can never be restored.
-pub const PIPELINE_STATE_CACHE_VERSION: u32 = 6;
+pub const PIPELINE_STATE_CACHE_VERSION: u32 = 7;
 
 #[derive(Serialize, Deserialize)]
 struct PipelineStateCacheEnvelope {
@@ -3176,12 +3197,11 @@ mod tests {
         let p3 = run_pipeline(&bars[..4], &opt);
         assert!(p3.levels.len() >= 2);
         let l1 = &p3.levels[1];
-        assert_eq!(l1.unit_bars.len(), 1, "K2 单元 idx=0 冻结");
-        let u0 = &l1.unit_bars[0];
-        assert_eq!((u0.x1, u0.x2), (0, 2));
-        assert_eq!((u0.high, u0.low), (10.20, 9.40));
-        let a = l1.active_unit.as_ref().expect("K2 单元 idx=1 动态");
-        assert_eq!((a.idx, a.x1), (1, 2));
+        // 2026-12-26 用户确认：tpole == hx1 == 0（首框高点 10.20 位于首根 K），
+        // 二元素盖章后取消首框合成，直接用首构建线生成 K2 idx=0（动态，起点 0）。
+        assert_eq!(l1.unit_bars.len(), 0, "tpole==hx1 取消首框合成，不冻结 idx=0");
+        let a = l1.active_unit.as_ref().expect("K2 单元 idx=0 直接走首构建线");
+        assert_eq!((a.idx, a.x1), (0, 0));
         // 逐根追加与整段重算一致
         let mut st = PipelineState::new(opt.clone());
         for n in 1..=bars.len() {
@@ -3215,27 +3235,27 @@ mod tests {
 
         let p3 = run_pipeline(&bars[..3], &opt);
         let l0 = &p3.levels[0];
-        assert_eq!(l0.segments.len(), 1, "K0 连线 idx=0 = 首框合成");
-        assert_eq!(l0.unit_bars.len(), 1);
-        // 2026-12-25 首根 idx=0 无影线包络口径：同根出高低 → 兜底阳线（开=低 9.97、收=高 10.0）
-        assert_eq!(ohlc(&l0.unit_bars[0]), (0, 1, 9.97, 10.0, 9.97, 10.0));
-        let a = l0.active_unit.as_ref().expect("K1 单元 idx=1 动态");
-        assert_eq!((a.idx, a.x1, a.x2), (1, 1, 2), "idx=1 从首框右端起");
+        // 2026-12-26 用户确认：head2_bars 高点 10.0 在首根 K（tpole == hx1 == 0），
+        // 二元素盖章后取消首框合成，直接用首构建线生成 K1 idx=0（起点 0）。
+        assert_eq!(l0.segments.len(), 0, "tpole==hx1 取消首框合成");
+        assert_eq!(l0.unit_bars.len(), 0);
+        let a = l0.active_unit.as_ref().expect("K1 单元 idx=0 直接走首构建线");
+        assert_eq!((a.idx, a.x1, a.x2), (0, 0, 2));
         assert_eq!(a.open, 10.0, "开 = 首框内真实最高");
 
         let p6 = run_pipeline(&bars, &opt);
         let l0 = &p6.levels[0];
-        assert_eq!(l0.segments.len(), 2);
+        assert_eq!(l0.segments.len(), 1);
         assert_eq!(
-            (l0.segments[1].begin_pole_x, l0.segments[1].end_pole_x),
+            (l0.segments[0].begin_pole_x, l0.segments[0].end_pole_x),
             (0, 4),
-            "连线 idx=1 起点 = 首框内真实最高价首次出现根 K0 idx=0"
+            "连线 idx=0 直接由首构建线 0→4 生成"
         );
-        assert_eq!((l0.unit_bars[1].x1, l0.unit_bars[1].x2), (1, 4));
-        assert_eq!(l0.unit_bars[1].open, 10.0);
-        assert_eq!(l0.unit_bars[1].low, 9.93);
-        let a = l0.active_unit.as_ref().expect("K1 单元 idx=2 动态");
-        assert_eq!((a.idx, a.x1), (2, 4));
+        assert_eq!((l0.unit_bars[0].x1, l0.unit_bars[0].x2), (0, 4));
+        assert_eq!(l0.unit_bars[0].open, 10.0);
+        assert_eq!(l0.unit_bars[0].low, 9.93);
+        let a = l0.active_unit.as_ref().expect("K1 单元 idx=1 动态");
+        assert_eq!((a.idx, a.x1), (1, 4));
     }
 
     /// 2026-11-27 用户确认：K0 idx=0 时 K1 单元 idx=0 不出生（K0 合并框 idx=0 只有 1 根、未盖章）。
@@ -3602,15 +3622,72 @@ mod tests {
                 }
             }
         }
-        // 000735 K2 方案 1（2026-12-26）核对：每条 K1 连线 1:1 对应一根 K2 K 线，
-        // idx=0 [0..17] (10.28→13.75)、idx=1 [17..19] (13.75→10.41)、idx=2 [19..21] (10.41→12.46)。
+        // 000735 K2（2026-12-26 tpole 调节口径）：首框 0..17 极点在 9（tpole > hx1），
+        // idx=0 [0..9] (10.28→13.75)、idx=1 [9..17] (13.75→10.41)、idx=2 [17..21] (10.41→12.46)。
         let k2 = &pr.levels[1].unit_bars;
-        assert_eq!((k2[0].x1, k2[0].x2), (0, 17));
+        assert_eq!((k2[0].x1, k2[0].x2), (0, 9));
         assert!((k2[0].low - 10.28).abs() <= EPS && (k2[0].high - 13.75).abs() <= EPS);
-        assert_eq!((k2[1].x1, k2[1].x2, k2[1].dir), (17, 19, -1));
+        assert_eq!((k2[1].x1, k2[1].x2, k2[1].dir), (9, 17, -1));
         assert!((k2[1].high - 13.75).abs() <= EPS && (k2[1].low - 10.41).abs() <= EPS);
-        assert_eq!((k2[2].x1, k2[2].x2, k2[2].dir), (19, 21, 1));
+        assert_eq!((k2[2].x1, k2[2].x2, k2[2].dir), (17, 21, 1));
         assert!((k2[2].low - 10.41).abs() <= EPS && (k2[2].high - 12.46).abs() <= EPS);
+    }
+
+    /// 300418 日线真实样本（2026-12-26 用户确认）：
+    /// - idx=13：出生门槛计入 K1 动态单元，K2 十字快照已有 idx=0 [0..13] (24.36/85.00/24.36/85.00)；
+    /// - idx=27：K2 idx=0 确认且时间右沿缩回 tpole=12（H/L 仍扫 [0..26]），idx=1 从 12 起笔 [12..27] (85.00→60.80)。
+    #[test]
+    fn real_300418_idx13_birth_and_idx27_tpole_adjust() {
+        let path = "D:/2/chan_month5/a_Data/.kline_cache/v2/300418/1d__src-protocol__mode-native__ft-0__fb-0__full.csv";
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return;
+        };
+        let mut bars = Vec::new();
+        for (line_no, raw) in text.lines().enumerate() {
+            let line = raw.trim();
+            if line.is_empty() || (line_no == 0 && line.to_ascii_lowercase().starts_with("time")) {
+                continue;
+            }
+            let cols: Vec<&str> = line.split(',').map(|s| s.trim()).collect();
+            if cols.len() < 5 {
+                continue;
+            }
+            bars.push(KlineBar {
+                idx: bars.len() as i32,
+                time_ms: bars.len() as i64 * 86_400_000,
+                time_text: cols[0].to_string(),
+                open: cols[1].parse().unwrap(),
+                high: cols[2].parse().unwrap(),
+                low: cols[3].parse().unwrap(),
+                close: cols[4].parse().unwrap(),
+                volume: cols.get(5).and_then(|s| s.parse().ok()).unwrap_or(0.0),
+                amount: 0.0,
+                metrics: serde_json::Map::new(),
+            });
+            if bars.len() >= 32 {
+                break;
+            }
+        }
+        const EPS: f64 = 1e-9;
+        let opt = PipelineOptions::default();
+
+        let p13 = run_pipeline(&bars[..14], &opt);
+        let s13 = &p13.bar_level_snaps[13][1];
+        assert_eq!(s13.unit_idx, Some(0));
+        assert_eq!((s13.unit_x1, s13.unit_x2), (0, 13));
+        assert!((s13.unit_low - 24.36).abs() <= EPS && (s13.unit_high - 85.0).abs() <= EPS);
+        assert!((s13.unit_open - 24.36).abs() <= EPS && (s13.unit_close - 85.0).abs() <= EPS);
+
+        let p27 = run_pipeline(&bars[..28], &opt);
+        let k2 = &p27.levels[1];
+        assert_eq!(k2.unit_bars.len(), 1);
+        let u0 = &k2.unit_bars[0];
+        assert_eq!((u0.x1, u0.x2, u0.confirm_x), (0, 12, 27));
+        assert!((u0.low - 24.36).abs() <= EPS && (u0.high - 85.0).abs() <= EPS);
+        let a1 = k2.active_unit.as_ref().expect("K2 idx=1 应在 12 出生");
+        assert_eq!((a1.idx, a1.x1, a1.x2, a1.dir), (1, 12, 27, -1));
+        assert!((a1.open - 85.0).abs() <= EPS && (a1.high - 85.0).abs() <= EPS);
+        assert!((a1.low - 60.80).abs() <= EPS && (a1.close - 60.80).abs() <= EPS);
     }
 
     #[test]
