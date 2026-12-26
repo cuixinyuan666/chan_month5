@@ -1174,6 +1174,8 @@ K1Bar? buildPreFirstHeadComposite({
   required bool confirmed,
   double? open,
   double? close,
+  /// 首框内第一根父层单元 u0 的右沿 K0 序号（K0→K1 为 null，按首根 K0 即 x1）。
+  int? firstParentUnitX2,
 }) {
   if (bars.isEmpty) return null;
   final x1 = parentHead.x1 < 0 ? 0 : parentHead.x1;
@@ -1186,23 +1188,25 @@ K1Bar? buildPreFirstHeadComposite({
     if (bars[i].high > high) high = bars[i].high;
     if (bars[i].low < low) low = bars[i].low;
   }
+  final firstUnitEnd = firstParentUnitX2 ?? x1;
   final int dir;
   int spanX2 = x2;
   if (parentHead.fx == 'TOP') {
     dir = 1;
     final pole = preFirstTrueExtreme(bars, x1, x2, high: true);
     if (pole != null) {
-      // 2026-12-26 用户确认（全层同构）：
-      // 二元素分型成立时，若构建线起点位于首框首 K（pole.idx == x1），取消首框合成；
+      // 2026-12-26 用户确认（真正全层同构）：
+      // 二元素分型成立时，按父层首根单元 u0（[x1..firstUnitEnd]）判定构建线起点是否落在首 K 上；
+      // 落在 u0 内（含 K0 的 pole.idx == x1 与 Kn>=1 的 300418 K1 idx=0 [0..12]）即取消首框合成；
       // 否则 H/L 仍扫 [x1..x2] 全框真实极值，但时间跨度右沿调节到 pole.idx。
-      if (pole.idx == x1) return null;
+      if (pole.idx >= x1 && pole.idx <= firstUnitEnd) return null;
       spanX2 = pole.idx;
     }
   } else if (parentHead.fx == 'BOTTOM') {
     dir = -1;
     final pole = preFirstTrueExtreme(bars, x1, x2, high: false);
     if (pole != null) {
-      if (pole.idx == x1) return null;
+      if (pole.idx >= x1 && pole.idx <= firstUnitEnd) return null;
       spanX2 = pole.idx;
     }
   } else {
@@ -1407,6 +1411,7 @@ List<K1Bar> buildPreFirstUnifiedUnits({
   double? headOpen,
   double? headClose,
   double? tailClose,
+  int? firstParentUnitX2,
   List<K1Bar> legs = const [],
 }) {
   if (parentFrames.isEmpty || bars.isEmpty || asOf < 0) return const [];
@@ -1441,6 +1446,7 @@ List<K1Bar> buildPreFirstUnifiedUnits({
     confirmed: second != null,
     open: headOpen,
     close: headClose,
+    firstParentUnitX2: firstParentUnitX2,
   );
   if (h0 == null) {
     // 2026-12-26 用户确认（全层同构）：首框二元素成立且构建线起点位于首框首 K（pole.idx == x1），

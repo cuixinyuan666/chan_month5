@@ -1369,18 +1369,26 @@ impl LevelState {
                 self.seed_a_x = pole_x;
                 self.seed_b_x = pole_x;
                 self.seed_confirmed = true;
-                let (hx1, hx2, hcount) = {
+                let (hx1, hx2, hcount, first_uid) = {
                     let g0 = &self.engine.groups()[0];
-                    (g0.x1, g0.x2, g0.unit_count)
+                    (g0.x1, g0.x2, g0.unit_count, g0.first_uid)
                 };
                 let dir = if fx == FxKind::Top { 1 } else { -1 };
                 let tpole = fx_pole_x(bars, hx1, hx2, fx);
-                // 2026-12-26 用户确认（全层同构）：
-                // - 上一层构建连线的起点（tpole）位于上一层首 K（tpole == hx1）且已出二元素分型时，
-                //   取消「首合并框合成」，直接使用首构建线生成本层 K 线；
-                // - tpole > hx1 时保留首框合成，H/L 仍扫 [hx1..hx2] 全框真实极值，
-                //   但时间跨度右沿调节为 tpole，且下一根（idx=1）从 tpole 起笔（不再取 hx2）。
-                let head = if hcount > 1 && tpole > hx1 {
+                // 2026-12-26 用户确认（真正全层同构）：
+                // 按父层 Kn 单元本身判定首构建线起点是否落在首合并框第一根父层单元 u0 上
+                // （不再用 K0 下标 `tpole == hx1`：K1→K2+ 首根 K1 跨多根 K0，如 300418 K1 idx=0 为 [0..12]）。
+                // - K0→K1（self.level == 0 / self.inputs 为空）：退化为 tpole == hx1；
+                // - K1→K2+：取 g0.first_uid 对应的输入单元 u0（交界并列取第一个），判 u0.x1 <= tpole <= u0.x2。
+                let pole_in_first_unit = if self.level == 0 || self.inputs.is_empty() {
+                    tpole == hx1
+                } else {
+                    match self.inputs.iter().find(|u| u.idx == first_uid) {
+                        Some(u0) => tpole >= u0.x1 && tpole <= u0.x2,
+                        None => tpole == hx1,
+                    }
+                };
+                let head = if hcount > 1 && !pole_in_first_unit {
                     self.head_composite_with_span(bars, hx1, hx2, hx1, tpole, dir, bar_x)
                 } else {
                     None
@@ -2572,7 +2580,7 @@ pub struct PipelineState {
 
 /// Persistent state format. Bump when a structural rule, cached state layout, or
 /// option interpretation changes so older logical results can never be restored.
-pub const PIPELINE_STATE_CACHE_VERSION: u32 = 7;
+pub const PIPELINE_STATE_CACHE_VERSION: u32 = 8;
 
 #[derive(Serialize, Deserialize)]
 struct PipelineStateCacheEnvelope {
@@ -3680,14 +3688,13 @@ mod tests {
 
         let p27 = run_pipeline(&bars[..28], &opt);
         let k2 = &p27.levels[1];
-        assert_eq!(k2.unit_bars.len(), 1);
-        let u0 = &k2.unit_bars[0];
-        assert_eq!((u0.x1, u0.x2, u0.confirm_x), (0, 12, 27));
-        assert!((u0.low - 24.36).abs() <= EPS && (u0.high - 85.0).abs() <= EPS);
-        let a1 = k2.active_unit.as_ref().expect("K2 idx=1 应在 12 出生");
-        assert_eq!((a1.idx, a1.x1, a1.x2, a1.dir), (1, 12, 27, -1));
-        assert!((a1.open - 85.0).abs() <= EPS && (a1.high - 85.0).abs() <= EPS);
-        assert!((a1.low - 60.80).abs() <= EPS && (a1.close - 60.80).abs() <= EPS);
+        // 2026-12-26 真正全层同构：K1 idx=0 为 [0..12] 承载 TOP 极点 85.00（K0 idx=12），
+        // 即首构建线起点位于父层首根单元 u0 上 → 取消 K2 首框合成，直接用首构建线生成 K2 idx=0 [12..27]。
+        assert_eq!(k2.unit_bars.len(), 0);
+        let a0 = k2.active_unit.as_ref().expect("K2 idx=0 应直接走 K1 首构建线");
+        assert_eq!((a0.idx, a0.x1, a0.x2, a0.dir), (0, 12, 27, -1));
+        assert!((a0.open - 85.0).abs() <= EPS && (a0.high - 85.0).abs() <= EPS);
+        assert!((a0.low - 60.80).abs() <= EPS && (a0.close - 60.80).abs() <= EPS);
     }
 
     #[test]

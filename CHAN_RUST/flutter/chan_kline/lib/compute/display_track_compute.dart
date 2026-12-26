@@ -1262,6 +1262,7 @@ class DisplayTrackComputer {
     double? headOpen;
     double? headClose;
     double? tailClose;
+    int? firstParentUnitX2;
     if (kn >= 2 && parent.isNotEmpty) {
       final h = head;
       LevelUnitBar? fu;
@@ -1277,6 +1278,7 @@ class DisplayTrackComputer {
       headOpen = fu?.open;
       headClose = lu?.close;
       tailClose = last?.close;
+      firstParentUnitX2 = fu?.x2;
     }
     return buildPreFirstUnifiedUnits(
       bars: bars,
@@ -1285,6 +1287,7 @@ class DisplayTrackComputer {
       headOpen: headOpen,
       headClose: headClose,
       tailClose: tailClose,
+      firstParentUnitX2: firstParentUnitX2,
       legs: _knDynamicLegs(kn - 1, asOfX),
     );
   }
@@ -1316,10 +1319,12 @@ class DisplayTrackComputer {
     }
     double? headOpen;
     double? headClose;
+    int? firstParentUnitX2;
     for (final v in unitViewsForLevel(unitLevel - 1)) {
       final c = v.bar;
       if (c.x1 < head.x1 || c.x2 > head.x2) continue;
       headOpen ??= c.open;
+      firstParentUnitX2 ??= c.x2;
       headClose = c.close;
     }
     // 首分型前父层首框扩张后，后续旧引擎单元可能落在新首框内部（如 000563
@@ -1335,6 +1340,7 @@ class DisplayTrackComputer {
         headOpen: headOpen,
         headClose: headClose,
         tailClose: _parentTailClose(unitLevel, asOfX),
+        firstParentUnitX2: firstParentUnitX2,
         legs: _knDynamicLegs(unitLevel, asOfX),
       );
       if (rebuilt.isNotEmpty) return rebuilt;

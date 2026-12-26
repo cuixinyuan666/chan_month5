@@ -97,18 +97,16 @@ void main() {
             truncationCheck: true,
           );
           final k2 = track.unitViewsForLevel(1);
-          expect(k2.length, 2, reason: tag);
-          expect([k2[0].bar.x1, k2[0].bar.x2], [0, 12], reason: tag);
-          expect(k2[0].bar.confirmX, lessThanOrEqualTo(27), reason: tag);
-          expect(k2[0].bar.low, closeTo(24.36, 1e-9), reason: tag);
+          // 2026-12-26 真正全层同构：K1 idx=0 为 [0..12] 承载 TOP 极点 85.00，
+          // 取消 K2 首框合成，K2 idx=0 直接由 K1 首构建线生成 [12..27] (85.00→60.80) 动态态。
+          expect(k2.length, 1, reason: tag);
+          expect(k2[0].bar.idx, 0, reason: tag);
+          expect([k2[0].bar.x1, k2[0].bar.x2], [12, 27], reason: tag);
+          expect(k2[0].bar.confirmX, greaterThan(27), reason: tag);
+          expect(k2[0].bar.open, closeTo(85.00, 1e-9), reason: tag);
           expect(k2[0].bar.high, closeTo(85.00, 1e-9), reason: tag);
-
-          expect([k2[1].bar.x1, k2[1].bar.x2], [12, 27], reason: tag);
-          expect(k2[1].bar.confirmX, greaterThan(27), reason: tag);
-          expect(k2[1].bar.open, closeTo(85.00, 1e-9), reason: tag);
-          expect(k2[1].bar.high, closeTo(85.00, 1e-9), reason: tag);
-          expect(k2[1].bar.low, closeTo(60.80, 1e-9), reason: tag);
-          expect(k2[1].bar.close, closeTo(60.80, 1e-9), reason: tag);
+          expect(k2[0].bar.low, closeTo(60.80, 1e-9), reason: tag);
+          expect(k2[0].bar.close, closeTo(60.80, 1e-9), reason: tag);
         }
       }
     }
